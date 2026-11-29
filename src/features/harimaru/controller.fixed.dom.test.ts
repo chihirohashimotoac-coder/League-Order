@@ -376,6 +376,38 @@ describe('PC: 2 段だけのときの短い往復', () => {
     expect(list.some((l) => l.move === 'move:drop')).toBe(true);
   });
 
+  it('固定バーから本文へ必ず渡る設定 (fixedLeaveChance 1) でも、カードからナビへ戻った直後に同じカードへ登り直さない', () => {
+    card({ left: 80, right: 480, top: 600, bottom: 700 });
+    remake({ sheets: true, motion: { reconsiderChance: 0, fixedLeaveChance: 1 }, behavior: weighted({ jump: 1, walk: 0.3, look: 0.3, idle: 0.2 }) });
+    const events = collect();
+    controller.start();
+    for (let t = 0; t < 180_000 && legs(events).length < 4; t += 16) advance(16);
+    const list = legs(events);
+    expect(list.length, JSON.stringify(list)).toBeGreaterThanOrEqual(4);
+    for (const leg of list.slice(1)) expect(leg.between.length, JSON.stringify(list)).toBeGreaterThanOrEqual(1);
+    // ナビへ戻った (飛び降りた) あとの登り直しの前にも、その場の行動がある。
+    const again = list.findIndex((l, i) => i > 0 && l.move === 'move:climb' && list[i - 1].move === 'move:drop');
+    expect(again, JSON.stringify(list)).toBeGreaterThan(0);
+  });
+
+  it('複数の要素の上辺がつながった下段 (1 つの箱で包めない) から登ったときも、着いた直後に同じ下段へ飛び降りない', () => {
+    navShown = false;
+    // 下段: 隣り合う 2 枚のカードの上辺がつながった足場 (左は画面の端から 16px)。上段: 下段の上に立つ高いカード。
+    card({ left: 16, right: 300, top: 600, bottom: 700 });
+    card({ left: 240, right: 600, top: 600, bottom: 700 });
+    card({ left: 360, right: 520, top: 520, bottom: 600 });
+    // 移動の重みだけ (戻りを外さなければ、着いた直後に飛び降りる)。
+    remake({ sheets: true, motion: { reconsiderChance: 0 }, behavior: weighted({ jump: 1, idle: 0.0001 }) });
+    const events = collect();
+    controller.start();
+    for (let t = 0; t < 180_000 && legs(events).length < 3; t += 16) advance(16);
+    const list = legs(events);
+    expect(list.length, JSON.stringify(list)).toBeGreaterThanOrEqual(2);
+    const drop = list.findIndex((l, i) => i > 0 && l.move === 'move:drop' && list[i - 1].move === 'move:climb');
+    expect(drop, JSON.stringify(list)).toBeGreaterThan(0);
+    expect(list[drop].between.length, JSON.stringify(list)).toBeGreaterThanOrEqual(1);
+  });
+
   it('3 つ目の安全な足場があれば、着いた直後でもそちらへは移れる (来た足場へ戻る候補だけを外す)', () => {
     card({ left: 80, right: 480, top: 600, bottom: 700 });
     card({ left: 500, right: 900, top: 600, bottom: 700 });
@@ -414,4 +446,3 @@ describe('PC: 2 段だけのときの短い往復', () => {
     expect(list[1].between).toEqual([]);
   });
 });
-
