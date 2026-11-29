@@ -23,6 +23,8 @@ let nav: HTMLElement;
 let controller: HarimaruController;
 /** 本文のカード (ページ座標)。要素の位置はスクロールに合わせて画面の座標で返す。 */
 let cards: { box: Rect; el: HTMLElement }[] = [];
+/** 体が重なってはいけないもの (入力欄など。種類の印のない矩形は hard)。 */
+let hard: Rect[] = [];
 
 function card(box: Rect): void {
   const el = document.createElement('div');
@@ -87,6 +89,7 @@ beforeEach(() => {
   sprite = document.createElement('div');
   document.body.append(sprite);
   cards = [];
+  hard = [];
   controller = new HarimaruController({
     sprite,
     root,
@@ -95,7 +98,7 @@ beforeEach(() => {
     rng: seededRng(1),
     now: () => now,
     measure: () => terrain(),
-    obstaclesIn: () => [],
+    obstaclesIn: () => hard,
     behavior: calm,
     finePointer: false,
     motion: { ...DEFAULT_MOTION, entryRetreatChance: 0 },
@@ -288,6 +291,20 @@ describe('固定の足場とスクロール', () => {
     await Promise.resolve();
     expect(sprite.dataset.visible).toBe('false');
     expect((controller as unknown as { pinned: boolean }).pinned).toBe(false);
+  });
+
+  it('ナビへの登場を続けている途中に、スクロールで本文の入力欄が経路にかかってきたら、姿のままフェードで消える', () => {
+    controller.start();
+    for (let t = 0; t < 10_000 && !controller.snapshot().entering; t += 16) advance(16);
+    advance(150);
+    const pose = sprite.style.transform;
+    // スクロールのあとの画面で、ナビの上辺のすぐ上 (経路の通る帯) に入力欄が来る (ページ座標)。
+    hard = [{ left: 0, right: 1_024, top: 150 + 700 - 30, bottom: 150 + 700 - 2 }];
+    scrollTo(150);
+    expect(controller.snapshot().events).toContain('path:blocked');
+    expect(sprite.dataset.fading).toBe('true');
+    expect(sprite.style.transform).toBe(pose);
+    expect(controller.snapshot().entering).toBeNull();
   });
 });
 

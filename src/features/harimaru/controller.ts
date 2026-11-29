@@ -32,7 +32,7 @@ import {
   type MotionParams,
   type TimingParams,
 } from './params';
-import { climbPlans, dropPlans, entryPlans, hopPlans, pickPlan, retreatOf, stepAt, stepsAreClear, stepsMargin, stepsTouching, type Edge, type EntryMode, type MovePlan, type Pose, type Step } from './paths';
+import { boundsOf, climbPlans, dropPlans, entryPlans, hopPlans, pickPlan, retreatOf, stepAt, stepsAreClear, sweptBoxes, stepsMargin, stepsTouching, type Edge, type EntryMode, type MovePlan, type Pose, type Step } from './paths';
 import {
   BACKGROUND_SIZE,
   CLIPS,
@@ -230,7 +230,7 @@ export class HarimaruController {
    * スクロール位置 sx・sy で計画した画面の座標)、page = 本文の足場だけを使う経路。null は混ざる・上下の端からの経路
    * (スクロールで続けられない)。
    */
-  private path: { frame: 'fixed' | 'page' | null; sx: number; sy: number } | null = null;
+  private path: { frame: 'fixed' | 'page' | null; sx: number; sy: number; plan: MovePlan; scrolled: boolean; checkedAt: number } | null = null;
   /** スクロールで中断した姿を、描いていた姿勢と位置のままフェードで消している間 (描き直さない)。 */
   private fading = false;
   /** PC: 最近着地した足場の要素 (同じ段へすぐ戻る候補を選びにくくする)。 */
@@ -908,7 +908,11 @@ export class HarimaruController {
     if (this.airborne) {
       // 横のスクロール・ピンチズームでは、端から入る・足場をつなぐ前提 (画面の左右の端の位置) が変わるので続けない。
       const sideways = this.win.scrollX !== this.path?.sx || (this.win.visualViewport?.scale ?? 1) !== 1;
-      if (scroll && this.path?.frame && !sideways) return false;
+      if (scroll && this.path?.frame && !sideways) {
+        this.path.scrolled = true;
+        // 体が重なってはいけないもの (入力欄など) が、スクロールで経路にかかってきたら続けない (100ms に 1 回まで確かめる)。
+        if (this.now() - this.path.checkedAt < 100 || this.pathStillClear()) return false;
+      }
       this.log(scroll ? 'jump:faded' : 'jump:aborted');
       this.vanish(between(this.rng, this.timing.enterDelayMs), scroll);
       return true;
@@ -942,7 +946,9 @@ export class HarimaruController {
   private rideFixed(): boolean {
     if (!this.placed || this.airborne || !this.segment?.fixed) return false;
     if (!this.rideEl) {
-      const index = this.boxes.findIndex((b) => (b as Rect & { fixed?: boolean }).fixed && Math.abs(b.top - this.top) <= SNAP_TOLERANCE + 1);
+      const index = this.boxes.findIndex(
+        (b) => (b as Rect & { fixed?: boolean }).fixed && Math.abs(b.top - this.top) <= SNAP_TOLERANCE + 1 && b.left <= this.x + SPRITE.sideInset + 1 && b.right >= this.x + SPRITE.width - SPRITE.sideInset - 1,
+      );
       this.rideEl = index >= 0 ? (this.platformEls[index] ?? null) : null;
     }
     const el = this.rideEl;
@@ -1020,7 +1026,11 @@ export class HarimaruController {
   }
 
   private onScrollEnd(): void {
-    // スクロールしても続けた経路 (足場の間の移動) の途中: 着いてから確かめる (抜けた端の記録は立ち姿で決める)。
+    // スクロールしても続けた経路の途中: 止まった画面で経路を確かめ (かかれば姿のままフェード)、着いてから立ち姿を確かめる。
+    if (this.airborne && this.path?.scrolled && !this.pathStillClear()) {
+      this.vanish(between(this.rng, this.timing.enterDelayMs), true);
+      return;
+    }
     if (this.airborne && this.placed) {
       this.scrollTimer = this.win.setTimeout(() => {
         this.scrollTimer = null;
@@ -1031,7 +1041,7 @@ export class HarimaruController {
     const fast = this.scrollPeak >= this.interaction.fastScroll;
     this.scrollPeak = 0;
     this.lastScroll = null;
-    // 下部ナビの上で画面に固定していた描画を、ページ座標に戻す (位置はスクロールのたびに合わせてある)。
+    // 固定の足場の追従を終える (描画は、固定の足場に立っている間は画面に固定のまま。位置はスクロールのたびに合わせてある)。
     if (this.pinned) {
       this.pinned = false;
       this.rideEl = null;
@@ -1067,7 +1077,7 @@ export class HarimaruController {
     }
     if (inView) {
       // 固定の足場の上: 止まった画面で、まだ立てるか (ほかの固定の要素に覆われた・足場が変わった) を確かめる。
-      if (this.segment?.fixed && !this.currentSegment()) {
+      if (this.segment?.fixed && !this.currentSegment()?.fixed) {
         this.vanish(between(this.rng, this.timing.enterDelayMs), true);
         return;
       }
@@ -1570,7 +1580,24 @@ export class HarimaruController {
 
   /** 経路を再生し始める (座標系とスクロール位置を覚える)。 */
   private beginPath(plan: MovePlan): void {
-    this.path = { frame: this.frameOf(plan), sx: this.win.scrollX, sy: this.win.scrollY };
+    this.path = { frame: this.frameOf(plan), sx: this.win.scrollX, sy: this.win.scrollY, plan, scrolled: false, checkedAt: this.now() };
+  }
+
+  /**
+   * スクロールで続けている経路が、いまの画面でも体が重なってはいけないもの (hard) にかからないか。経路自身の足場の要素は
+   * 除く (計画のときは decorAllowance で確かめてある)。見えている範囲は数えない (外へ出た部分は描かれない)。
+   */
+  private pathStillClear(): boolean {
+    const p = this.path;
+    if (!p) return true;
+    p.checkedAt = this.now();
+    const { dx, dy } = this.pathShift();
+    const steps = dx === 0 && dy === 0 ? p.plan.steps : p.plan.steps.map((step) => ({ ...step, x: step.x + dx, y: step.y + dy }));
+    const own = new Set([p.plan.fromBox, p.plan.toBox, p.plan.wallBox].filter((i): i is number => i !== null).map((i) => this.platformEls[i]));
+    const obstacles = this.bodyObstacles([boundsOf(sweptBoxes(steps))]).filter((o) => !own.has((o as Rect & { source?: Element }).source as Element));
+    const clear = stepsAreClear(steps, obstacles, { view: { top: -Infinity, bottom: Infinity, left: -Infinity, right: Infinity } });
+    if (!clear) this.log('path:blocked');
+    return clear;
   }
 
   /** 固定の足場の経路を再生している間にスクロールした量 (着いた先のページ座標をずらす)。 */
@@ -1625,6 +1652,7 @@ export class HarimaruController {
     this.intent = null;
     this.placed = true;
     const { dx, dy } = this.pathShift();
+    const scrolled = this.path?.scrolled === true;
     this.path = null;
     this.x = plan.end.x + dx;
     this.top = plan.end.top + dy;
@@ -1634,6 +1662,8 @@ export class HarimaruController {
     this.action = 'idle';
     this.render(ROW.idle, IDLE_OPEN);
     this.idle(between(this.rng, this.behavior.idleMs));
+    // スクロールしながら着いた: 止まった画面で立てるかを、次の描画の前に確かめる。
+    if (scrolled) this.checkSoon();
   }
 
   private pageRect(el: Element): Rect {
@@ -2122,6 +2152,7 @@ export class HarimaruController {
   private finishMove(plan: MovePlan): void {
     const end = plan.end!;
     const { dx, dy } = this.pathShift();
+    const scrolled = this.path?.scrolled === true;
     this.path = null;
     this.airborne = false;
     this.abs = null;
@@ -2140,6 +2171,8 @@ export class HarimaruController {
     this.idle(between(this.rng, this.behavior.idleMs));
     // ときどき着地に失敗して転ぶ (横の小ジャンプだけ。素材がなければ記録だけ)。
     if (plan.kind === 'hop' && this.rng() < MISHAP_CHANCE) this.react('tumble');
+    // スクロールしながら着いた: 止まった画面で立てるかを、次の描画の前に確かめる。
+    if (scrolled) this.checkSoon();
   }
 
   /** 準備の動き (縁を見る・踏み切りの構え) のあとで移動を見送り、同じ足場の上で一歩戻るか、その場に伏せる。 */
