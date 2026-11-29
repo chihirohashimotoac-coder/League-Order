@@ -230,7 +230,7 @@ export class HarimaruController {
    * スクロール位置 sx・sy で計画した画面の座標)、page = 本文の足場だけを使う経路。null は混ざる・上下の端からの経路
    * (スクロールで続けられない)。
    */
-  private path: { frame: 'fixed' | 'page' | null; sx: number; sy: number; plan: MovePlan; scrolled: boolean; checkedAt: number } | null = null;
+  private path: { frame: 'fixed' | 'page' | null; sx: number; sy: number; plan: MovePlan; scrolled: boolean } | null = null;
   /** スクロールで中断した姿を、描いていた姿勢と位置のままフェードで消している間 (描き直さない)。 */
   private fading = false;
   /** PC: 最近着地した足場の要素 (同じ段へすぐ戻る候補を選びにくくする)。 */
@@ -910,8 +910,8 @@ export class HarimaruController {
       const sideways = this.win.scrollX !== this.path?.sx || (this.win.visualViewport?.scale ?? 1) !== 1;
       if (scroll && this.path?.frame && !sideways) {
         this.path.scrolled = true;
-        // 体が重なってはいけないもの (入力欄など) が、スクロールで経路にかかってきたら続けない (100ms に 1 回まで確かめる)。
-        if (this.now() - this.path.checkedAt < 100 || this.pathStillClear()) return false;
+        // 体が重なってはいけないもの (入力欄など) が、スクロールで経路にかかってきたら続けない (通知のたびに確かめる)。
+        if (this.pathStillClear()) return false;
       }
       this.log(scroll ? 'jump:faded' : 'jump:aborted');
       this.vanish(between(this.rng, this.timing.enterDelayMs), scroll);
@@ -1026,12 +1026,8 @@ export class HarimaruController {
   }
 
   private onScrollEnd(): void {
-    // スクロールしても続けた経路の途中: 止まった画面で経路を確かめ (かかれば姿のままフェード)、着いてから立ち姿を確かめる。
-    if (this.airborne && this.path?.scrolled && !this.pathStillClear()) {
-      this.vanish(between(this.rng, this.timing.enterDelayMs), true);
-      return;
-    }
-    if (this.airborne && this.placed) {
+    // スクロールしても続けた経路の途中: 着いてから確かめる (抜けた端の記録は立ち姿で決める。速さの記録は着くまで残す)。
+    if (this.airborne && this.placed && (!this.path?.scrolled || this.pathStillClear())) {
       this.scrollTimer = this.win.setTimeout(() => {
         this.scrollTimer = null;
         this.onScrollEnd();
@@ -1041,6 +1037,11 @@ export class HarimaruController {
     const fast = this.scrollPeak >= this.interaction.fastScroll;
     this.scrollPeak = 0;
     this.lastScroll = null;
+    // 止まった画面で、続けた経路に重なってはいけないものがかかっていれば、姿のままフェード。
+    if (this.airborne && this.path?.scrolled && !this.pathStillClear()) {
+      this.vanish(between(this.rng, this.timing.enterDelayMs), true);
+      return;
+    }
     // 固定の足場の追従を終える (描画は、固定の足場に立っている間は画面に固定のまま。位置はスクロールのたびに合わせてある)。
     if (this.pinned) {
       this.pinned = false;
@@ -1077,7 +1078,7 @@ export class HarimaruController {
     }
     if (inView) {
       // 固定の足場の上: 止まった画面で、まだ立てるか (ほかの固定の要素に覆われた・足場が変わった) を確かめる。
-      if (this.segment?.fixed && !this.currentSegment()?.fixed) {
+      if (this.segment?.fixed && !this.currentSegment()) {
         this.vanish(between(this.rng, this.timing.enterDelayMs), true);
         return;
       }
@@ -1297,8 +1298,10 @@ export class HarimaruController {
   }
 
   private currentSegment(): Segment | null {
+    // 固定の足場に立っていれば固定の足場から探す (同じ高さに来た本文の足場に乗り移らない)。
+    const fixed = this.segment?.fixed === true;
     this.survey();
-    this.segment = findSegment(this.segments, this.top, this.x, SNAP_TOLERANCE);
+    this.segment = (fixed ? findSegment(this.segments.filter((s) => s.fixed), this.top, this.x, SNAP_TOLERANCE) : null) ?? findSegment(this.segments, this.top, this.x, SNAP_TOLERANCE);
     // 小さなずれ (フォントの読み込み・端数・ホバーで浮くタイル) は、足元を新しい上辺に合わせ直す。
     if (this.segment) {
       // 段の高さ (最も高い上辺) ではなく、真下の足場の上辺に立つ。
@@ -1400,35 +1403,49 @@ export class HarimaruController {
     const holdMs = between(this.rng, this.motion.peekHoldMs);
     const walk = { speed: this.behavior.walkSpeed, frameMs: this.animation.walkFrameMs };
     const wide = this.wide();
-    let barOnly: { plan: MovePlan; margin: number; penalty: number }[] = [];
-    const take = (edge: Edge): { plan: MovePlan; margin: number; penalty: number }[] => {
+    const take = (edge: Edge, targets = visible): { plan: MovePlan; margin: number; penalty: number }[] => {
       const dir: -1 | 1 = this.rng() < 0.5 ? -1 : 1;
-      const targets = wide && edge === 'top' ? visible.filter((s) => !s.fixed) : visible;
       const plans = entryPlans(edge, targets, this.boxes, view, { mode: peek ? 'peek' : 'direct', holdMs, dir, docBottom: terrain.docBottom, walk }, DEFAULT_TERRAIN, this.motion);
-      const safe = this.safePlans(plans, { beyond: edge, docBottom: terrain.docBottom });
-      if (!wide || edge === 'top' || edge === 'bottom') return safe;
-      const content = safe.filter((o) => !o.plan.end?.segment.fixed);
-      if (content.length > 0) return content;
-      const linked = safe.filter((o) => o.plan.end && this.reachesContent(o.plan.end.segment));
-      if (linked.length === 0 && barOnly.length === 0) barOnly = safe;
-      return linked;
+      return this.safePlans(plans, { beyond: edge, docBottom: terrain.docBottom });
     };
-    const choose = (safe: { plan: MovePlan; margin: number; penalty: number }[]): MovePlan | null => {
+    const choose = (safe: readonly { plan: MovePlan; margin: number; penalty: number }[]): MovePlan | null => {
       const chosen = pickPlan(this.rng, safe);
       return chosen ? (retreat ? retreatOf(chosen.plan) : chosen.plan) : null;
     };
-    for (const edge of edges) {
-      // 下端からは側面をよじ登る (その素材がなければ入らない)。上端・左右の素材がなくても、v0.2 のコマで描ける。
-      if (edge === 'bottom' && !this.hasClips(['sideMount', 'sideClimb', 'sideLedge', 'climb'])) continue;
-      const plan = choose(take(edge));
-      if (plan) return plan;
-    }
-    // PC: 左右から本文へつながらない (固定の足場だけ・経路なし) ときの代わり。抜けた端の意図 (strict) は変えない。
-    if (wide && !this.intent?.strict) {
-      const plan = choose(take('top')) ?? choose(barOnly);
-      if (plan) return plan;
-    } else if (barOnly.length > 0) {
-      return choose(barOnly);
+    const sides = edges.filter((e) => e === 'left' || e === 'right');
+    if (wide && sides.length === edges.length) {
+      // PC: 左右の両方の候補を、本文 → 本文へ渡れる固定の足場 → (上端) → ほかの固定の足場の順に選ぶ (同じ順位では端の好み)。
+      // 抜けた端の意図 (strict) があれば、その端だけ。
+      const reach = new Map<Segment, boolean>();
+      const reaches = (segment: Segment): boolean => reach.get(segment) ?? reach.set(segment, this.reachesContent(segment)).get(segment)!;
+      const found = sides.map((edge) => {
+        const safe = take(edge);
+        const content = safe.filter((o) => !o.plan.end?.segment.fixed);
+        const bars = safe.filter((o) => o.plan.end?.segment.fixed);
+        const linked = content.length > 0 ? [] : bars.filter((o) => reaches(o.plan.end!.segment));
+        return { content, linked, bars };
+      });
+      for (const tier of ['content', 'linked'] as const) {
+        for (const f of found) {
+          const plan = choose(f[tier]);
+          if (plan) return plan;
+        }
+      }
+      if (!this.intent?.strict) {
+        const plan = choose(take('top', visible.filter((s) => !s.fixed)));
+        if (plan) return plan;
+      }
+      for (const f of found) {
+        const plan = choose(f.bars);
+        if (plan) return plan;
+      }
+    } else {
+      for (const edge of edges) {
+        // 下端からは側面をよじ登る (その素材がなければ入らない)。上端・左右の素材がなくても、v0.2 のコマで描ける。
+        if (edge === 'bottom' && !this.hasClips(['sideMount', 'sideClimb', 'sideLedge', 'climb'])) continue;
+        const plan = choose(take(edge));
+        if (plan) return plan;
+      }
     }
     this.log(`enter:none:${edges.join('/')}`);
     return null;
@@ -1580,21 +1597,25 @@ export class HarimaruController {
 
   /** 経路を再生し始める (座標系とスクロール位置を覚える)。 */
   private beginPath(plan: MovePlan): void {
-    this.path = { frame: this.frameOf(plan), sx: this.win.scrollX, sy: this.win.scrollY, plan, scrolled: false, checkedAt: this.now() };
+    this.path = { frame: this.frameOf(plan), sx: this.win.scrollX, sy: this.win.scrollY, plan, scrolled: false };
   }
 
   /**
-   * スクロールで続けている経路が、いまの画面でも体が重なってはいけないもの (hard) にかからないか。経路自身の足場の要素は
-   * 除く (計画のときは decorAllowance で確かめてある)。見えている範囲は数えない (外へ出た部分は描かれない)。
+   * スクロールで続けている経路が、いまの画面でも体が重なってはいけないもの (hard) にかからないか。経路自身の足場の要素の
+   * 箱は、計画のとき (safePlans) と同じく、背景色・枠だけの飾りなら decorAllowance だけ縮めて数える (重要な表示・
+   * フォーカスの輪は縮めない)。見えている範囲は数えない (外へ出た部分は描かれない)。
    */
   private pathStillClear(): boolean {
     const p = this.path;
     if (!p) return true;
-    p.checkedAt = this.now();
     const { dx, dy } = this.pathShift();
     const steps = dx === 0 && dy === 0 ? p.plan.steps : p.plan.steps.map((step) => ({ ...step, x: step.x + dx, y: step.y + dy }));
     const own = new Set([p.plan.fromBox, p.plan.toBox, p.plan.wallBox].filter((i): i is number => i !== null).map((i) => this.platformEls[i]));
-    const obstacles = this.bodyObstacles([boundsOf(sweptBoxes(steps))]).filter((o) => !own.has((o as Rect & { source?: Element }).source as Element));
+    const decor = this.motion.decorAllowance;
+    const obstacles = this.bodyObstacles([boundsOf(sweptBoxes(steps))]).map((o) => {
+      const source = (o as Rect & { source?: Element }).source;
+      return source && own.has(source) && this.decorative(source) ? { left: o.left + decor, top: o.top, right: o.right - decor, bottom: o.bottom - decor } : o;
+    });
     const clear = stepsAreClear(steps, obstacles, { view: { top: -Infinity, bottom: Infinity, left: -Infinity, right: Infinity } });
     if (!clear) this.log('path:blocked');
     return clear;

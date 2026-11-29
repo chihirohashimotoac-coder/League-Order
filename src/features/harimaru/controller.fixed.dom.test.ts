@@ -107,7 +107,7 @@ beforeEach(() => {
 });
 
 /** PC (wide) の作り直し。sheets で動作の画像 (側面のよじ登りなど) を読み込めた状態にする。 */
-function remake(options: { wide?: boolean; sheets?: boolean; seed?: number; motion?: Partial<MotionParams> } = {}): void {
+function remake(options: { wide?: boolean; sheets?: boolean; seed?: number; motion?: Partial<MotionParams>; entryFrom?: 'left' | 'right' } = {}): void {
   controller.destroy();
   controller = new HarimaruController({
     sprite,
@@ -117,10 +117,11 @@ function remake(options: { wide?: boolean; sheets?: boolean; seed?: number; moti
     rng: seededRng(options.seed ?? 1),
     now: () => now,
     measure: () => terrain(),
-    obstaclesIn: () => [],
+    obstaclesIn: () => hard,
     behavior: calm,
     finePointer: false,
     wide: () => options.wide ?? true,
+    entryFrom: options.entryFrom ?? null,
     motion: { ...DEFAULT_MOTION, entryRetreatChance: 0, ...options.motion },
   });
   controller.setSheet('base', 'base.png');
@@ -214,6 +215,18 @@ describe('PC の登場の優先順 (左右の端 → 上端 → 固定の足場)
     }
   });
 
+  it('先に試す端 (左) にはナビ (本文へよじ登れる) しかなくても、反対の端 (右) から本文のカードへ直接入れるならそちらに入る', () => {
+    card({ left: 80, right: 480, top: 560, bottom: 700 });
+    card({ left: 700, right: 1_010, top: 400, bottom: 520 });
+    for (let seed = 1; seed <= 4; seed += 1) {
+      remake({ sheets: true, seed, entryFrom: 'left' });
+      controller.start();
+      untilPlaced();
+      expect(landedOn(), `seed ${seed}`).toBe('card:400');
+      expect(controller.snapshot().events.find((e) => /^enter:(left|right|top):/.test(e)), `seed ${seed}`).toMatch(/^enter:right:/);
+    }
+  });
+
   it('ナビから本文のカードへよじ登れるなら左右の端からナビに入り、取り付く位置まで歩いて、側面をよじ登ってカードの上辺に着地する', () => {
     // カードの下端はナビの上辺 (側面が前足を掛ける高さまで下りている)。左右の端からは遠い。上端からは落ちる高さが足りない。
     card({ left: 80, right: 480, top: 560, bottom: 700 });
@@ -293,18 +306,23 @@ describe('固定の足場とスクロール', () => {
     expect((controller as unknown as { pinned: boolean }).pinned).toBe(false);
   });
 
-  it('ナビへの登場を続けている途中に、スクロールで本文の入力欄が経路にかかってきたら、姿のままフェードで消える', () => {
-    controller.start();
-    for (let t = 0; t < 10_000 && !controller.snapshot().entering; t += 16) advance(16);
-    advance(150);
-    const pose = sprite.style.transform;
-    // スクロールのあとの画面で、ナビの上辺のすぐ上 (経路の通る帯) に入力欄が来る (ページ座標)。
-    hard = [{ left: 0, right: 1_024, top: 150 + 700 - 30, bottom: 150 + 700 - 2 }];
-    scrollTo(150);
-    expect(controller.snapshot().events).toContain('path:blocked');
-    expect(sprite.dataset.fading).toBe('true');
-    expect(sprite.style.transform).toBe(pose);
-    expect(controller.snapshot().entering).toBeNull();
+  it('ナビへの登場を続けている途中に、スクロールで本文の入力欄が経路にかかってきたら、姿のままフェードで消える (始めた直後のスクロールでも)', () => {
+    for (const wait of [0, 150]) {
+      remake({ wide: false });
+      scrollY = 0;
+      hard = [];
+      controller.start();
+      for (let t = 0; t < 10_000 && !controller.snapshot().entering; t += 16) advance(16);
+      advance(wait);
+      const pose = sprite.style.transform;
+      // スクロールのあとの画面で、ナビの上辺のすぐ上 (経路の通る帯) に入力欄が来る (ページ座標)。
+      hard = [{ left: 0, right: 1_024, top: 150 + 700 - 30, bottom: 150 + 700 - 2 }];
+      scrollTo(150);
+      expect(controller.snapshot().events, `wait ${wait}`).toContain('path:blocked');
+      expect(sprite.dataset.fading).toBe('true');
+      expect(sprite.style.transform).toBe(pose);
+      expect(controller.snapshot().entering).toBeNull();
+      advance(DEFAULT_TIMING.scrollIdleMs + 50);
+    }
   });
 });
-
