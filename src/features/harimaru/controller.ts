@@ -235,6 +235,11 @@ export class HarimaruController {
   private fading = false;
   /** PC: 最近着地した足場の要素 (同じ段へすぐ戻る候補を選びにくくする)。 */
   private recent: Element[] = [];
+  /**
+   * PC: 足場の間を移って着いた直後の記録。from = 来た足場の要素 (登場なら null)。着いた段でその場の行動を 1 回終える
+   * まで (started → acted)、来た足場へ戻る候補を選ばない (短い往復を続けない)。
+   */
+  private landing: { from: Element | null; started: boolean; acted: boolean } | null = null;
   /** 最後の計測での足場の要素の箱 (platformEls と同じ順) と、文書の下端。 */
   private boxes: readonly Rect[] = [];
   private docBottom: number | undefined;
@@ -1589,10 +1594,11 @@ export class HarimaruController {
     return this.wide() && el && this.recent.includes(el) ? this.motion.revisitPenalty : 1;
   }
 
-  /** PC: 着地した足場の要素を覚える (直近 3 つ)。 */
+  /** PC: 着地した足場の要素を覚える (直近 3 つ) と、来た足場 (着いた直後に戻らない)。 */
   private noteLanding(plan: MovePlan): void {
     const el = plan.toBox !== null ? this.platformEls[plan.toBox] : undefined;
     if (el) this.recent = [...this.recent.filter((e) => e !== el), el].slice(-3);
+    this.landing = { from: plan.fromBox !== null ? (this.platformEls[plan.fromBox] ?? null) : null, started: false, acted: false };
   }
 
   /** 経路の座標系 (スクロールで続けられるか)。上下の端からの登場・固定と本文の足場をまたぐ経路は null。 */
@@ -1855,6 +1861,8 @@ export class HarimaruController {
 
   private nextAction(): void {
     if (this.destroyed || this.pauses.size > 0 || !this.placed) return;
+    // 着いた段で始めた行動が終わった (次の行動を選ぶ): 来た足場へ戻ってよい。
+    if (this.landing?.started) this.landing.acted = true;
     // 画面のアニメーション中は位置がずれて見えるので、最後に確かめた足場を使う。
     const segment = this.animating() ? this.segment : this.currentSegment();
     if (!segment) {
@@ -1883,7 +1891,10 @@ export class HarimaruController {
     // 機会を探すので、いつも計測する。
     const wide = this.wide();
     const jumpPossible = actionWeights({ ...input, canJump: true }, this.behavior).jump > 0;
-    const moves = jumpPossible || (wide && segment.fixed) ? this.safeMoves(segment) : [];
+    const allMoves = jumpPossible || (wide && segment.fixed) ? this.safeMoves(segment) : [];
+    // PC: 着いた直後は、来た足場へ戻る候補を外す (その場の行動を一度挟んでから戻れる。ほかの足場へは移れる)。
+    const from = wide && this.landing && !this.landing.acted ? this.landing.from : null;
+    const moves = from ? allMoves.filter((o) => (o.plan.toBox !== null ? this.platformEls[o.plan.toBox] : undefined) !== from) : allMoves;
     // PC の固定の足場 (下部ナビ・固定操作バー) の上: 本文へ渡れる経路があれば、取り付く位置まで歩いて渡りやすくする。
     if (wide && segment.fixed && this.rng() < this.motion.fixedLeaveChance) {
       const chosen = pickPlan(this.rng, moves.filter((o) => o.plan.end && !o.plan.end.segment.fixed));
@@ -1910,7 +1921,7 @@ export class HarimaruController {
       const left = this.motion.textHoldMs - (t - this.textHold!.since) - exitMs;
       const long = decision.action === 'sleep' || decision.action === 'rest';
       if (!long && left >= Math.min(decision.durationMs, 1_200)) decision = { ...decision, durationMs: Math.min(decision.durationMs, left) };
-      else if (this.leaveText(exit, moves)) return;
+      else if (this.leaveText(exit, allMoves)) return;
     }
     if (decision.action === 'jump') {
       const chosen = pickPlan(this.rng, moves);
@@ -1974,6 +1985,7 @@ export class HarimaruController {
 
   private run(decision: Decision): void {
     this.recordAction(decision.action);
+    if (this.landing) this.landing.started = true;
     switch (decision.action) {
       case 'walk':
       case 'run': {

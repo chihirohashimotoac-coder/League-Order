@@ -107,7 +107,7 @@ beforeEach(() => {
 });
 
 /** PC (wide) の作り直し。sheets で動作の画像 (側面のよじ登りなど) を読み込めた状態にする。 */
-function remake(options: { wide?: boolean; sheets?: boolean; seed?: number; motion?: Partial<MotionParams>; entryFrom?: 'left' | 'right' } = {}): void {
+function remake(options: { wide?: boolean; sheets?: boolean; seed?: number; motion?: Partial<MotionParams>; entryFrom?: 'left' | 'right'; behavior?: typeof DEFAULT_BEHAVIOR } = {}): void {
   controller.destroy();
   controller = new HarimaruController({
     sprite,
@@ -118,7 +118,7 @@ function remake(options: { wide?: boolean; sheets?: boolean; seed?: number; moti
     now: () => now,
     measure: () => terrain(),
     obstaclesIn: () => hard,
-    behavior: calm,
+    behavior: options.behavior ?? calm,
     finePointer: false,
     wide: () => options.wide ?? true,
     entryFrom: options.entryFrom ?? null,
@@ -326,3 +326,92 @@ describe('固定の足場とスクロール', () => {
     }
   });
 });
+
+/** 行動の重み (同じ行動・動いたあとの抑制は従来の値)。 */
+const weighted = (weights: Partial<typeof DEFAULT_BEHAVIOR.weights>): typeof DEFAULT_BEHAVIOR => ({
+  ...DEFAULT_BEHAVIOR,
+  weights: { idle: 0, rest: 0, look: 0, walk: 0, run: 0, hop: 0, jump: 0, hide: 0, sleep: 0, groom: 0, stretch: 0, ...weights },
+  sleepWhenInactive: 0,
+});
+
+/** 記録 (log) をすべて集める (snapshot の events は直近 20 件だけ)。 */
+function collect(): string[] {
+  const out: string[] = [];
+  const target = controller as unknown as { log: (event: string) => void };
+  const original = target.log.bind(controller);
+  target.log = (event: string) => {
+    out.push(event);
+    original(event);
+  };
+  return out;
+}
+
+/** 足場の間の移動 (move:hop / move:drop / move:climb) と、その間に選んだその場の行動 (action:jump 以外)。 */
+function legs(events: readonly string[]): { move: string; between: string[] }[] {
+  const out: { move: string; between: string[] }[] = [];
+  let between: string[] = [];
+  for (const e of events) {
+    if (/^move:(hop|drop|climb)$/.test(e)) {
+      out.push({ move: e, between });
+      between = [];
+    } else if (e.startsWith('action:') && e !== 'action:jump') between.push(e);
+  }
+  return out;
+}
+
+describe('PC: 2 段だけのときの短い往復', () => {
+  it('ナビ → カードへ渡った直後は戻らず、着いた段でその場の行動を一度挟んでから戻る (戻れることも確かめる)', () => {
+    // ナビとその上のカードの 2 段だけ (カードの下端はナビの上辺。カードから飛び降り・ナビからよじ登り)。
+    card({ left: 80, right: 480, top: 600, bottom: 700 });
+    remake({ sheets: true, motion: { reconsiderChance: 0 }, behavior: weighted({ jump: 1, walk: 0.3, look: 0.3, idle: 0.2 }) });
+    const events = collect();
+    controller.start();
+    for (let t = 0; t < 180_000 && legs(events).length < 4; t += 16) advance(16);
+    const list = legs(events);
+    expect(list.length, JSON.stringify(list)).toBeGreaterThanOrEqual(4);
+    // 最初の移動 (登場のあと、ナビ → カード) は、その場の行動を挟まなくてよい。2 回目以降 (どれも来た足場へ戻る移動) の前には、
+    // 着いた段でその場の行動が少なくとも 1 回ある。
+    expect(list[0].move).toBe('move:climb');
+    for (const leg of list.slice(1)) expect(leg.between.length, JSON.stringify(list)).toBeGreaterThanOrEqual(1);
+    expect(list.some((l) => l.move === 'move:drop')).toBe(true);
+  });
+
+  it('3 つ目の安全な足場があれば、着いた直後でもそちらへは移れる (来た足場へ戻る候補だけを外す)', () => {
+    card({ left: 80, right: 480, top: 600, bottom: 700 });
+    card({ left: 500, right: 900, top: 600, bottom: 700 });
+    remake({ sheets: true, motion: { reconsiderChance: 0, fixedLeaveChance: 1 }, behavior: weighted({ jump: 1, idle: 0.0001 }) });
+    const events = collect();
+    controller.start();
+    for (let t = 0; t < 120_000 && legs(events).length < 2; t += 16) advance(16);
+    const list = legs(events);
+    expect(list.length, JSON.stringify(list)).toBeGreaterThanOrEqual(2);
+    expect(list[0].move).toBe('move:climb');
+    // 2 回目は、もう一枚のカードへの小ジャンプ (ナビへは戻らない)。その場の行動を挟まずに移れる。
+    expect(list[1]).toEqual({ move: 'move:hop', between: [] });
+  });
+
+  it('着いた段でその場でできるのが待機だけ (狭いカード) でも、待機を 1 回挟んだら戻る (止まり続けない)', () => {
+    card({ left: 200, right: 262, top: 600, bottom: 700 });
+    remake({ sheets: true, motion: { reconsiderChance: 0 }, behavior: weighted({ jump: 1, walk: 1, idle: 0.0001 }) });
+    const events = collect();
+    controller.start();
+    for (let t = 0; t < 120_000 && legs(events).length < 2; t += 16) advance(16);
+    const list = legs(events);
+    expect(list.length, JSON.stringify(list)).toBeGreaterThanOrEqual(2);
+    expect(list[0].move).toBe('move:climb');
+    expect(list[1]).toEqual({ move: 'move:drop', between: ['action:idle'] });
+  });
+
+  it('スマホ (wide でない) は従来どおり (着いた直後の戻りを外さない)', () => {
+    card({ left: 80, right: 480, top: 600, bottom: 700 });
+    remake({ wide: false, sheets: true, motion: { reconsiderChance: 0 }, behavior: weighted({ jump: 1, idle: 0.0001 }) });
+    const events = collect();
+    controller.start();
+    // スマホはナビから本文へ優先して渡らないので、移動の重みで渡る。着いた直後でも、戻る移動を選べる。
+    for (let t = 0; t < 120_000 && legs(events).length < 2; t += 16) advance(16);
+    const list = legs(events);
+    expect(list.length, JSON.stringify(list)).toBeGreaterThanOrEqual(2);
+    expect(list[1].between).toEqual([]);
+  });
+});
+
