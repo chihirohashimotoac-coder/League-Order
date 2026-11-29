@@ -906,13 +906,16 @@ export class HarimaruController {
    */
   private abortAirborne(scroll = false): boolean {
     if (this.airborne) {
-      if (scroll && this.path?.frame) return false;
+      // 横のスクロール・ピンチズームでは、端から入る・足場をつなぐ前提 (画面の左右の端の位置) が変わるので続けない。
+      const sideways = this.win.scrollX !== this.path?.sx || (this.win.visualViewport?.scale ?? 1) !== 1;
+      if (scroll && this.path?.frame && !sideways) return false;
       this.log(scroll ? 'jump:faded' : 'jump:aborted');
       this.vanish(between(this.rng, this.timing.enterDelayMs), scroll);
       return true;
     }
     // その場で跳ねている途中: 頭の上の余白を確かめ直せないので、足場に降りて立ち止まる (立ち姿は呼ぶ側で確かめる)。
-    if (this.lift > 0 && this.placed) {
+    // スクロールでは、足場と一緒に動くので跳ね続ける (着地の高さへ飛ばない)。
+    if (this.lift > 0 && this.placed && !scroll) {
       this.log('hop:aborted');
       this.interrupt();
       this.action = 'idle';
@@ -950,8 +953,16 @@ export class HarimaruController {
       this.vanish(between(this.rng, this.timing.enterDelayMs), true);
       return true;
     }
-    const top = rect.top + this.win.scrollY;
     const dx = this.win.scrollX - this.seenScroll.x;
+    // 固定の足場が横にずれた・狭まった: 足元の真下に上辺がなければ、見えている姿をフェードで消して出直す。
+    const footLeft = this.x + dx + SPRITE.sideInset - this.win.scrollX;
+    if (footLeft < rect.left || footLeft + SPRITE.width - 2 * SPRITE.sideInset > rect.right) {
+      this.rideEl = null;
+      this.pinned = false;
+      this.vanish(between(this.rng, this.timing.enterDelayMs), true);
+      return true;
+    }
+    const top = rect.top + this.win.scrollY;
     const dy = top - this.top;
     this.seenScroll = { x: this.win.scrollX, y: this.win.scrollY };
     this.top = top;
@@ -1055,6 +1066,11 @@ export class HarimaruController {
       return;
     }
     if (inView) {
+      // 固定の足場の上: 止まった画面で、まだ立てるか (ほかの固定の要素に覆われた・足場が変わった) を確かめる。
+      if (this.segment?.fixed && !this.currentSegment()) {
+        this.vanish(between(this.rng, this.timing.enterDelayMs), true);
+        return;
+      }
       // 逆にスクロールして元の位置が見えてきた: その場の続きから (置き直さない)。
       this.exitSeen = null;
       if (this.intent?.strict) this.intent = null;
@@ -1133,8 +1149,10 @@ export class HarimaruController {
     }
     this.cancelCheck();
     this.stopCursorWatch();
-    // 足場への追従もやめる (休止が解けたときに計測し直す)。
+    // 足場への追従もやめる (休止が解けたときに計測し直す)。スクロールの止まりを待たずに固定の足場の追従も解く。
     this.stopRide();
+    this.pinned = false;
+    this.rideEl = null;
     if (reason === 'hidden' || reason === 'modal') {
       // 位置変化の見張りもやめる (休止が解けたときに足場を計測し直すので、ここで待つ必要はない)。
       this.clearTimer('shift');
@@ -1771,7 +1789,7 @@ export class HarimaruController {
     plans.push(...hopPlans(current, visible, this.boxes, DEFAULT_TERRAIN, this.motion));
     plans.push(...dropPlans(current, visible, this.boxes, DEFAULT_TERRAIN, this.motion));
     if (this.hasClips(['sideMount', 'sideClimb', 'sideLedge', 'climb'])) {
-      plans.push(...climbPlans(current, visible, this.boxes, DEFAULT_TERRAIN, this.motion, { speed: this.behavior.walkSpeed, frameMs: this.animation.walkFrameMs }));
+      plans.push(...climbPlans(current, visible, this.boxes, DEFAULT_TERRAIN, this.motion, { speed: this.behavior.walkSpeed, frameMs: this.animation.walkFrameMs }, this.wide()));
     }
     return this.safePlans(plans, { docBottom: this.docBottom });
   }
@@ -3258,7 +3276,7 @@ export class HarimaruController {
     // 元の絵は左向き。右へ向くときだけ左右反転する。画面に固定された足場 (下部ナビ・固定操作バー) の上に立っている間と、
     // 固定の足場だけの経路の間は、画面に固定して描く (スクロールの始まりに、通知より先に本文と一緒に動いて見えない)。
     const onPath = this.abs !== null && this.path?.frame === 'fixed';
-    const fixed = this.pinned || onPath || (this.placed && this.abs === null && !!this.segment?.fixed);
+    const fixed = onPath || (this.placed && this.abs === null && !!this.segment?.fixed);
     this.sprite.style.position = fixed ? 'fixed' : '';
     const fx = fixed ? x - (onPath ? this.path!.sx : this.win.scrollX) : x;
     const fy = fixed ? y - (onPath ? this.path!.sy : this.win.scrollY) : y;

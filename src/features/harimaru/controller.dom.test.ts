@@ -569,15 +569,51 @@ describe('HarimaruController (PR2)', () => {
     for (let i = 0; i < 2_000 && controller.snapshot().action !== 'hopJump'; i += 1) advance(16);
     advance(400);
     expect(controller.snapshot().airborne).toBe(true);
+    // 縦に 40 px スクロールする (本文の足場・障害物はページ座標なので、経路は同じ位置のまま)。
+    const y = vi.spyOn(window, 'scrollY', 'get').mockImplementation(() => 40);
     window.dispatchEvent(new Event('scroll'));
     expect(controller.snapshot().airborne).toBe(true);
     expect(sprite.dataset.visible).toBe('true');
     for (let i = 0; i < 200 && controller.snapshot().airborne; i += 1) advance(16);
     const state = controller.snapshot();
     expect(state.events).not.toContain('jump:aborted');
+    expect(state.events).not.toContain('jump:faded');
     expect(state.placed).toBe(true);
     expect(state.top).toBe(296);
     expect(sprite.dataset.visible).toBe('true');
+    y.mockRestore();
+  });
+
+  it('本文の足場の間のジャンプの途中で横にスクロールしたら、続けずに描いていた姿のままフェードで消える', () => {
+    current = terrain([{ left: 100, right: 300, top: 300 }, { left: 340, right: 600, top: 296 }]);
+    make2({ behavior: only({ jump: 1, idle: 0.0001 }), motion: { reconsiderChance: 0 } }).start();
+    entered();
+    for (let i = 0; i < 2_000 && controller.snapshot().action !== 'hopJump'; i += 1) advance(16);
+    advance(400);
+    expect(controller.snapshot().airborne).toBe(true);
+    const pose = sprite.style.transform;
+    const x = vi.spyOn(window, 'scrollX', 'get').mockImplementation(() => 30);
+    window.dispatchEvent(new Event('scroll'));
+    const state = controller.snapshot();
+    expect(state.events).toContain('jump:faded');
+    expect(state.placed).toBe(false);
+    expect(sprite.dataset.fading).toBe('true');
+    expect(sprite.style.transform).toBe(pose);
+    x.mockRestore();
+  });
+
+  it('その場で跳ねている途中にスクロールしても、着地の高さへ飛ばずに跳ね続ける', () => {
+    make2({ behavior: only({ hop: 1, idle: 0.0001 }), finePointer: false }).start();
+    entered();
+    for (let i = 0; i < 2_000 && !(controller.snapshot().lift > 2); i += 1) advance(16);
+    const lift = controller.snapshot().lift;
+    expect(lift).toBeGreaterThan(2);
+    window.dispatchEvent(new Event('scroll'));
+    expect(controller.snapshot().lift).toBe(lift);
+    expect(controller.snapshot().events).not.toContain('hop:aborted');
+    for (let i = 0; i < 100 && controller.snapshot().lift > 0; i += 1) advance(16);
+    expect(controller.snapshot().lift).toBe(0);
+    expect(controller.snapshot().placed).toBe(true);
   });
 
   it('ジャンプの途中で足場がホバーなどで動き始めたら、着地の高さが合わないので中断して出直す', () => {

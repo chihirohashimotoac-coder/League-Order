@@ -288,7 +288,10 @@ describe('経路がない・中断', () => {
     }
     expect(concurrent).toBe(0);
     expect(controller.snapshot().placed).toBe(true);
-    expect(entries().filter((e) => !e.startsWith('enter:none'))).toHaveLength(2);
+    const list = entries().filter((e) => !e.startsWith('enter:none'));
+    expect(list).toHaveLength(2);
+    // 中断した上端から入り直す (端の意図を保つ)。
+    expect(list[1]).toMatch(/^enter:top:/);
   });
 
   it('登場の途中でモーダルが開いたら隠れて空中の状態を残さず、閉じると端から入り直す', async () => {

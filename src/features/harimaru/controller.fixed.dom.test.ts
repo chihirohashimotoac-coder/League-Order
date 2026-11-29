@@ -266,4 +266,28 @@ describe('固定の足場とスクロール', () => {
     expect(sprite.dataset.visible).toBe('false');
     expect(controller.snapshot().paused).toContain('modal');
   });
+
+  it('ナビの上でスクロールしている間にナビが狭まって足元の下になくなったら、フェードで消えて出直す。モーダルで休止したら固定の描画を残さない', async () => {
+    let navRight = 1_024;
+    nav.getBoundingClientRect = () => ({ left: 0, right: navRight, top: navTop, bottom: 768, width: navRight, height: 768 - navTop, x: 0, y: navTop, toJSON: () => ({}) }) as DOMRect;
+    controller.start();
+    untilPlaced();
+    const x = controller.snapshot().x;
+    navRight = Math.max(8, x - 10);
+    scrollTo(20);
+    expect(sprite.dataset.fading).toBe('true');
+    expect(controller.snapshot().placed).toBe(false);
+    // 出直してナビに立ち、スクロールの途中でモーダルが開く: 固定の追従を解く。
+    navRight = 1_024;
+    advance(DEFAULT_TIMING.scrollIdleMs + 50);
+    untilPlaced();
+    scrollTo(60);
+    const modal = document.createElement('div');
+    modal.setAttribute('aria-modal', 'true');
+    app.append(modal);
+    await Promise.resolve();
+    expect(sprite.dataset.visible).toBe('false');
+    expect((controller as unknown as { pinned: boolean }).pinned).toBe(false);
+  });
 });
+
