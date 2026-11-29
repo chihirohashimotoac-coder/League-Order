@@ -162,6 +162,9 @@ test('既存のボタンはハリマルの有無で同じように動く (日程
   await expect(page.locator('.app-header h1')).not.toHaveText('サンプルチーム');
   await tab(page, 'ホーム').click();
   await scrollToEntry(page);
+  // ホームの入場アニメーション (CSS) は、止めた時計ではなく実時間で進み、始まるたびに登場を中断する。終わるのを実時間で待つ
+  // (待たないと、中断が重なって 30 秒の間に立てない回があった。§11・§13)。
+  await page.waitForTimeout(1_500);
   await appear(page);
 });
 
@@ -657,10 +660,15 @@ test('追加素材 v0.9・動作素材 v1.0 は描画レイヤーの準備のあ
 test('画面を狭めても、隠れたままのハリマルが右端からはみ出して横スクロールを出さない', async ({ page }) => {
   // 2026-11-25 の本番デプロイで見つかった不具合: 画面幅を 393 → 320 px に狭めた直後、隠れた (不透明度 0) ハリマルが
   // 前の位置 (右端の外) に残り、スマホではレイアウト幅が広がって横スクロールが出た。時計を止めてその状態を固定する。
-  await page.clock.install();
+  // 乱数と時計は読み込みの前に固定する (種 1 は本文の足場に立つ): 固定しないと、体が下部ナビの上に立つ回があり、画面の
+  // 大きさを変えたときの通知で、動いたナビの上辺に合わせて描き直されて (正しい動き)、右端の外に残る前提が崩れた
+  // (main・PR #69 とも 20〜30 回に 1 回。種 20261126 はナビに立つ)。
+  const start = Date.parse('2026-11-26T03:00:00Z');
+  await seedRandom(page, 1);
+  await page.clock.install({ time: start });
+  await page.clock.pauseAt(start + 1_000);
   await openSampleHome(page);
   await appear(page);
-  await page.clock.pauseAt(Date.now() + 60_000);
   const width = page.viewportSize()!.width;
   // 隠れた状態 (不透明度 0) を作り、右端の手前に置く。
   await sprite(page).evaluate((el, x) => {

@@ -298,6 +298,12 @@ export interface MotionParams {
   /** 直前に渡った 2 つの足場の間の経路を選びにくくする時間と、その間の重みの係数。 */
   pairCooldownMs: number;
   pairPenalty: number;
+  /** PC: 最近着地した 3 つの足場の要素へ戻る経路の重みの係数 (同じ段の往復を減らす。0 にはしない)。 */
+  revisitPenalty: number;
+  /** PC: 最近行っていない足場への安全な経路があるとき、移動の重みに掛ける係数 (同じ段にとどまらない)。 */
+  wideJumpBoost: number;
+  /** PC: 固定の足場 (下部ナビ・固定操作バー) の上で行動を選ぶとき、本文へ渡れる経路があれば渡る確率。 */
+  fixedLeaveChance: number;
 }
 
 export const DEFAULT_MOTION: MotionParams = {
@@ -328,4 +334,7 @@ export const DEFAULT_MOTION: MotionParams = {
   reconsiderChance: 0.15,
   pairCooldownMs: 30_000,
   pairPenalty: 0.15,
+  revisitPenalty: 0.35,
+  wideJumpBoost: 1.8,
+  fixedLeaveChance: 0.6,
 };

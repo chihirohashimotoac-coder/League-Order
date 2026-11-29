@@ -37,7 +37,7 @@ const calm: typeof DEFAULT_BEHAVIOR = {
   sleepWhenInactive: 0,
 };
 
-function make(options: { seed?: number; motion?: Partial<MotionParams>; entryFrom?: 'left' | 'right' | null; sheets?: boolean } = {}): HarimaruController {
+function make(options: { seed?: number; motion?: Partial<MotionParams>; entryFrom?: 'left' | 'right' | null; sheets?: boolean; wide?: boolean } = {}): HarimaruController {
   controller = new HarimaruController({
     sprite,
     root,
@@ -51,6 +51,7 @@ function make(options: { seed?: number; motion?: Partial<MotionParams>; entryFro
     finePointer: false,
     motion: { ...DEFAULT_MOTION, entryMaxGap: 120, entryRetreatChance: 0, ...options.motion },
     entryFrom: options.entryFrom ?? null,
+    wide: () => options.wide === true,
   });
   controller.setSheet('base', 'base.png');
   if (options.sheets !== false) for (const id of CLIP_IDS) controller.setSheet(id, `${id}.png`);
@@ -245,15 +246,39 @@ describe('経路がない・中断', () => {
     expect(entries().filter((e) => !e.startsWith('enter:none'))[0]).toMatch(/^enter:left:/);
   });
 
-  it('登場の途中のスクロールでは即座に隠れ、止まってから同じ意図で端から入り直す (二重に登場しない)', () => {
+  it('左右の端から本文の足場への登場は、途中でスクロールしても足場と一緒に動くので続ける', () => {
     make().start();
     for (let t = 0; t < 10_000 && !controller.snapshot().entering; t += 16) advance(16);
     advance(200);
+    scrollTo(40);
+    expect(sprite.dataset.visible).toBe('true');
     expect(controller.snapshot().entering).not.toBeNull();
+    for (let t = 0; t < 15_000 && !controller.snapshot().placed; t += 16) advance(16);
+    expect(controller.snapshot().placed).toBe(true);
+    expect(controller.snapshot().top).toBe(300);
+    expect(entries().filter((e) => !e.startsWith('enter:none'))).toHaveLength(1);
+  });
+
+  it('上端からの登場の途中のスクロールでは、描いていた姿のまま短くフェードで消え、止まってから同じ端から入り直す (二重に登場しない)', () => {
+    // PC で左右から入れない (左右の空白が広い): 上端から入る (落ちる高さ 200 px)。
+    boxes = [{ left: 60, right: 400, top: 200, bottom: 420 }];
+    make({ wide: true, motion: { entryMaxGap: 0 } }).start();
+    for (let t = 0; t < 10_000 && !controller.snapshot().entering; t += 16) advance(16);
+    advance(200);
+    expect(controller.snapshot().entering).toMatch(/^top:/);
+    const pose = sprite.style.transform;
     scrollTo(0);
     expect(sprite.dataset.visible).toBe('false');
+    expect(sprite.dataset.fading).toBe('true');
+    expect(sprite.style.transform).toBe(pose);
     expect(controller.snapshot().entering).toBeNull();
     expect(controller.snapshot().airborne).toBe(false);
+    // 続けてスクロールしても、フェードを始め直さない・描き直さない。
+    scrollTo(10);
+    advance(100);
+    scrollTo(0);
+    expect(sprite.dataset.fading).toBe('true');
+    expect(sprite.style.transform).toBe(pose);
     // 止まったあと、新しい登場は 1 つだけ。登場の途中でないのに見えているフレームはない。
     let concurrent = 0;
     for (let t = 0; t < 15_000 && !controller.snapshot().placed; t += 16) {
@@ -263,7 +288,10 @@ describe('経路がない・中断', () => {
     }
     expect(concurrent).toBe(0);
     expect(controller.snapshot().placed).toBe(true);
-    expect(entries().filter((e) => !e.startsWith('enter:none'))).toHaveLength(2);
+    const list = entries().filter((e) => !e.startsWith('enter:none'));
+    expect(list).toHaveLength(2);
+    // 中断した上端から入り直す (端の意図を保つ)。
+    expect(list[1]).toMatch(/^enter:top:/);
   });
 
   it('登場の途中でモーダルが開いたら隠れて空中の状態を残さず、閉じると端から入り直す', async () => {
@@ -418,7 +446,8 @@ describe('監査 (2 回目) の指摘の回帰', () => {
       make({ seed }).start();
       for (let t = 0; t < 10_000 && !controller.snapshot().entering; t += 16) advance(16);
       const first = controller.snapshot().entering!.split(':')[0];
-      scrollTo(0);
+      // スクロール以外の中断 (左右の端から本文の足場への登場は、スクロールでは続ける)。
+      window.dispatchEvent(new Event('resize'));
       recordUntilPlaced();
       const list = entries().filter((e) => !e.startsWith('enter:none'));
       expect(list[1].split(':')[1], `seed ${seed}`).toBe(first);
@@ -478,7 +507,8 @@ describe('監査 (3 回目) の指摘の回帰', () => {
     const first = controller.snapshot().entering!.split(':')[0];
     // その端の側の足場がなくなる (反対側には経路がある)。
     boxes = boxes.filter((b) => (first === 'left' ? b.left > 500 : b.left < 500));
-    scrollTo(0);
+    // スクロール以外の中断 (左右の端から本文の足場への登場は、スクロールでは続ける)。
+    window.dispatchEvent(new Event('resize'));
     advance(8_000);
     expect(controller.snapshot().placed).toBe(false);
     expect(controller.snapshot().intent).toBe(first);

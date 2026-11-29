@@ -14,6 +14,7 @@
  *   いまの足場が消えた・動いたら、その場で姿を消して安全な場所から出直す。
  * - ユーザーの操作は「最後に操作した時刻」を記録するだけ (受動的なリスナー)。既定の動作は止めない。
  */
+import { SPLIT_QUERY } from '../../components/useMediaQuery';
 import { actionWeights, decideNext, between, clamp, type Decision, type HarimaruAction, type Rng } from './behavior';
 import { isAvailable, type MotionId } from './clips';
 import { classifyGesture, cursorReaction, intersects, reactionFor, recentTimes, touchZone, type Reaction } from './interaction';
@@ -31,7 +32,7 @@ import {
   type MotionParams,
   type TimingParams,
 } from './params';
-import { climbPlans, dropPlans, entryPlans, hopPlans, pickPlan, retreatOf, stepAt, stepsAreClear, stepsMargin, stepsTouching, type Edge, type EntryMode, type MovePlan, type Pose, type Step } from './paths';
+import { boundsOf, climbPlans, dropPlans, entryPlans, hopPlans, pickPlan, retreatOf, stepAt, stepsAreClear, sweptBoxes, stepsMargin, stepsTouching, type Edge, type EntryMode, type MovePlan, type Pose, type Step } from './paths';
 import {
   BACKGROUND_SIZE,
   CLIPS,
@@ -110,6 +111,8 @@ export interface ControllerOptions {
   available?: (id: MotionId) => boolean;
   /** テスト用: マウスでホバーできる画面か (既定: matchMedia で判定)。 */
   finePointer?: boolean;
+  /** テスト用: PC の配置か (既定: アプリの横並びの配置と同じ SPLIT_QUERY を、そのつど matchMedia で判定)。 */
+  wide?: () => boolean;
   /** 観戦リアクションのエフェクトを描く要素 (描画レイヤーの子。本体と同じく pointer-events: none)。 */
   effect?: HTMLElement;
   /** 観戦リアクションの調整値。 */
@@ -208,6 +211,7 @@ export class HarimaruController {
   private readonly interaction: InteractionParams;
   private readonly available: (id: MotionId) => boolean;
   private readonly finePointer: boolean;
+  private readonly wide: () => boolean;
   private readonly obstaclesIn: ObstaclesIn;
   private motion: MotionParams;
   /** 次に入る端の意図 (登場に成功するまで保つ。引っ込む仕草では消さない)。 */
@@ -221,6 +225,22 @@ export class HarimaruController {
   private exitSeen: 'top' | 'bottom' | null = null;
   /** 経路を再生している間の、セルの左上 (ページ座標)。null なら立ち位置から描く。 */
   private abs: { x: number; y: number } | null = null;
+  /**
+   * 再生中の経路 (登場・足場の間の移動) の座標系。fixed = 画面に固定された足場だけを使う経路 (再生を始めたときの
+   * スクロール位置 sx・sy で計画した画面の座標)、page = 本文の足場だけを使う経路。null は混ざる・上下の端からの経路
+   * (スクロールで続けられない)。
+   */
+  private path: { frame: 'fixed' | 'page' | null; sx: number; sy: number; plan: MovePlan; scrolled: boolean } | null = null;
+  /** スクロールで中断した姿を、描いていた姿勢と位置のままフェードで消している間 (描き直さない)。 */
+  private fading = false;
+  /** PC: 最近着地した足場の要素 (同じ段へすぐ戻る候補を選びにくくする)。 */
+  private recent: Element[] = [];
+  /**
+   * PC: 足場の間を移って着いた直後の記録。from = 来た足場の要素、fromSegment = 来た足場の区間 (複数の要素の上辺が
+   * つながった足場など、要素で特定できないときに使う。登場ならどちらも null)。着いた段でその場の行動を 1 回終える
+   * まで (started → acted)、来た足場へ戻る候補を選ばない (短い往復を続けない)。
+   */
+  private landing: { from: Element | null; fromSegment: Segment | null; started: boolean; acted: boolean } | null = null;
   /** 最後の計測での足場の要素の箱 (platformEls と同じ順) と、文書の下端。 */
   private boxes: readonly Rect[] = [];
   private docBottom: number | undefined;
@@ -339,6 +359,7 @@ export class HarimaruController {
     this.timing = options.timing ?? DEFAULT_TIMING;
     this.interaction = options.interaction ?? DEFAULT_INTERACTION;
     this.available = options.available ?? ((id) => isAvailable(id) && (!NEEDS_SHEET.has(id) || this.sheets.has(id as ClipId)));
+    this.wide = options.wide ?? (() => typeof this.win.matchMedia === 'function' && this.win.matchMedia(SPLIT_QUERY).matches);
     this.finePointer =
       options.finePointer ??
       (typeof this.win.matchMedia === 'function' && this.win.matchMedia('(hover: hover) and (pointer: fine)').matches);
@@ -884,15 +905,27 @@ export class HarimaruController {
     }
   }
 
-  /** ジャンプの途中で画面が動いた・変わった: 経路の安全を保てないので、即座に隠れて安全な足場から出直す。 */
-  private abortAirborne(): boolean {
+  /**
+   * ジャンプの途中で画面が動いた・変わった: 経路の安全を保てないので、隠れて安全な足場から出直す。スクロールでは、
+   * 固定の足場だけ・本文の足場だけを使う経路 (左右の端からの登場・足場の間の移動) は、足場と一緒に動くので続ける。
+   * 続けられなければ、描いていた姿勢と位置のまま短くフェードで消す (それ以外の契機は即座に消す)。
+   */
+  private abortAirborne(scroll = false): boolean {
     if (this.airborne) {
-      this.log('jump:aborted');
-      this.vanish(between(this.rng, this.timing.enterDelayMs));
+      // 横のスクロール・ピンチズームでは、端から入る・足場をつなぐ前提 (画面の左右の端の位置) が変わるので続けない。
+      const sideways = this.win.scrollX !== this.path?.sx || (this.win.visualViewport?.scale ?? 1) !== 1;
+      if (scroll && this.path?.frame && !sideways) {
+        this.path.scrolled = true;
+        // 体が重なってはいけないもの (入力欄など) が、スクロールで経路にかかってきたら続けない (通知のたびに確かめる)。
+        if (this.pathStillClear()) return false;
+      }
+      this.log(scroll ? 'jump:faded' : 'jump:aborted');
+      this.vanish(between(this.rng, this.timing.enterDelayMs), scroll);
       return true;
     }
     // その場で跳ねている途中: 頭の上の余白を確かめ直せないので、足場に降りて立ち止まる (立ち姿は呼ぶ側で確かめる)。
-    if (this.lift > 0 && this.placed) {
+    // スクロールでは、足場と一緒に動くので跳ね続ける (着地の高さへ飛ばない)。
+    if (this.lift > 0 && this.placed && !scroll) {
       this.log('hop:aborted');
       this.interrupt();
       this.action = 'idle';
@@ -919,7 +952,9 @@ export class HarimaruController {
   private rideFixed(): boolean {
     if (!this.placed || this.airborne || !this.segment?.fixed) return false;
     if (!this.rideEl) {
-      const index = this.boxes.findIndex((b) => (b as Rect & { fixed?: boolean }).fixed && Math.abs(b.top - this.top) <= SNAP_TOLERANCE + 1);
+      const index = this.boxes.findIndex(
+        (b) => (b as Rect & { fixed?: boolean }).fixed && Math.abs(b.top - this.top) <= SNAP_TOLERANCE + 1 && b.left <= this.x + SPRITE.sideInset + 1 && b.right >= this.x + SPRITE.width - SPRITE.sideInset - 1,
+      );
       this.rideEl = index >= 0 ? (this.platformEls[index] ?? null) : null;
     }
     const el = this.rideEl;
@@ -927,28 +962,43 @@ export class HarimaruController {
     if (!rect || rect.width <= 0 || rect.height <= 0 || rect.top <= 0 || rect.top >= this.win.innerHeight) {
       this.rideEl = null;
       this.pinned = false;
-      this.vanish(between(this.rng, this.timing.enterDelayMs));
+      this.vanish(between(this.rng, this.timing.enterDelayMs), true);
+      return true;
+    }
+    const dx = this.win.scrollX - this.seenScroll.x;
+    // 固定の足場が横にずれた・狭まった: 足元の真下に上辺がなければ、見えている姿をフェードで消して出直す。
+    const footLeft = this.x + dx + SPRITE.sideInset - this.win.scrollX;
+    if (footLeft < rect.left || footLeft + SPRITE.width - 2 * SPRITE.sideInset > rect.right) {
+      this.rideEl = null;
+      this.pinned = false;
+      this.vanish(between(this.rng, this.timing.enterDelayMs), true);
       return true;
     }
     const top = rect.top + this.win.scrollY;
-    const dx = this.win.scrollX - this.seenScroll.x;
     const dy = top - this.top;
     this.seenScroll = { x: this.win.scrollX, y: this.win.scrollY };
     this.top = top;
     this.x += dx;
-    const s = this.segment;
-    this.segment = { ...s, top: s.top + dy, left: s.left + dx, right: s.right + dx, minX: s.minX + dx, maxX: s.maxX + dx };
+    this.segment = shifted(this.segment, dx, dy);
     this.pinned = true;
     this.place();
     return true;
   }
 
   private onScroll(): void {
-    this.abortAirborne();
+    this.abortAirborne(true);
     this.stopLiveOnViewChange();
     this.noteActivity();
     const riding = this.rideFixed();
     this.seenScroll = { x: this.win.scrollX, y: this.win.scrollY };
+    // その場で跳ねている途中: スクロールのあとの画面で頭の上の空きを確かめ直す (入力欄などがかかれば、姿のままフェード)。
+    if (this.lift > 0 && this.placed && !this.airborne) {
+      this.view = viewport(this.win);
+      if (!this.hopRoom()) {
+        this.log('hop:faded');
+        this.vanish(between(this.rng, this.timing.enterDelayMs), true);
+      }
+    }
     // スクロールの速さ (CSS px / 秒) の最大を、止まるまで覚えておく。
     const t = this.now();
     const y = this.win.scrollY;
@@ -990,10 +1040,23 @@ export class HarimaruController {
   }
 
   private onScrollEnd(): void {
+    // スクロールしても続けた経路の途中: 着いてから確かめる (抜けた端の記録は立ち姿で決める。速さの記録は着くまで残す)。
+    if (this.airborne && this.placed && (!this.path?.scrolled || this.pathStillClear())) {
+      this.scrollTimer = this.win.setTimeout(() => {
+        this.scrollTimer = null;
+        this.onScrollEnd();
+      }, 100);
+      return;
+    }
     const fast = this.scrollPeak >= this.interaction.fastScroll;
     this.scrollPeak = 0;
     this.lastScroll = null;
-    // 下部ナビの上で画面に固定していた描画を、ページ座標に戻す (位置はスクロールのたびに合わせてある)。
+    // 止まった画面で、続けた経路に重なってはいけないものがかかっていれば、姿のままフェード。
+    if (this.airborne && this.path?.scrolled && !this.pathStillClear()) {
+      this.vanish(between(this.rng, this.timing.enterDelayMs), true);
+      return;
+    }
+    // 固定の足場の追従を終える (描画は、固定の足場に立っている間は画面に固定のまま。位置はスクロールのたびに合わせてある)。
     if (this.pinned) {
       this.pinned = false;
       this.rideEl = null;
@@ -1016,9 +1079,9 @@ export class HarimaruController {
     const drawn = this.drawnRange();
     const posedNow = this.sink !== 0 || this.lift !== 0 || this.poseX !== 0 || this.poseY !== 0;
     if (!inView && !posedNow && drawn.foot > view.top && drawn.head < view.bottom) {
-      // 元の位置にまだ立てるか (足場・文字・部品) を確かめてから描く。立てなければ隠れて出直す。
+      // 元の位置にまだ立てるか (足場・文字・部品) を確かめてから描く。立てなければ、見えている部分をフェードで消して出直す。
       if (!this.currentSegment()) {
-        this.vanish(between(this.rng, this.timing.enterDelayMs));
+        this.vanish(between(this.rng, this.timing.enterDelayMs), true);
         return;
       }
       this.exitSeen = null;
@@ -1028,6 +1091,11 @@ export class HarimaruController {
       return;
     }
     if (inView) {
+      // 固定の足場の上: 止まった画面で、まだ立てるか (ほかの固定の要素に覆われた・足場が変わった) を確かめる。
+      if (this.segment?.fixed && !this.currentSegment()) {
+        this.vanish(between(this.rng, this.timing.enterDelayMs), true);
+        return;
+      }
       // 逆にスクロールして元の位置が見えてきた: その場の続きから (置き直さない)。
       this.exitSeen = null;
       if (this.intent?.strict) this.intent = null;
@@ -1106,8 +1174,10 @@ export class HarimaruController {
     }
     this.cancelCheck();
     this.stopCursorWatch();
-    // 足場への追従もやめる (休止が解けたときに計測し直す)。
+    // 足場への追従もやめる (休止が解けたときに計測し直す)。スクロールの止まりを待たずに固定の足場の追従も解く。
     this.stopRide();
+    this.pinned = false;
+    this.rideEl = null;
     if (reason === 'hidden' || reason === 'modal') {
       // 位置変化の見張りもやめる (休止が解けたときに足場を計測し直すので、ここで待つ必要はない)。
       this.clearTimer('shift');
@@ -1242,8 +1312,10 @@ export class HarimaruController {
   }
 
   private currentSegment(): Segment | null {
+    // 固定の足場に立っていれば固定の足場から探す (同じ高さに来た本文の足場に乗り移らない)。
+    const fixed = this.segment?.fixed === true;
     this.survey();
-    this.segment = findSegment(this.segments, this.top, this.x, SNAP_TOLERANCE);
+    this.segment = (fixed ? findSegment(this.segments.filter((s) => s.fixed), this.top, this.x, SNAP_TOLERANCE) : null) ?? findSegment(this.segments, this.top, this.x, SNAP_TOLERANCE);
     // 小さなずれ (フォントの読み込み・端数・ホバーで浮くタイル) は、足元を新しい上辺に合わせ直す。
     if (this.segment) {
       // 段の高さ (最も高い上辺) ではなく、真下の足場の上辺に立つ。
@@ -1330,7 +1402,11 @@ export class HarimaruController {
     return intent ? [intent.edge, ...order.filter((e) => e !== intent.edge)] : order;
   }
 
-  /** 登場の経路を選ぶ (安全な経路のある最初の端から)。なければ null (記録だけ残す)。 */
+  /**
+   * 登場の経路を選ぶ (安全な経路のある最初の端から)。なければ null (記録だけ残す)。
+   * PC (wide) の初回・画面遷移では、左右の端から本文の足場へ (なければ、そこから本文へ渡れる固定の足場へ) 入るのを
+   * 優先し、それもなければ上端から本文の足場へ落ちて入る。どちらもなければ左右の端から固定の足場へ入る。
+   */
   private planEntry(terrain: MeasuredTerrain): MovePlan | null {
     const view = terrain.view;
     const visible = visibleSegments(this.segments, view);
@@ -1340,18 +1416,58 @@ export class HarimaruController {
     const retreat = peek && this.lastEntryMode !== 'retreat' && this.rng() < this.motion.entryRetreatChance;
     const holdMs = between(this.rng, this.motion.peekHoldMs);
     const walk = { speed: this.behavior.walkSpeed, frameMs: this.animation.walkFrameMs };
-    for (const edge of edges) {
-      // 下端からは側面をよじ登る (その素材がなければ入らない)。上端・左右の素材がなくても、v0.2 のコマで描ける。
-      if (edge === 'bottom' && !this.hasClips(['sideMount', 'sideClimb', 'sideLedge', 'climb'])) continue;
+    const wide = this.wide();
+    const take = (edge: Edge, targets = visible): { plan: MovePlan; margin: number; penalty: number }[] => {
       const dir: -1 | 1 = this.rng() < 0.5 ? -1 : 1;
-      const plans = entryPlans(edge, visible, this.boxes, view, { mode: peek ? 'peek' : 'direct', holdMs, dir, docBottom: terrain.docBottom, walk }, DEFAULT_TERRAIN, this.motion);
-      const safe = this.safePlans(plans, { beyond: edge, docBottom: terrain.docBottom });
+      const plans = entryPlans(edge, targets, this.boxes, view, { mode: peek ? 'peek' : 'direct', holdMs, dir, docBottom: terrain.docBottom, walk }, DEFAULT_TERRAIN, this.motion);
+      return this.safePlans(plans, { beyond: edge, docBottom: terrain.docBottom });
+    };
+    const choose = (safe: readonly { plan: MovePlan; margin: number; penalty: number }[]): MovePlan | null => {
       const chosen = pickPlan(this.rng, safe);
-      if (!chosen) continue;
-      return retreat ? retreatOf(chosen.plan) : chosen.plan;
+      return chosen ? (retreat ? retreatOf(chosen.plan) : chosen.plan) : null;
+    };
+    const sides = edges.filter((e) => e === 'left' || e === 'right');
+    if (wide && sides.length === edges.length) {
+      // PC: 左右の両方の候補を、本文 → 本文へ渡れる固定の足場 → (上端) → ほかの固定の足場の順に選ぶ (同じ順位では端の好み)。
+      // 抜けた端の意図 (strict) があれば、その端だけ。
+      const reach = new Map<Segment, boolean>();
+      const reaches = (segment: Segment): boolean => reach.get(segment) ?? reach.set(segment, this.reachesContent(segment)).get(segment)!;
+      const found = sides.map((edge) => {
+        const safe = take(edge);
+        const content = safe.filter((o) => !o.plan.end?.segment.fixed);
+        const bars = safe.filter((o) => o.plan.end?.segment.fixed);
+        const linked = content.length > 0 ? [] : bars.filter((o) => reaches(o.plan.end!.segment));
+        return { content, linked, bars };
+      });
+      for (const tier of ['content', 'linked'] as const) {
+        for (const f of found) {
+          const plan = choose(f[tier]);
+          if (plan) return plan;
+        }
+      }
+      if (!this.intent?.strict) {
+        const plan = choose(take('top', visible.filter((s) => !s.fixed)));
+        if (plan) return plan;
+      }
+      for (const f of found) {
+        const plan = choose(f.bars);
+        if (plan) return plan;
+      }
+    } else {
+      for (const edge of edges) {
+        // 下端からは側面をよじ登る (その素材がなければ入らない)。上端・左右の素材がなくても、v0.2 のコマで描ける。
+        if (edge === 'bottom' && !this.hasClips(['sideMount', 'sideClimb', 'sideLedge', 'climb'])) continue;
+        const plan = choose(take(edge));
+        if (plan) return plan;
+      }
     }
     this.log(`enter:none:${edges.join('/')}`);
     return null;
+  }
+
+  /** PC: 固定の足場から、いま見えている本文の足場へ安全に渡れる経路 (歩いて寄ってからの移動) があるか。 */
+  private reachesContent(segment: Segment): boolean {
+    return this.safeMoves(segment).some((o) => o.plan.end && !o.plan.end.segment.fixed);
   }
 
   /**
@@ -1407,7 +1523,7 @@ export class HarimaruController {
       if (!stepsAreClear(plan.steps, obstacles, clear)) continue;
       // 選びやすさ: 往復の抑制、文字にかからない経路、着いた先で歩ける幅とその先へ進める経路。
       const readable = stepsTouching(plan.steps, soft) > 0 ? this.motion.textTouchWeight : 1;
-      const penalty = this.pairPenalty(plan) * readable * this.onward(plan.end?.segment ?? null, onwardCache);
+      const penalty = this.pairPenalty(plan) * this.revisit(plan) * readable * this.onward(plan.end?.segment ?? null, onwardCache);
       out.push({ plan, margin: stepsMargin(plan.steps, obstacles, clear), penalty });
     }
     return out;
@@ -1473,6 +1589,70 @@ export class HarimaruController {
     return same && a !== null && b !== null ? this.motion.pairPenalty : 1;
   }
 
+  /** PC: 最近着地した足場の要素へ戻る経路を選びにくくする (同じ段の往復を減らす。狭い場所では戻ってもよい)。 */
+  private revisit(plan: MovePlan): number {
+    const el = plan.toBox !== null ? this.platformEls[plan.toBox] : undefined;
+    return this.wide() && el && this.recent.includes(el) ? this.motion.revisitPenalty : 1;
+  }
+
+  /** PC: 着地した足場の要素を覚える (直近 3 つ) と、来た足場 (着いた直後に戻らない)。 */
+  private noteLanding(plan: MovePlan, fromSegment: Segment | null = null): void {
+    const el = plan.toBox !== null ? this.platformEls[plan.toBox] : undefined;
+    if (el) this.recent = [...this.recent.filter((e) => e !== el), el].slice(-3);
+    this.landing = { from: plan.fromBox !== null ? (this.platformEls[plan.fromBox] ?? null) : null, fromSegment, started: false, acted: false };
+  }
+
+  /** PC: 候補の移動が、着いた直後に来た足場へ戻るものか (要素が同じか、着く区間が来た区間と同じ)。 */
+  private goesBack(plan: MovePlan): boolean {
+    const l = this.landing;
+    if (!l) return false;
+    const to = plan.toBox !== null ? this.platformEls[plan.toBox] : undefined;
+    if (l.from && to === l.from) return true;
+    const a = l.fromSegment;
+    const b = plan.end?.segment;
+    return !!a && !!b && !a.fixed && !b.fixed && Math.abs(a.top - b.top) <= 1 && Math.abs(a.left - b.left) <= 1 && Math.abs(a.right - b.right) <= 1;
+  }
+
+  /** 経路の座標系 (スクロールで続けられるか)。上下の端からの登場・固定と本文の足場をまたぐ経路は null。 */
+  private frameOf(plan: MovePlan): 'fixed' | 'page' | null {
+    if (plan.edge === 'top' || plan.edge === 'bottom') return null;
+    const kinds = [plan.fromBox, plan.toBox, plan.wallBox].filter((i): i is number => i !== null).map((i) => !!(this.boxes[i] as (Rect & { fixed?: boolean }) | undefined)?.fixed);
+    if (kinds.length === 0) return null;
+    return kinds.every(Boolean) ? 'fixed' : kinds.some(Boolean) ? null : 'page';
+  }
+
+  /** 経路を再生し始める (座標系とスクロール位置を覚える)。 */
+  private beginPath(plan: MovePlan): void {
+    this.path = { frame: this.frameOf(plan), sx: this.win.scrollX, sy: this.win.scrollY, plan, scrolled: false };
+  }
+
+  /**
+   * スクロールで続けている経路が、いまの画面でも体が重なってはいけないもの (hard) にかからないか。経路自身の足場の要素の
+   * 箱は、計画のとき (safePlans) と同じく、背景色・枠だけの飾りなら decorAllowance だけ縮めて数える (重要な表示・
+   * フォーカスの輪は縮めない)。見えている範囲は数えない (外へ出た部分は描かれない)。
+   */
+  private pathStillClear(): boolean {
+    const p = this.path;
+    if (!p) return true;
+    const { dx, dy } = this.pathShift();
+    const steps = dx === 0 && dy === 0 ? p.plan.steps : p.plan.steps.map((step) => ({ ...step, x: step.x + dx, y: step.y + dy }));
+    const own = new Set([p.plan.fromBox, p.plan.toBox, p.plan.wallBox].filter((i): i is number => i !== null).map((i) => this.platformEls[i]));
+    const decor = this.motion.decorAllowance;
+    const obstacles = this.bodyObstacles([boundsOf(sweptBoxes(steps))]).map((o) => {
+      const source = (o as Rect & { source?: Element }).source;
+      return source && own.has(source) && this.decorative(source) ? { left: o.left + decor, top: o.top, right: o.right - decor, bottom: o.bottom - decor } : o;
+    });
+    const clear = stepsAreClear(steps, obstacles, { view: { top: -Infinity, bottom: Infinity, left: -Infinity, right: Infinity } });
+    if (!clear) this.log('path:blocked');
+    return clear;
+  }
+
+  /** 固定の足場の経路を再生している間にスクロールした量 (着いた先のページ座標をずらす)。 */
+  private pathShift(): { dx: number; dy: number } {
+    const p = this.path;
+    return p?.frame === 'fixed' ? { dx: this.win.scrollX - p.sx, dy: this.win.scrollY - p.sy } : { dx: 0, dy: 0 };
+  }
+
   private hasClips(ids: readonly ClipId[]): boolean {
     return ids.every((id) => this.sheets.has(id));
   }
@@ -1493,12 +1673,14 @@ export class HarimaruController {
     this.exitSeen = null;
     this.action = 'enter';
     this.log(`enter:${plan.edge}:${plan.mode}`);
+    this.beginPath(plan);
+    const client = this.path?.frame === 'fixed';
     const target = plan.toBox !== null ? this.platformEls[plan.toBox] : undefined;
-    const held = target ? this.pageRect(target) : null;
+    const held = target ? this.frameRect(target, client) : null;
     // 端から現れるときはフェードしない (見え始めた画素から連続して描く)。
     this.sprite.dataset.instant = 'true';
-    this.playSteps(plan.steps, () => this.finishEntry(plan), () => !target || !held || this.sameRect(target, held));
     this.setVisible(true);
+    this.playSteps(plan.steps, () => this.finishEntry(plan), () => !target || !held || this.sameRect(target, held, client));
   }
 
   private finishEntry(plan: MovePlan): void {
@@ -1516,13 +1698,19 @@ export class HarimaruController {
     }
     this.intent = null;
     this.placed = true;
-    this.x = plan.end.x;
-    this.top = plan.end.top;
-    this.segment = plan.end.segment;
-    this.top = this.footTop() ?? plan.end.top;
+    const { dx, dy } = this.pathShift();
+    const scrolled = this.path?.scrolled === true;
+    this.path = null;
+    this.x = plan.end.x + dx;
+    this.top = plan.end.top + dy;
+    this.segment = shifted(plan.end.segment, dx, dy);
+    this.top = this.footTop() ?? this.top;
+    this.noteLanding(plan);
     this.action = 'idle';
     this.render(ROW.idle, IDLE_OPEN);
     this.idle(between(this.rng, this.behavior.idleMs));
+    // スクロールしながら着いた: 止まった画面で立てるかを、次の描画の前に確かめる。
+    if (scrolled) this.checkSoon();
   }
 
   private pageRect(el: Element): Rect {
@@ -1530,10 +1718,17 @@ export class HarimaruController {
     return { left: r.left + this.win.scrollX, top: r.top + this.win.scrollY, right: r.right + this.win.scrollX, bottom: r.bottom + this.win.scrollY };
   }
 
+  /** 要素の位置 (client = 画面の座標。固定の足場の経路で使う)。 */
+  private frameRect(el: Element, client: boolean): Rect {
+    if (!client) return this.pageRect(el);
+    const r = el.getBoundingClientRect();
+    return { left: r.left, top: r.top, right: r.right, bottom: r.bottom };
+  }
+
   /** 要素がまだ同じ場所にあるか (経路の再生中、毎フレームに 1 要素だけ確かめる)。 */
-  private sameRect(el: Element, rect: Rect): boolean {
+  private sameRect(el: Element, rect: Rect, client = false): boolean {
     if (!el.isConnected) return false;
-    const now = this.pageRect(el);
+    const now = this.frameRect(el, client);
     return (
       now.right > now.left &&
       Math.abs(now.top - rect.top) <= 1 &&
@@ -1611,12 +1806,19 @@ export class HarimaruController {
     return this.motion;
   }
 
-  /** 姿を消して (フェード)、delay 後に安全な場所から出直す。待っている観戦の出来事も捨てる (別の場所で再生しない)。 */
-  private vanish(delay: number): void {
+  /**
+   * 姿を消して、delay 後に安全な場所から出直す。待っている観戦の出来事も捨てる (別の場所で再生しない)。fade (スクロールで
+   * 中断したとき) は、描いていた姿勢と位置のまま fadeMs で消す (その間は描き直さず、次の登場も始めない)。
+   */
+  private vanish(delay: number, fade = false): void {
+    if (fade && this.sprite.dataset.visible === 'true') {
+      this.fading = true;
+      this.nextEntryAt = Math.max(this.nextEntryAt, this.now() + this.animation.fadeMs);
+    }
     this.interrupt();
     this.dropPendingLive();
     // 登場の意図 (抜けた端・左右の好み) は保ったまま、端の向こうから出直す。
-    this.setVisible(false);
+    this.setVisible(false, fade);
     this.placed = false;
     this.airborne = false;
     this.lift = 0;
@@ -1664,13 +1866,15 @@ export class HarimaruController {
     plans.push(...hopPlans(current, visible, this.boxes, DEFAULT_TERRAIN, this.motion));
     plans.push(...dropPlans(current, visible, this.boxes, DEFAULT_TERRAIN, this.motion));
     if (this.hasClips(['sideMount', 'sideClimb', 'sideLedge', 'climb'])) {
-      plans.push(...climbPlans(current, visible, this.boxes, DEFAULT_TERRAIN, this.motion, { speed: this.behavior.walkSpeed, frameMs: this.animation.walkFrameMs }));
+      plans.push(...climbPlans(current, visible, this.boxes, DEFAULT_TERRAIN, this.motion, { speed: this.behavior.walkSpeed, frameMs: this.animation.walkFrameMs }, this.wide()));
     }
     return this.safePlans(plans, { docBottom: this.docBottom });
   }
 
   private nextAction(): void {
     if (this.destroyed || this.pauses.size > 0 || !this.placed) return;
+    // 着いた段で始めた行動が終わった (次の行動を選ぶ): 来た足場へ戻ってよい。
+    if (this.landing?.started) this.landing.acted = true;
     // 画面のアニメーション中は位置がずれて見えるので、最後に確かめた足場を使う。
     const segment = this.animating() ? this.segment : this.currentSegment();
     if (!segment) {
@@ -1695,12 +1899,28 @@ export class HarimaruController {
       canRelocate: this.available('hide'),
       available: this.available,
     };
-    // 移動の経路の計測 (障害物の収集) は重いので、移動が選ばれうるときだけ行う。
+    // 移動の経路の計測 (障害物の収集) は重いので、移動が選ばれうるときだけ行う。PC の固定の足場の上では、本文へ渡る
+    // 機会を探すので、いつも計測する。
+    const wide = this.wide();
     const jumpPossible = actionWeights({ ...input, canJump: true }, this.behavior).jump > 0;
-    const moves = jumpPossible ? this.safeMoves(segment) : [];
-    // 安全な候補が少ない (直前に渡った組しかない) ときは、待機や別の行動を選びやすくする。
+    const allMoves = jumpPossible || (wide && segment.fixed) ? this.safeMoves(segment) : [];
+    // PC: 着いた直後は、来た足場へ戻る候補を外す (その場の行動を一度挟んでから戻れる。ほかの足場へは移れる)。
+    const holding = wide && this.landing !== null && !this.landing.acted;
+    const moves = holding ? allMoves.filter((o) => !this.goesBack(o.plan)) : allMoves;
+    // PC の固定の足場 (下部ナビ・固定操作バー) の上: 本文へ渡れる経路があれば、取り付く位置まで歩いて渡りやすくする。
+    if (wide && segment.fixed && this.rng() < this.motion.fixedLeaveChance) {
+      const chosen = pickPlan(this.rng, moves.filter((o) => o.plan.end && !o.plan.end.segment.fixed));
+      if (chosen) {
+        this.move(chosen.plan);
+        return;
+      }
+    }
+    // 安全な候補が少ない (直前に渡った組しかない) ときは、待機や別の行動を選びやすくする。PC で、最近行っていない
+    // 足場への経路があれば、移動を選びやすくする (同じ段にとどまらない)。
     const score = moves.reduce((sum, o) => sum + o.penalty, 0);
-    const behavior = score > 0 && score < 2 ? { ...this.behavior, weights: { ...this.behavior.weights, jump: this.behavior.weights.jump * (score / 2) } } : this.behavior;
+    const fresh = wide && moves.some((o) => this.pairPenalty(o.plan) === 1 && this.revisit(o.plan) === 1);
+    const jump = this.behavior.weights.jump * (score > 0 && score < 2 ? score / 2 : 1) * (fresh ? this.motion.wideJumpBoost : 1);
+    const behavior = jump !== this.behavior.weights.jump ? { ...this.behavior, weights: { ...this.behavior.weights, jump } } : this.behavior;
     let decision = decideNext({ ...input, canJump: moves.length > 0 }, this.rng, behavior);
     // 同じ文字を長く隠し続けない: この位置に着いてからの時間を数え (文字があとから出てきても)、静かな行動は、離れる
     // 移動の時間を見込んだ上限の内側に収める。上限に届く・眠る・伏せて休むときは、文字を隠さない位置へ離れる。
@@ -1713,7 +1933,7 @@ export class HarimaruController {
       const left = this.motion.textHoldMs - (t - this.textHold!.since) - exitMs;
       const long = decision.action === 'sleep' || decision.action === 'rest';
       if (!long && left >= Math.min(decision.durationMs, 1_200)) decision = { ...decision, durationMs: Math.min(decision.durationMs, left) };
-      else if (this.leaveText(exit, moves)) return;
+      else if (this.leaveText(exit, allMoves)) return;
     }
     if (decision.action === 'jump') {
       const chosen = pickPlan(this.rng, moves);
@@ -1777,6 +1997,7 @@ export class HarimaruController {
 
   private run(decision: Decision): void {
     this.recordAction(decision.action);
+    if (this.landing) this.landing.started = true;
     switch (decision.action) {
       case 'walk':
       case 'run': {
@@ -1941,6 +2162,8 @@ export class HarimaruController {
    */
   private move(plan: MovePlan, mayReconsider = true): void {
     this.recordAction('jump');
+    // 踏み切る位置まで歩く・見送って一歩戻る・伏せるのも、着いた段でのその場の行動 (移れたら、着地で記録を作り直す)。
+    if (this.landing) this.landing.started = true;
     this.walk(plan.startX ?? this.x, false, () => {
       // 足場が動いている途中 (ホバーで浮く途中など) は、動いたあとの高さが分からないので移らない。
       if (this.platformsMoving()) {
@@ -1972,21 +2195,29 @@ export class HarimaruController {
       this.action = p.kind === 'hop' ? 'hopJump' : p.kind === 'drop' ? 'drop' : 'wallClimb';
       this.log(`move:${p.kind}`);
       this.airborne = true;
+      this.beginPath(p);
+      const client = this.path?.frame === 'fixed';
       const held = [p.fromBox, p.toBox, p.wallBox]
         .filter((i): i is number => i !== null && this.platformEls[i] !== undefined)
-        .map((i) => [this.platformEls[i], this.pageRect(this.platformEls[i])] as const);
-      this.playSteps(p.steps, () => this.finishMove(p), () => held.every(([el, rect]) => this.sameRect(el, rect)));
+        .map((i) => [this.platformEls[i], this.frameRect(this.platformEls[i], client)] as const);
+      this.playSteps(p.steps, () => this.finishMove(p), () => held.every(([el, rect]) => this.sameRect(el, rect, client)));
     });
   }
 
   private finishMove(plan: MovePlan): void {
     const end = plan.end!;
+    const { dx, dy } = this.pathShift();
+    const scrolled = this.path?.scrolled === true;
+    // 出発した足場の区間 (本文の足場はページ座標で変わらない。固定の足場は要素で見分ける)。
+    const fromSegment = this.segment;
+    this.path = null;
     this.airborne = false;
     this.abs = null;
-    this.x = end.x;
-    this.top = end.top;
-    this.segment = end.segment;
-    this.top = this.footTop() ?? end.top;
+    this.x = end.x + dx;
+    this.top = end.top + dy;
+    this.segment = shifted(end.segment, dx, dy);
+    this.top = this.footTop() ?? this.top;
+    this.noteLanding(plan, fromSegment);
     this.lastPair = {
       a: plan.fromBox !== null ? this.platformEls[plan.fromBox] ?? null : null,
       b: plan.toBox !== null ? this.platformEls[plan.toBox] ?? null : null,
@@ -1997,6 +2228,8 @@ export class HarimaruController {
     this.idle(between(this.rng, this.behavior.idleMs));
     // ときどき着地に失敗して転ぶ (横の小ジャンプだけ。素材がなければ記録だけ)。
     if (plan.kind === 'hop' && this.rng() < MISHAP_CHANCE) this.react('tumble');
+    // スクロールしながら着いた: 止まった画面で立てるかを、次の描画の前に確かめる。
+    if (scrolled) this.checkSoon();
   }
 
   /** 準備の動き (縁を見る・踏み切りの構え) のあとで移動を見送り、同じ足場の上で一歩戻るか、その場に伏せる。 */
@@ -2736,7 +2969,9 @@ export class HarimaruController {
   /** 縁の下に体を出す動作の途中で、掴んでいる足場が消えた・動いた: 即座に隠れて安全な場所から出直す。 */
   private holdLost(): false {
     this.log('hold:lost');
-    this.vanish(between(this.rng, this.timing.enterDelayMs));
+    // スクロールで足場がずれた (通知の前でも): 描いていた姿のままフェードで消す。
+    const scrolled = this.lastScroll !== null || this.win.scrollX !== this.seenScroll.x || this.win.scrollY !== this.seenScroll.y;
+    this.vanish(between(this.rng, this.timing.enterDelayMs), scrolled);
     return false;
   }
 
@@ -3118,6 +3353,8 @@ export class HarimaruController {
   }
 
   private place(): void {
+    // フェードで消している間は、描いていた姿勢と位置のまま (別の場所に描き直さない)。
+    if (this.fading) return;
     const dpr = this.win.devicePixelRatio || 1;
     this.notePosition();
     // 経路の再生中 (登場・小ジャンプ・飛び降り・よじ登り) は、段の位置 (セルの左上) に描く。
@@ -3126,11 +3363,13 @@ export class HarimaruController {
     // 跳ねている間は lift だけ上、沈んでいる間は sink だけ下。
     // 縁にしがみつく・ぶら下がるなどの間は、コマの基準点に合わせたずれ (poseX / poseY) だけ動かす。
     const y = Math.floor((this.abs ? this.abs.y : this.top - SPRITE.height - this.lift + this.sink + this.poseY) * dpr + FOOT_SNAP) / dpr;
-    // 元の絵は左向き。右へ向くときだけ左右反転する。下部ナビの上でスクロールしている間は、画面に固定して描く。
-    const fixed = this.pinned;
+    // 元の絵は左向き。右へ向くときだけ左右反転する。画面に固定された足場 (下部ナビ・固定操作バー) の上に立っている間と、
+    // 固定の足場だけの経路の間は、画面に固定して描く (スクロールの始まりに、通知より先に本文と一緒に動いて見えない)。
+    const onPath = this.abs !== null && this.path?.frame === 'fixed';
+    const fixed = onPath || (this.placed && this.abs === null && !!this.segment?.fixed);
     this.sprite.style.position = fixed ? 'fixed' : '';
-    const fx = fixed ? x - this.win.scrollX : x;
-    const fy = fixed ? y - this.win.scrollY : y;
+    const fx = fixed ? x - (onPath ? this.path!.sx : this.win.scrollX) : x;
+    const fy = fixed ? y - (onPath ? this.path!.sy : this.win.scrollY) : y;
     this.sprite.style.transform = `translate3d(${fx}px, ${fy}px, 0) scaleX(${this.dir > 0 ? -1 : 1})`;
     // カードの裏に沈んでいる部分 (足場の上辺より下) は描かない。
     const hidden = Math.min(SPRITE.height, Math.max(0, this.sink));
@@ -3156,7 +3395,11 @@ export class HarimaruController {
     effect.style.transform = `translate3d(${x}px, ${y}px, 0) scaleX(${this.dir > 0 && !keepText ? -1 : 1})`;
   }
 
-  private setVisible(visible: boolean): void {
+  /** fade = 見えていれば fadeMs で消す (スクロールで中断したとき)。それ以外は即座に (フェードの途中でも打ち切る)。 */
+  private setVisible(visible: boolean, fade = false): void {
+    this.fading = !visible && fade && this.sprite.dataset.visible === 'true';
+    if (this.fading) this.sprite.dataset.fading = 'true';
+    else delete this.sprite.dataset.fading;
     this.sprite.dataset.visible = visible ? 'true' : 'false';
     if (!visible) {
       this.hideEffect();
@@ -3240,6 +3483,7 @@ export class HarimaruController {
     // 途中の経路 (登場など) をやめる。登場の意図は残す (呼ぶ側が姿を消して、同じ端から出直す)。
     this.entering = null;
     this.abs = null;
+    this.path = null;
     if (this.lift !== 0 || this.sink !== 0 || this.poseX !== 0 || this.poseY !== 0 || this.airborne) {
       this.lift = 0;
       this.sink = 0;
@@ -3263,4 +3507,9 @@ export class HarimaruController {
     this.clearTimer('scroll');
     this.clearTimer('shift');
   }
+}
+
+/** 足場をずらした写し (画面に固定された足場の上で、スクロールした量だけページ座標を合わせる)。 */
+function shifted(s: Segment, dx: number, dy: number): Segment {
+  return dx === 0 && dy === 0 ? s : { ...s, top: s.top + dy, left: s.left + dx, right: s.right + dx, minX: s.minX + dx, maxX: s.maxX + dx };
 }

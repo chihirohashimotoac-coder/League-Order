@@ -441,6 +441,7 @@ export function wallsOf(segments: readonly Segment[], boxes: readonly Rect[], te
 /**
  * 高い足場へ、いまの足場の端から側面をよじ登る候補。いまの足場がその要素の側面のすぐ横で切れていて (要素そのものに
  * ふさがれて)、側面が前足をかける高さまで下へ続いていること。旧来の上向きのジャンプの代わり。
+ * liftMount: 取り付きで床から sideMount の位置へ跳び上がる段を入れる (PC の通常移動)。
  */
 export function climbPlans(
   current: Segment,
@@ -449,6 +450,7 @@ export function climbPlans(
   terrain: TerrainParams = DEFAULT_TERRAIN,
   motion: MotionParams = DEFAULT_MOTION,
   walk: { speed: number; frameMs: number } = { speed: 20, frameMs: 170 },
+  liftMount = false,
 ): MovePlan[] {
   const plans: MovePlan[] = [];
   for (const wall of wallsOf(segments, boxes, terrain)) {
@@ -472,11 +474,14 @@ export function climbPlans(
     if (Math.abs(box.top - current.top) < 1) continue;
     const finalX = dir < 0 ? wall.target.maxX : wall.target.minX;
     const y = current.top - SPRITE.height;
-    // 側面に目を向けて、1 歩 (3 px) 寄ってから前足をかける。
+    // 側面に目を向けて、1 歩 (3 px) 寄ってから前足をかける。liftMount (PC) は、床から小さく跳び上がって前足をかける
+    // (取り付きで足元の位置が約 10 px 飛ばない)。
     const approach: Step[] = [
       { pose: IDLE, x: standX, y, dir, ms: 150, tween: 'hold' },
       { pose: WALK(1), x: standX, y, dir, ms: 85, tween: 'linear' },
-      { pose: WALK(1), x: standX + dir * 3, y, dir, ms: 0, tween: 'hold' },
+      liftMount
+        ? { pose: clip('sideMount'), x: standX + dir * 3, y, dir, ms: 90, tween: 'linear' }
+        : { pose: WALK(1), x: standX + dir * 3, y, dir, ms: 0, tween: 'hold' },
     ];
     const climb = climbSteps(wall.face, mountY, box.top, dir, finalX, motion);
     const settled = settleOn([...approach, ...climb], wall.target, walk.speed, walk.frameMs);

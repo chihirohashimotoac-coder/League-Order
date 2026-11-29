@@ -2,6 +2,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { seededRng } from './behavior';
 import { HarimaruController } from './controller';
 import { DEFAULT_ANIMATION, DEFAULT_BEHAVIOR, DEFAULT_INTERACTION, DEFAULT_MOTION, DEFAULT_TIMING } from './params';
+import type { Rect } from './terrain';
 import type { MeasuredTerrain } from './terrainDom';
 
 const VIEW = { top: 0, bottom: 800, left: 0, right: 1_000 };
@@ -18,6 +19,8 @@ let root: HTMLElement;
 let app: HTMLElement;
 let sprite: HTMLElement;
 let controller: HarimaruController;
+/** make2 の障害物 (体が重なってはいけないもの。種類の印のない矩形は hard)。 */
+let hardAbove: Rect[] = [];
 
 function make(seed = 1): HarimaruController {
   controller = new HarimaruController({
@@ -43,6 +46,7 @@ function advance(ms: number): void {
 }
 
 beforeEach(() => {
+  hardAbove = [];
   vi.useFakeTimers();
   now = 0;
   app = document.createElement('div');
@@ -438,7 +442,7 @@ function make2(options: { seed?: number; behavior?: typeof DEFAULT_BEHAVIOR; fin
     rng: seededRng(options.seed ?? 1),
     now: () => now,
     measure: () => current,
-    obstaclesIn: () => [],
+    obstaclesIn: () => hardAbove,
     behavior: options.behavior,
     finePointer: options.finePointer ?? false,
     interaction: { ...DEFAULT_INTERACTION, ...options.interaction },
@@ -544,27 +548,91 @@ describe('HarimaruController (PR2)', () => {
     expect(crossed.left).toBeGreaterThan(0);
   });
 
-  it('ジャンプの途中でスクロール・DOM の変化があったら、古い経路のまま飛ばずに即座に隠れて出直す', async () => {
-    for (const disturb of ['scroll', 'dom'] as const) {
-      current = terrain([{ left: 100, right: 300, top: 300 }, { left: 340, right: 600, top: 296 }]);
-      make2({ behavior: only({ jump: 1, idle: 0.0001 }), motion: { reconsiderChance: 0 } }).start();
-      entered();
-      for (let i = 0; i < 2_000 && controller.snapshot().action !== 'hopJump'; i += 1) advance(16);
-      advance(400);
-      expect(controller.snapshot().airborne).toBe(true);
-      if (disturb === 'scroll') window.dispatchEvent(new Event('scroll'));
-      else {
-        root.append(document.createElement('p'));
-        await Promise.resolve();
-      }
-      const state = controller.snapshot();
-      expect(state.events, disturb).toContain('jump:aborted');
-      expect(state.airborne).toBe(false);
-      expect(state.placed).toBe(false);
-      expect(sprite.dataset.visible).toBe('false');
-      entered();
-      controller.destroy();
-    }
+  it('ジャンプの途中で DOM が変わったら、古い経路のまま飛ばずに即座に隠れて出直す', async () => {
+    current = terrain([{ left: 100, right: 300, top: 300 }, { left: 340, right: 600, top: 296 }]);
+    make2({ behavior: only({ jump: 1, idle: 0.0001 }), motion: { reconsiderChance: 0 } }).start();
+    entered();
+    for (let i = 0; i < 2_000 && controller.snapshot().action !== 'hopJump'; i += 1) advance(16);
+    advance(400);
+    expect(controller.snapshot().airborne).toBe(true);
+    root.append(document.createElement('p'));
+    await Promise.resolve();
+    const state = controller.snapshot();
+    expect(state.events).toContain('jump:aborted');
+    expect(state.airborne).toBe(false);
+    expect(state.placed).toBe(false);
+    expect(sprite.dataset.visible).toBe('false');
+    expect(sprite.dataset.fading).toBeUndefined();
+    entered();
+  });
+
+  it('本文の足場の間のジャンプは、途中でスクロールしても足場と一緒に動くので、そのまま着地する', () => {
+    current = terrain([{ left: 100, right: 300, top: 300 }, { left: 340, right: 600, top: 296 }]);
+    make2({ behavior: only({ jump: 1, idle: 0.0001 }), motion: { reconsiderChance: 0 } }).start();
+    entered();
+    for (let i = 0; i < 2_000 && controller.snapshot().action !== 'hopJump'; i += 1) advance(16);
+    advance(400);
+    expect(controller.snapshot().airborne).toBe(true);
+    // 縦に 40 px スクロールする (本文の足場・障害物はページ座標なので、経路は同じ位置のまま)。
+    const y = vi.spyOn(window, 'scrollY', 'get').mockImplementation(() => 40);
+    window.dispatchEvent(new Event('scroll'));
+    expect(controller.snapshot().airborne).toBe(true);
+    expect(sprite.dataset.visible).toBe('true');
+    for (let i = 0; i < 200 && controller.snapshot().airborne; i += 1) advance(16);
+    const state = controller.snapshot();
+    expect(state.events).not.toContain('jump:aborted');
+    expect(state.events).not.toContain('jump:faded');
+    expect(state.placed).toBe(true);
+    expect(state.top).toBe(296);
+    expect(sprite.dataset.visible).toBe('true');
+    y.mockRestore();
+  });
+
+  it('本文の足場の間のジャンプの途中で横にスクロールしたら、続けずに描いていた姿のままフェードで消える', () => {
+    current = terrain([{ left: 100, right: 300, top: 300 }, { left: 340, right: 600, top: 296 }]);
+    make2({ behavior: only({ jump: 1, idle: 0.0001 }), motion: { reconsiderChance: 0 } }).start();
+    entered();
+    for (let i = 0; i < 2_000 && controller.snapshot().action !== 'hopJump'; i += 1) advance(16);
+    advance(400);
+    expect(controller.snapshot().airborne).toBe(true);
+    const pose = sprite.style.transform;
+    const x = vi.spyOn(window, 'scrollX', 'get').mockImplementation(() => 30);
+    window.dispatchEvent(new Event('scroll'));
+    const state = controller.snapshot();
+    expect(state.events).toContain('jump:faded');
+    expect(state.placed).toBe(false);
+    expect(sprite.dataset.fading).toBe('true');
+    expect(sprite.style.transform).toBe(pose);
+    x.mockRestore();
+  });
+
+  it('その場で跳ねている途中にスクロールしても、着地の高さへ飛ばずに跳ね続ける', () => {
+    make2({ behavior: only({ hop: 1, idle: 0.0001 }), finePointer: false }).start();
+    entered();
+    for (let i = 0; i < 2_000 && !(controller.snapshot().lift > 2); i += 1) advance(16);
+    const lift = controller.snapshot().lift;
+    expect(lift).toBeGreaterThan(2);
+    window.dispatchEvent(new Event('scroll'));
+    expect(controller.snapshot().lift).toBe(lift);
+    expect(controller.snapshot().events).not.toContain('hop:aborted');
+    for (let i = 0; i < 100 && controller.snapshot().lift > 0; i += 1) advance(16);
+    expect(controller.snapshot().lift).toBe(0);
+    expect(controller.snapshot().placed).toBe(true);
+  });
+
+  it('その場で跳ねている途中に、スクロールで頭の上に入力欄などがかかってきたら、跳ねていた姿のままフェードで消える', () => {
+    make2({ behavior: only({ hop: 1, idle: 0.0001 }), finePointer: false }).start();
+    entered();
+    for (let i = 0; i < 2_000 && !(controller.snapshot().lift > 2); i += 1) advance(16);
+    const s = controller.snapshot();
+    const pose = sprite.style.transform;
+    // 頭の上の帯に、体が重なってはいけないもの (種類の印のない矩形) が来る。
+    hardAbove = [{ left: s.x, right: s.x + 30, top: s.top - 40, bottom: s.top - 22 }];
+    window.dispatchEvent(new Event('scroll'));
+    expect(controller.snapshot().events).toContain('hop:faded');
+    expect(sprite.dataset.fading).toBe('true');
+    expect(sprite.style.transform).toBe(pose);
+    expect(controller.snapshot().placed).toBe(false);
   });
 
   it('ジャンプの途中で足場がホバーなどで動き始めたら、着地の高さが合わないので中断して出直す', () => {
