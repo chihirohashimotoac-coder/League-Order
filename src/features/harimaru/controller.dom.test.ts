@@ -2,6 +2,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { seededRng } from './behavior';
 import { HarimaruController } from './controller';
 import { DEFAULT_ANIMATION, DEFAULT_BEHAVIOR, DEFAULT_INTERACTION, DEFAULT_MOTION, DEFAULT_TIMING } from './params';
+import type { Rect } from './terrain';
 import type { MeasuredTerrain } from './terrainDom';
 
 const VIEW = { top: 0, bottom: 800, left: 0, right: 1_000 };
@@ -18,6 +19,8 @@ let root: HTMLElement;
 let app: HTMLElement;
 let sprite: HTMLElement;
 let controller: HarimaruController;
+/** make2 の障害物 (体が重なってはいけないもの。種類の印のない矩形は hard)。 */
+let hardAbove: Rect[] = [];
 
 function make(seed = 1): HarimaruController {
   controller = new HarimaruController({
@@ -43,6 +46,7 @@ function advance(ms: number): void {
 }
 
 beforeEach(() => {
+  hardAbove = [];
   vi.useFakeTimers();
   now = 0;
   app = document.createElement('div');
@@ -438,7 +442,7 @@ function make2(options: { seed?: number; behavior?: typeof DEFAULT_BEHAVIOR; fin
     rng: seededRng(options.seed ?? 1),
     now: () => now,
     measure: () => current,
-    obstaclesIn: () => [],
+    obstaclesIn: () => hardAbove,
     behavior: options.behavior,
     finePointer: options.finePointer ?? false,
     interaction: { ...DEFAULT_INTERACTION, ...options.interaction },
@@ -614,6 +618,21 @@ describe('HarimaruController (PR2)', () => {
     for (let i = 0; i < 100 && controller.snapshot().lift > 0; i += 1) advance(16);
     expect(controller.snapshot().lift).toBe(0);
     expect(controller.snapshot().placed).toBe(true);
+  });
+
+  it('その場で跳ねている途中に、スクロールで頭の上に入力欄などがかかってきたら、跳ねていた姿のままフェードで消える', () => {
+    make2({ behavior: only({ hop: 1, idle: 0.0001 }), finePointer: false }).start();
+    entered();
+    for (let i = 0; i < 2_000 && !(controller.snapshot().lift > 2); i += 1) advance(16);
+    const s = controller.snapshot();
+    const pose = sprite.style.transform;
+    // 頭の上の帯に、体が重なってはいけないもの (種類の印のない矩形) が来る。
+    hardAbove = [{ left: s.x, right: s.x + 30, top: s.top - 40, bottom: s.top - 22 }];
+    window.dispatchEvent(new Event('scroll'));
+    expect(controller.snapshot().events).toContain('hop:faded');
+    expect(sprite.dataset.fading).toBe('true');
+    expect(sprite.style.transform).toBe(pose);
+    expect(controller.snapshot().placed).toBe(false);
   });
 
   it('ジャンプの途中で足場がホバーなどで動き始めたら、着地の高さが合わないので中断して出直す', () => {

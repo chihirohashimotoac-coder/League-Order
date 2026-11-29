@@ -985,6 +985,14 @@ export class HarimaruController {
     this.noteActivity();
     const riding = this.rideFixed();
     this.seenScroll = { x: this.win.scrollX, y: this.win.scrollY };
+    // その場で跳ねている途中: スクロールのあとの画面で頭の上の空きを確かめ直す (入力欄などがかかれば、姿のままフェード)。
+    if (this.lift > 0 && this.placed && !this.airborne) {
+      this.view = viewport(this.win);
+      if (!this.hopRoom()) {
+        this.log('hop:faded');
+        this.vanish(between(this.rng, this.timing.enterDelayMs), true);
+      }
+    }
     // スクロールの速さ (CSS px / 秒) の最大を、止まるまで覚えておく。
     const t = this.now();
     const y = this.win.scrollY;
