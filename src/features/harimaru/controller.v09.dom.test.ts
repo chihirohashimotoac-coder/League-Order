@@ -251,17 +251,22 @@ describe('滑る → しがみつく → よじ登る → 待機', () => {
     expect(controller.trigger('slip')).toBe(true);
   });
 
-  it('しがみつく途中でスクロール・DOM の変化があったら、足場へ瞬間移動して見せずに即座に隠れ、安全な場所から出直す', async () => {
+  it('しがみつく途中でスクロール・DOM の変化があったら、足場へ瞬間移動して見せずに隠れ (スクロールは描いていた姿のままフェード)、安全な場所から出直す', async () => {
     standing();
     controller.trigger('slip');
     advance(900);
     expect(controller.snapshot().action).toBe('hang');
+    const pose = { transform: sprite.style.transform, frame: sprite.dataset.frame };
     window.dispatchEvent(new Event('scroll'));
     expect(sprite.dataset.visible).toBe('false');
+    expect(sprite.dataset.fading).toBe('true');
+    // フェードの間は、しがみついていた姿勢と位置のまま (立ち姿に描き直さない)。
+    advance(200);
+    expect({ transform: sprite.style.transform, frame: sprite.dataset.frame }).toEqual(pose);
     let s = controller.snapshot();
     expect(s.placed).toBe(false);
     expect(s.airborne).toBe(false);
-    expect(s.events).toContain('jump:aborted');
+    expect(s.events).toContain('jump:faded');
     untilPlaced();
     s = controller.snapshot();
     expect(s.placed).toBe(true);

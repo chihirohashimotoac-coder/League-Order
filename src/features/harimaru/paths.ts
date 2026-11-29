@@ -472,11 +472,11 @@ export function climbPlans(
     if (Math.abs(box.top - current.top) < 1) continue;
     const finalX = dir < 0 ? wall.target.maxX : wall.target.minX;
     const y = current.top - SPRITE.height;
-    // 側面に目を向けて、1 歩 (3 px) 寄ってから前足をかける。
+    // 側面に目を向けて、1 歩 (3 px) 寄ってから、床から小さく跳び上がって前足をかける (足元の位置を飛ばさない)。
     const approach: Step[] = [
       { pose: IDLE, x: standX, y, dir, ms: 150, tween: 'hold' },
       { pose: WALK(1), x: standX, y, dir, ms: 85, tween: 'linear' },
-      { pose: WALK(1), x: standX + dir * 3, y, dir, ms: 0, tween: 'hold' },
+      { pose: clip('sideMount'), x: standX + dir * 3, y, dir, ms: 90, tween: 'linear' },
     ];
     const climb = climbSteps(wall.face, mountY, box.top, dir, finalX, motion);
     const settled = settleOn([...approach, ...climb], wall.target, walk.speed, walk.frameMs);

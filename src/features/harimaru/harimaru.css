@@ -42,6 +42,14 @@
   transition: opacity 240ms ease;
 }
 
+/*
+ * スクロールで登場・移動の途中を続けられないとき: 描いていた姿のまま短くフェードで消す (トランジションは変化のあとの
+ * スタイルのものが使われるので、消える側に付ける)。モーダル・OFF などの即座に消す休止では外す。
+ */
+.harimaru-sprite[data-fading='true'] {
+  transition: opacity 240ms ease;
+}
+
 /* 画面の端から現れるときはフェードしない (端で見え始めた画素から、不透明なまま連続して描く)。 */
 .harimaru-sprite[data-visible='true'][data-ready='true'][data-instant='true'] {
   transition: none;

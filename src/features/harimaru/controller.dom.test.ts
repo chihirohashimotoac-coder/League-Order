@@ -544,27 +544,40 @@ describe('HarimaruController (PR2)', () => {
     expect(crossed.left).toBeGreaterThan(0);
   });
 
-  it('ジャンプの途中でスクロール・DOM の変化があったら、古い経路のまま飛ばずに即座に隠れて出直す', async () => {
-    for (const disturb of ['scroll', 'dom'] as const) {
-      current = terrain([{ left: 100, right: 300, top: 300 }, { left: 340, right: 600, top: 296 }]);
-      make2({ behavior: only({ jump: 1, idle: 0.0001 }), motion: { reconsiderChance: 0 } }).start();
-      entered();
-      for (let i = 0; i < 2_000 && controller.snapshot().action !== 'hopJump'; i += 1) advance(16);
-      advance(400);
-      expect(controller.snapshot().airborne).toBe(true);
-      if (disturb === 'scroll') window.dispatchEvent(new Event('scroll'));
-      else {
-        root.append(document.createElement('p'));
-        await Promise.resolve();
-      }
-      const state = controller.snapshot();
-      expect(state.events, disturb).toContain('jump:aborted');
-      expect(state.airborne).toBe(false);
-      expect(state.placed).toBe(false);
-      expect(sprite.dataset.visible).toBe('false');
-      entered();
-      controller.destroy();
-    }
+  it('ジャンプの途中で DOM が変わったら、古い経路のまま飛ばずに即座に隠れて出直す', async () => {
+    current = terrain([{ left: 100, right: 300, top: 300 }, { left: 340, right: 600, top: 296 }]);
+    make2({ behavior: only({ jump: 1, idle: 0.0001 }), motion: { reconsiderChance: 0 } }).start();
+    entered();
+    for (let i = 0; i < 2_000 && controller.snapshot().action !== 'hopJump'; i += 1) advance(16);
+    advance(400);
+    expect(controller.snapshot().airborne).toBe(true);
+    root.append(document.createElement('p'));
+    await Promise.resolve();
+    const state = controller.snapshot();
+    expect(state.events).toContain('jump:aborted');
+    expect(state.airborne).toBe(false);
+    expect(state.placed).toBe(false);
+    expect(sprite.dataset.visible).toBe('false');
+    expect(sprite.dataset.fading).toBeUndefined();
+    entered();
+  });
+
+  it('本文の足場の間のジャンプは、途中でスクロールしても足場と一緒に動くので、そのまま着地する', () => {
+    current = terrain([{ left: 100, right: 300, top: 300 }, { left: 340, right: 600, top: 296 }]);
+    make2({ behavior: only({ jump: 1, idle: 0.0001 }), motion: { reconsiderChance: 0 } }).start();
+    entered();
+    for (let i = 0; i < 2_000 && controller.snapshot().action !== 'hopJump'; i += 1) advance(16);
+    advance(400);
+    expect(controller.snapshot().airborne).toBe(true);
+    window.dispatchEvent(new Event('scroll'));
+    expect(controller.snapshot().airborne).toBe(true);
+    expect(sprite.dataset.visible).toBe('true');
+    for (let i = 0; i < 200 && controller.snapshot().airborne; i += 1) advance(16);
+    const state = controller.snapshot();
+    expect(state.events).not.toContain('jump:aborted');
+    expect(state.placed).toBe(true);
+    expect(state.top).toBe(296);
+    expect(sprite.dataset.visible).toBe('true');
   });
 
   it('ジャンプの途中で足場がホバーなどで動き始めたら、着地の高さが合わないので中断して出直す', () => {

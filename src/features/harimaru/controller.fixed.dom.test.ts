@@ -1,7 +1,8 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { seededRng } from './behavior';
 import { HarimaruController } from './controller';
-import { DEFAULT_BEHAVIOR, DEFAULT_MOTION, DEFAULT_TIMING, SPRITE } from './params';
+import { DEFAULT_BEHAVIOR, DEFAULT_MOTION, DEFAULT_TIMING, SPRITE, type MotionParams } from './params';
+import { CLIP_IDS } from './sprite';
 import type { Rect } from './terrain';
 import type { MeasuredTerrain } from './terrainDom';
 
@@ -20,14 +21,23 @@ let app: HTMLElement;
 let sprite: HTMLElement;
 let nav: HTMLElement;
 let controller: HarimaruController;
+/** 本文のカード (ページ座標)。要素の位置はスクロールに合わせて画面の座標で返す。 */
+let cards: { box: Rect; el: HTMLElement }[] = [];
+
+function card(box: Rect): void {
+  const el = document.createElement('div');
+  el.getBoundingClientRect = () => ({ left: box.left, right: box.right, top: box.top - scrollY, bottom: box.bottom - scrollY, width: box.right - box.left, height: box.bottom - box.top, x: box.left, y: box.top - scrollY, toJSON: () => ({}) }) as DOMRect;
+  root.append(el);
+  cards.push({ box, el });
+}
 
 const terrain = (): MeasuredTerrain => {
   const top = navTop + scrollY;
-  const platforms = navShown ? [{ left: 0, right: 1_024, top, inset: 0, fixed: true }] : [];
+  const platforms = [...cards.map((c) => ({ left: c.box.left, right: c.box.right, top: c.box.top, inset: 0 })), ...(navShown ? [{ left: 0, right: 1_024, top, inset: 0, fixed: true }] : [])];
   return {
     platforms,
-    boxes: navShown ? [{ left: 0, right: 1_024, top, bottom: top + 68, fixed: true } as Rect] : [],
-    elements: navShown ? [nav] : [],
+    boxes: [...cards.map((c) => c.box), ...(navShown ? [{ left: 0, right: 1_024, top, bottom: top + 68, fixed: true } as Rect] : [])],
+    elements: [...cards.map((c) => c.el), ...(navShown ? [nav] : [])],
     obstacles: [],
     bounds: { left: 4, right: 1_020 },
     view: { top: scrollY, bottom: scrollY + navTop, left: 0, right: 1_024 },
@@ -76,6 +86,7 @@ beforeEach(() => {
   document.body.append(app, nav);
   sprite = document.createElement('div');
   document.body.append(sprite);
+  cards = [];
   controller = new HarimaruController({
     sprite,
     root,
@@ -91,6 +102,32 @@ beforeEach(() => {
   });
   controller.setSheet('base', 'base.png');
 });
+
+/** PC (wide) の作り直し。sheets で動作の画像 (側面のよじ登りなど) を読み込めた状態にする。 */
+function remake(options: { wide?: boolean; sheets?: boolean; seed?: number; motion?: Partial<MotionParams> } = {}): void {
+  controller.destroy();
+  controller = new HarimaruController({
+    sprite,
+    root,
+    watch: app,
+    platformSelector: '.x',
+    rng: seededRng(options.seed ?? 1),
+    now: () => now,
+    measure: () => terrain(),
+    obstaclesIn: () => [],
+    behavior: calm,
+    finePointer: false,
+    wide: () => options.wide ?? true,
+    motion: { ...DEFAULT_MOTION, entryRetreatChance: 0, ...options.motion },
+  });
+  controller.setSheet('base', 'base.png');
+  if (options.sheets) for (const id of CLIP_IDS) controller.setSheet(id, `${id}.png`);
+}
+
+const landedOn = (): string => {
+  const s = controller.snapshot();
+  return s.top === navTop + scrollY ? 'nav' : `card:${s.top}`;
+};
 
 afterEach(() => {
   controller?.destroy();
@@ -109,9 +146,11 @@ describe('下部ナビの上辺の足場', () => {
     expect(controller.snapshot().events.find((e) => e.startsWith('enter:') && !e.startsWith('enter:none'))).toMatch(/^enter:(left|right):/);
   });
 
-  it('ナビの上に立ったままスクロールすると、画面に対して止まったまま (描画は画面に固定)、止まったらページ座標に戻す', () => {
+  it('ナビの上に立っている間は、スクロールの前後も画面に固定して描き (始まり・止まりで動かない)、足元をナビの上辺に合わせる', () => {
     controller.start();
     untilPlaced();
+    // スクロールの通知より先に描画がスクロールしても、ナビから浮かない (立っている間はいつも画面に固定)。
+    expect(sprite.style.position).toBe('fixed');
     expect(drawnY()).toBe(700 - SPRITE.height);
     scrollTo(120);
     expect(sprite.style.position).toBe('fixed');
@@ -122,8 +161,8 @@ describe('下部ナビの上辺の足場', () => {
     scrollTo(300);
     expect(controller.snapshot().top).toBe(1_000);
     advance(DEFAULT_TIMING.scrollIdleMs + 50);
-    expect(sprite.style.position).toBe('');
-    expect(drawnY()).toBe(1_000 - SPRITE.height);
+    expect(sprite.style.position).toBe('fixed');
+    expect(drawnY()).toBe(700 - SPRITE.height);
     expect(sprite.dataset.visible).toBe('true');
     expect(controller.snapshot().placed).toBe(true);
   });
@@ -138,5 +177,93 @@ describe('下部ナビの上辺の足場', () => {
     scrollTo(20);
     expect(sprite.dataset.visible).toBe('false');
     expect(controller.snapshot().placed).toBe(false);
+  });
+});
+
+describe('PC の登場の優先順 (左右の端 → 上端 → 固定の足場)', () => {
+  it('左右の端の近くに本文のカードがあれば、ナビではなくカードに入る (乱数によらない)', () => {
+    for (let seed = 1; seed <= 6; seed += 1) {
+      cards = [];
+      card({ left: 16, right: 400, top: 400, bottom: 520 });
+      remake({ seed });
+      controller.start();
+      untilPlaced();
+      expect(landedOn(), `seed ${seed}`).toBe('card:400');
+    }
+  });
+
+  it('左右から入れるのが本文へつながらないナビだけなら、上端から本文のカードへ落ちて入る', () => {
+    card({ left: 300, right: 700, top: 200, bottom: 320 });
+    remake();
+    controller.start();
+    untilPlaced();
+    expect(landedOn()).toBe('card:200');
+    expect(controller.snapshot().events.find((e) => /^enter:(left|right|top):/.test(e))).toMatch(/^enter:top:/);
+  });
+
+  it('上端からも届かなければ、左右の端からナビに入る。スマホ (wide でない) は従来どおり左右の端からナビに入る', () => {
+    card({ left: 300, right: 700, top: 500, bottom: 620 });
+    for (const wide of [true, false]) {
+      remake({ wide });
+      controller.start();
+      untilPlaced();
+      expect(landedOn(), `wide ${wide}`).toBe('nav');
+    }
+  });
+
+  it('ナビから本文のカードへよじ登れるなら左右の端からナビに入り、取り付く位置まで歩いて、側面をよじ登ってカードの上辺に着地する', () => {
+    // カードの下端はナビの上辺 (側面が前足を掛ける高さまで下りている)。左右の端からは遠い。上端からは落ちる高さが足りない。
+    card({ left: 80, right: 480, top: 560, bottom: 700 });
+    remake({ sheets: true, motion: { reconsiderChance: 0 } });
+    controller.start();
+    untilPlaced();
+    expect(landedOn()).toBe('nav');
+    for (let t = 0; t < 60_000 && landedOn() === 'nav'; t += 16) advance(16);
+    for (let t = 0; t < 10_000 && controller.snapshot().airborne; t += 16) advance(16);
+    const s = controller.snapshot();
+    expect(s.events, JSON.stringify(s.events)).toContain('move:climb');
+    expect(s.placed).toBe(true);
+    expect(landedOn()).toBe('card:560');
+    expect(s.x).toBeGreaterThanOrEqual(80);
+    expect(s.x + SPRITE.width).toBeLessThanOrEqual(480 + 1);
+  });
+});
+
+describe('固定の足場とスクロール', () => {
+  it('ナビへの登場の途中にスクロールしても、画面に固定したまま続けてナビの上辺に着地する', () => {
+    controller.start();
+    for (let t = 0; t < 10_000 && !controller.snapshot().entering; t += 16) advance(16);
+    advance(100);
+    const before = drawnY();
+    scrollTo(150);
+    expect(sprite.dataset.visible).toBe('true');
+    expect(controller.snapshot().entering).not.toBeNull();
+    expect(sprite.style.position).toBe('fixed');
+    expect(drawnY()).toBe(before);
+    untilPlaced();
+    expect(controller.snapshot().top).toBe(850);
+    expect(drawnY()).toBe(700 - SPRITE.height);
+    expect(controller.snapshot().events).not.toContain('jump:faded');
+  });
+
+  it('ナビから本文へよじ登る途中にスクロールしたら短くフェードで消え、フェードの途中でもモーダルが開けば即座に消す', async () => {
+    card({ left: 80, right: 480, top: 560, bottom: 700 });
+    remake({ sheets: true, motion: { reconsiderChance: 0 } });
+    controller.start();
+    untilPlaced();
+    for (let t = 0; t < 60_000 && controller.snapshot().action !== 'wallClimb'; t += 16) advance(16);
+    advance(300);
+    expect(controller.snapshot().airborne).toBe(true);
+    scrollTo(30);
+    expect(sprite.dataset.fading).toBe('true');
+    expect(sprite.dataset.visible).toBe('false');
+    expect(controller.snapshot().events).toContain('jump:faded');
+    const modal = document.createElement('div');
+    modal.setAttribute('aria-modal', 'true');
+    app.append(modal);
+    await Promise.resolve();
+    expect(sprite.dataset.fading).toBeUndefined();
+    expect(sprite.dataset.visible).toBe('false');
+    expect(controller.snapshot().paused).toContain('modal');
   });
 });
