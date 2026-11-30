@@ -998,6 +998,37 @@ export interface AppSettings {
   followed?: FollowedPlayer[];
   /** 自分として保存した選手。チーム連携・名簿とは独立。Absent = 未保存。 */
   me?: SavedSelf;
+  /** 分析で明示した閲覧対象 (公開リーグ・チーム)。アクティブチーム・オーダー設定とは独立。Absent = 所属チーム。 */
+  analytics?: AnalyticsTarget;
+  /** 保存した比較条件 (リーグごとに 1 件)。 */
+  analyticsCompare?: SavedCompare[];
+}
+
+export interface AnalyticsTarget {
+  leagueId: string;
+  leagueTitle: string;
+  /** 基準のシーズン。Absent = 観戦と同じ規則の既定シーズン (開催中、なければ最新)。 */
+  tournamentId?: string;
+  /** 基準のシーズンのチーム (`tpid`)。Absent = 未選択。 */
+  teamId?: string;
+  teamName?: string;
+}
+
+export interface SavedCompare {
+  leagueId: string;
+  /** 保存したときの基準シーズン。 */
+  tournamentId: string;
+  mode: 'current' | 'last3' | 'last12' | 'specified';
+  mainScope: 'all01' | 'singles' | 'doubles' | 'others';
+  othersPart: string;
+  /** 比較範囲 (チーム内 / ディビジョン内 / リーグ全体)。 */
+  scopeKind: 'team' | 'division' | 'league';
+  teamId?: string;
+  teamName?: string;
+  selected: string | null;
+  /** 比較する選手 (分析の personKey) と、解決できないときに出す名前。 */
+  compare: { key: string; name: string }[];
+  savedAt: number;
 }
 
 export interface FollowedPlayer {

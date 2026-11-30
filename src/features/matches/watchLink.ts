@@ -41,7 +41,7 @@ export interface WatchLink {
   player?: string;
   /** チーム (`e`): そのシーズンのエントリー ID (`tpid`)。選手ページでは所属、単独ではチームの表示。 */
   team?: string;
-  /** 次戦の相手として開いた対戦カード (`o`): `<division>_<lsid>`。`team` と組み合わせる。 */
+  /** 次戦の相手として開いた対戦カードの `lsid` (`o`)。`team` と組み合わせる。 */
   versus?: string;
 }
 

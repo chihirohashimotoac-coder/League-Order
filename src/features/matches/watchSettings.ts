@@ -1,4 +1,4 @@
-import type { AppSettings, FollowedPlayer, PlayerRef, SavedSelf, WatchSettings } from '../../domain/types';
+import type { AnalyticsTarget, AppSettings, FollowedPlayer, PlayerRef, SavedCompare, SavedSelf, WatchSettings } from '../../domain/types';
 
 const LEAGUE = /^lg_[A-Za-z0-9]{2,16}_\d{1,10}$/u;
 const TOURNAMENT = /^t_[A-Za-z0-9]{2,16}_\d{1,10}$/u;
@@ -57,11 +57,65 @@ export function parseSelf(value: unknown): SavedSelf | undefined {
 }
 
 /** 閲覧の設定 (自分・注目選手・観戦の対象) を保存値から読む。設定の読み込みとバックアップの復元で共通。 */
-export function parseViewerSettings(row: Record<string, unknown>): Pick<AppSettings, 'watch' | 'followed' | 'me'> {
+export function parseViewerSettings(row: Record<string, unknown>): Pick<AppSettings, 'watch' | 'followed' | 'me' | 'analytics' | 'analyticsCompare'> {
   const watch = parseWatch(row.watch);
   const followed = parseFollowed(row.followed);
   const me = parseSelf(row.me);
-  return { ...(watch ? { watch } : {}), ...(followed?.length ? { followed } : {}), ...(me ? { me } : {}) };
+  const analytics = parseAnalyticsTarget(row.analytics);
+  const compare = parseSavedCompares(row.analyticsCompare);
+  return { ...(watch ? { watch } : {}), ...(followed?.length ? { followed } : {}), ...(me ? { me } : {}), ...(analytics ? { analytics } : {}), ...(compare.length ? { analyticsCompare: compare } : {}) };
+}
+
+/** 分析の閲覧対象。リーグ ID の形でないもの・シーズン ID の形でないものは捨てる (チームはシーズンと組で)。 */
+export function parseAnalyticsTarget(value: unknown): AnalyticsTarget | undefined {
+  if (typeof value !== 'object' || value === null) return undefined;
+  const row = value as Record<string, unknown>;
+  if (typeof row.leagueId !== 'string' || !LEAGUE.test(row.leagueId)) return undefined;
+  const tournamentId = typeof row.tournamentId === 'string' && TOURNAMENT.test(row.tournamentId) ? row.tournamentId : undefined;
+  const teamId = tournamentId && typeof row.teamId === 'string' && ID.test(row.teamId) ? row.teamId : undefined;
+  const teamName = teamId ? text(row.teamName, 100) : null;
+  return { leagueId: row.leagueId, leagueTitle: text(row.leagueTitle, 200) ?? row.leagueId, ...(tournamentId ? { tournamentId } : {}), ...(teamId ? { teamId, ...(teamName ? { teamName } : {}) } : {}) };
+}
+
+const MODES = new Set(['current', 'last3', 'last12', 'specified']);
+const SCOPES = new Set(['all01', 'singles', 'doubles', 'others']);
+const RANGES = new Set(['team', 'division', 'league']);
+const PARTS = new Set(['others', 'trios', 'gallon', 'team']);
+/** 保存する比較条件の上限 (リーグごとに 1 件)。 */
+export const MAX_SAVED_COMPARES = 20;
+
+export function parseSavedCompares(value: unknown): SavedCompare[] {
+  if (!Array.isArray(value)) return [];
+  const out: SavedCompare[] = [];
+  for (const entry of value) {
+    if (typeof entry !== 'object' || entry === null) continue;
+    const row = entry as Record<string, unknown>;
+    if (typeof row.leagueId !== 'string' || !LEAGUE.test(row.leagueId) || out.some((held) => held.leagueId === row.leagueId)) continue;
+    if (typeof row.tournamentId !== 'string' || !TOURNAMENT.test(row.tournamentId)) continue;
+    if (!MODES.has(row.mode as string) || !SCOPES.has(row.mainScope as string) || !RANGES.has(row.scopeKind as string)) continue;
+    const key = (v: unknown): string | null => (typeof v === 'string' && v.length > 0 && v.length <= 200 ? v : null);
+    const compare = Array.isArray(row.compare)
+      ? row.compare.flatMap((c) => {
+          const k = typeof c === 'object' && c !== null ? key((c as Record<string, unknown>).key) : null;
+          return k ? [{ key: k, name: text((c as Record<string, unknown>).name, 60) ?? '' }] : [];
+        }).slice(0, 3)
+      : [];
+    const teamId = typeof row.teamId === 'string' && ID.test(row.teamId) ? row.teamId : undefined;
+    out.push({
+      leagueId: row.leagueId,
+      tournamentId: row.tournamentId,
+      mode: row.mode as SavedCompare['mode'],
+      mainScope: row.mainScope as SavedCompare['mainScope'],
+      othersPart: PARTS.has(row.othersPart as string) ? (row.othersPart as string) : 'others',
+      scopeKind: row.scopeKind as SavedCompare['scopeKind'],
+      ...(teamId ? { teamId, ...(text(row.teamName, 100) ? { teamName: text(row.teamName, 100)! } : {}) } : {}),
+      selected: key(row.selected),
+      compare,
+      savedAt: typeof row.savedAt === 'number' && Number.isFinite(row.savedAt) ? row.savedAt : 0,
+    });
+    if (out.length >= MAX_SAVED_COMPARES) break;
+  }
+  return out;
 }
 
 /**

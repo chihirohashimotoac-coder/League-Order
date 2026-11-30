@@ -1,13 +1,21 @@
-import { useCallback, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { EmptyState } from '../../../components/ui';
 import type { Page } from '../../../navigation';
 import { useAppStore } from '../../../state/appStore';
+import type { AnalyticsTarget, Player, SavedCompare, Team } from '../../../domain/types';
+import type { N01TeamBinding } from '../../../domain/n01/types';
+import { MAX_SAVED_COMPARES } from '../../matches/watchSettings';
+import { useMatchesApiFactory } from '../../matches/environment';
+import { useSeasons } from '../../matches/ui/useMatchContext';
+import { KNOWN_LEAGUES } from '../../../integrations/n01/leagueRegistry';
+import { describeN01Error } from '../../../integrations/n01/client';
+import { LeaguePicker } from '../../matches/ui/LeaguePicker';
 import type { PeriodMode, PeriodRequest } from '../seasons';
 import { projectSeasons } from '../projection';
 import type { Projection, SeasonAdoption } from '../projection';
 import type { GameScope } from '../roleGames';
 import { PlayerAnalytics } from './PlayerAnalytics';
-import type { FocusSummary } from './PlayerAnalytics';
+import type { CompareState, FocusSummary } from './PlayerAnalytics';
 import { LoadBanner, PeriodBar, Segmented, SourceNote } from './parts';
 import { gaugeOutcomeOf, LoadGauge, teamLegStage } from './LoadGauge';
 import type { GaugeStage } from './LoadGauge';
@@ -37,26 +45,41 @@ import type { DetailControls, DetailState, GamesState, TeamDetailState } from '.
 
 type View = 'player' | 'team';
 
-export default function AnalyticsPage({
+/** What the body analyses: a league's team (the active team's n01 link, or a public team chosen here). */
+interface BodyTarget {
+  team: Team;
+  binding: N01TeamBinding;
+  players: Player[];
+  /** A public team: its roster is the base season's registered players, not League Order's members. */
+  publicRoster: boolean;
+}
+
+function AnalyticsBody({
   onNavigate,
   services,
   TeamView,
+  target,
+  saved,
 }: {
   onNavigate: (page: Page) => void;
   services?: AnalyticsServices;
   TeamView?: React.ComponentType<TeamViewProps>;
+  target: BodyTarget;
+  /** 保存した比較条件 (このリーグのもの)。開いたときの初期値にする。 */
+  saved: SavedCompare | null;
 }): React.JSX.Element {
   const store = useAppStore();
-  const team = store.activeTeam;
-  const binding = team?.n01 ?? null;
+  const { team, binding } = target;
   const resolved = useMemo(() => services ?? defaultServices(), [services]);
 
   const [view, setView] = useState<View>('player');
-  const [mode, setMode] = useState<PeriodMode>('current');
-  const [specified, setSpecified] = useState('');
+  const [mode, setMode] = useState<PeriodMode>(saved?.mode ?? 'current');
+  const [specified, setSpecified] = useState(saved?.mode === 'specified' ? saved.tournamentId : '');
   const [reload, setReload] = useState(0);
-  const [mainScope, setMainScope] = useState<MainScope>('all01');
-  const [othersPart, setOthersPart] = useState<OthersPart>('others');
+  const [mainScope, setMainScope] = useState<MainScope>(saved?.mainScope ?? 'all01');
+  const [othersPart, setOthersPart] = useState<OthersPart>((saved?.othersPart as OthersPart | undefined) ?? 'others');
+  const compareState = useRef<CompareState | null>(null);
+  const [savedAt, setSavedAt] = useState<number | null>(saved?.savedAt ?? null);
   const scope = effectiveScope(mainScope, othersPart);
   const [focusSummary, setFocusSummaryState] = useState<FocusSummary | null>(null);
   const setFocusSummary = useCallback((next: FocusSummary | null) => {
@@ -101,28 +124,6 @@ export default function AnalyticsPage({
     () => (state.load ? projectSeasons(state.load.seasons, scope, { games: games.load?.games ?? new Map(), failed: games.load?.failed ?? new Set(), pending: games.load?.pending }, detail.contributions, teamDetail.contributions) : null),
     [state.load, scope, games.load, detail.contributions, teamDetail.contributions],
   );
-
-  if (!team || !binding) {
-    return (
-      <EmptyState
-        kicker="ANALYTICS"
-        title="n01 と連携したチームで使えます"
-        icon="target"
-        action={
-          <div className="row wrap" style={{ gap: 8, justifyContent: 'center' }}>
-            <button type="button" className="btn primary" onClick={() => onNavigate('home')}>
-              ホームでチームを連携
-            </button>
-            <button type="button" className="btn" onClick={() => openStatsOf(store.settings.watch ?? null, onNavigate)}>
-              観戦でスタッツを見る
-            </button>
-          </div>
-        }
-      >
-        <p className="small-text">ホームの「n01から作成」でリーグのチームを連携すると、選手・チームの複数シーズンの成績を分析できます。リーグのスタッツ・選手カードは観戦からチームなしで見られます。</p>
-      </EmptyState>
-    );
-  }
 
   const baseId = mode === 'specified' ? specified || currentId : currentId;
   // The league and the season chosen here are carried over: 観戦 opens on their スタッツ.
@@ -209,22 +210,286 @@ export default function AnalyticsPage({
           {view === 'player' ? (
             <PlayerAnalytics
               team={team}
-              players={store.teamPlayers}
+              players={target.players}
               load={load}
               baseTournamentId={baseId}
-              onOpenMembers={() => onNavigate('players')}
+              onOpenMembers={target.publicRoster ? undefined : () => onNavigate('players')}
               role={roleView}
               onFocusSummary={setFocusSummary}
+              publicRoster={target.publicRoster}
+              initialCompare={saved && (saved.teamId ?? null) === (binding.lastTeamId || null) ? { selected: saved.selected, compare: saved.compare, scopeKind: saved.scopeKind } : undefined}
+              onCompareState={(next) => {
+                compareState.current = next;
+              }}
             />
           ) : TeamView ? (
-            <TeamView team={team} players={store.teamPlayers} load={load} baseTournamentId={baseId} role={roleView} />
+            <TeamView team={team} players={target.players} load={load} baseTournamentId={baseId} role={roleView} />
           ) : (
             <p className="small-text muted">チーム分析は準備中です。</p>
           )}
           <SourceNote load={load} />
+          {view === 'player' ? (
+            <div className="row wrap analytics-save" style={{ gap: 8, alignItems: 'center' }}>
+              <button
+                type="button"
+                className="btn small"
+                data-testid="save-compare"
+                disabled={loading}
+                onClick={() => {
+                  const now = Date.now();
+                  const current = compareState.current;
+                  const entry: SavedCompare = {
+                    leagueId: binding.leagueId,
+                    tournamentId: baseId,
+                    mode,
+                    mainScope,
+                    othersPart,
+                    scopeKind: current?.scopeKind ?? 'team',
+                    ...(binding.lastTeamId ? { teamId: binding.lastTeamId, teamName: binding.lastTeamName } : {}),
+                    selected: current?.selected ?? null,
+                    compare: current?.compare ?? [],
+                    savedAt: now,
+                  };
+                  const others = (store.settings.analyticsCompare ?? []).filter((held) => held.leagueId !== binding.leagueId);
+                  store.updateSettings({ analyticsCompare: [entry, ...others].slice(0, MAX_SAVED_COMPARES) });
+                  setSavedAt(now);
+                }}
+              >
+                比較条件を保存
+              </button>
+              <span className="small-text muted" role="status" data-testid="save-compare-status">
+                {savedAt ? `保存済み (${new Date(savedAt).toLocaleString('ja-JP', { month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit' })})。同じ分析対象を開くと、リーグ・季・期間・種別・比較範囲・選手を復元します。` : 'リーグ・季・期間・種別・比較範囲・選手をこの端末に保存します。'}
+              </span>
+            </div>
+          ) : null}
         </div>
       ) : null}
     </div>
+  );
+}
+
+/** 観戦と同じ規則の既定シーズン: 開催中、なければ最新。 */
+function defaultSeasonOf(list: readonly { tournamentId: string; status: number | null }[]): string | null {
+  return (list.find((entry) => entry.status === 30) ?? list[0])?.tournamentId ?? null;
+}
+
+/** 公開リーグのチームを、分析の各画面が読むチーム連携の形にする (保存はしない。名前で結び付ける季は既存の規則)。 */
+function publicTarget(explicit: AnalyticsTarget, tournamentId: string): BodyTarget {
+  const binding: N01TeamBinding = {
+    provider: 'n01',
+    leagueId: explicit.leagueId,
+    leagueTitle: explicit.leagueTitle,
+    stableIdentity: { kind: 'name', value: explicit.teamName ?? '' },
+    lastTournamentId: tournamentId,
+    lastTournamentTitle: '',
+    lastTeamId: explicit.teamId ?? '',
+    lastTeamName: explicit.teamName ?? '',
+    lastDivisionIndex: null,
+    lastDivisionTitle: null,
+    discipline: 'UNSPECIFIED',
+    managedFormatId: null,
+    linkedAt: 0,
+    lastSuccessfulSyncAt: 0,
+  };
+  return { team: { id: `public:${explicit.leagueId}`, name: explicit.teamName ?? explicit.leagueTitle, createdAt: 0, n01: binding }, binding, players: [], publicRoster: true };
+}
+
+/**
+ * データ分析の入口。分析する対象 (閲覧対象) を決めて、本体に渡す:
+ * - 分析で明示した公開リーグ・チーム (`settings.analytics`)。チーム未登録でも使える。
+ * - なければ、アクティブチームの n01 連携 (所属リーグ)。
+ * 閲覧対象はアクティブチーム・オーダー設定とは独立 (ここで変えても、アクティブチームは変わらない)。
+ * 本体は対象ごとに作り直す (`key`): 別の対象の期間・種別・比較を持ち越さず、遅れて返った応答も捨てる。
+ */
+export default function AnalyticsPage({
+  onNavigate,
+  services,
+  TeamView,
+}: {
+  onNavigate: (page: Page) => void;
+  services?: AnalyticsServices;
+  TeamView?: React.ComponentType<TeamViewProps>;
+}): React.JSX.Element {
+  const store = useAppStore();
+  const team = store.activeTeam;
+  const explicit = store.settings.analytics ?? null;
+  const factory = useMatchesApiFactory();
+  const matchesApi = useMemo(() => factory(), [factory]);
+  const seasons = useSeasons(explicit ? matchesApi : null, explicit?.leagueId ?? null);
+  const publicSeason = explicit ? (explicit.tournamentId ?? (seasons.kind === 'ready' ? defaultSeasonOf(seasons.value) : null)) : null;
+  const target: BodyTarget | null = explicit
+    ? publicSeason
+      ? publicTarget(explicit, publicSeason)
+      : null
+    : team?.n01
+      ? { team, binding: team.n01, players: store.teamPlayers, publicRoster: false }
+      : null;
+  const saved = target ? (store.settings.analyticsCompare?.find((entry) => entry.leagueId === target.binding.leagueId) ?? null) : null;
+  const setTarget = (next: AnalyticsTarget | undefined): void => store.updateSettings({ analytics: next });
+
+  const bar = (
+    <TargetBar
+      explicit={explicit}
+      ownTeam={team?.n01 ? team.name : null}
+      seasons={seasons}
+      season={publicSeason}
+      matchesApi={matchesApi}
+      onChange={setTarget}
+    />
+  );
+  if (!target) {
+    return (
+      <>
+      {bar}
+      <div className="analytics" data-testid="analytics-page">
+        {explicit && seasons.kind === 'error' ? <p className="small-text" role="alert">シーズン一覧の取得エラー: {seasons.message}</p> : null}
+        {explicit && seasons.kind === 'loading' ? <p className="small-text muted" role="status">シーズン一覧を読み込み中…</p> : null}
+        {!explicit ? (
+          <EmptyState
+            kicker="ANALYTICS"
+            title="公開リーグを選んで分析できます"
+            icon="target"
+            action={
+              <div className="row wrap" style={{ gap: 8, justifyContent: 'center' }}>
+                <button type="button" className="btn" onClick={() => openStatsOf(store.settings.watch ?? null, onNavigate)}>
+                  観戦でスタッツを見る
+                </button>
+                <button type="button" className="btn" onClick={() => onNavigate('home')}>
+                  ホームでチームを連携
+                </button>
+              </div>
+            }
+          >
+            <p className="small-text">上の「分析の対象」でリーグ・シーズン・チームを選ぶと、チームを登録していなくても選手・チームの複数シーズンの成績を分析できます。n01 と連携したチームがあれば、その所属リーグから始まります。</p>
+          </EmptyState>
+        ) : null}
+      </div>
+      </>
+    );
+  }
+  const key = `${target.binding.leagueId}|${target.binding.lastTournamentId}|${target.binding.lastTeamId}|${target.publicRoster ? 'public' : team?.id}`;
+  return (
+    <>
+      {bar}
+      {target.publicRoster && !target.binding.lastTeamId ? (
+        <p className="small-text notice info" data-testid="analytics-pick-team">
+          チームを選ぶと、そのチームの選手 (基準の季の登録選手) と、チーム内・ディビジョン内の比較を表示します。リーグ全体の比較はチームなしでも表示します。
+        </p>
+      ) : null}
+      <AnalyticsBody key={key} onNavigate={onNavigate} services={services} TeamView={TeamView} target={target} saved={saved} />
+    </>
+  );
+}
+
+/** 分析の対象 (閲覧対象) の表示と変更: リーグ → シーズン → チーム。 */
+function TargetBar({
+  explicit,
+  ownTeam,
+  seasons,
+  season,
+  matchesApi,
+  onChange,
+}: {
+  explicit: AnalyticsTarget | null;
+  ownTeam: string | null;
+  seasons: ReturnType<typeof useSeasons>;
+  season: string | null;
+  matchesApi: ReturnType<ReturnType<typeof useMatchesApiFactory>>;
+  onChange: (next: AnalyticsTarget | undefined) => void;
+}): React.JSX.Element {
+  // 対象がまだ決まっていない (リーグ・チーム未選択) 間は開いておく。
+  const [open, setOpen] = useState((!explicit && !ownTeam) || (!!explicit && !explicit.teamId));
+  const [other, setOther] = useState(false);
+  const [teams, setTeams] = useState<{ kind: 'idle' | 'loading' } | { kind: 'error'; message: string } | { kind: 'ready'; list: { id: string; name: string }[] }>({ kind: 'idle' });
+  useEffect(() => {
+    if (!explicit || !season) return;
+    let alive = true;
+    setTeams({ kind: 'loading' });
+    matchesApi
+      .season(season)
+      .then((doc) => alive && setTeams({ kind: 'ready', list: [...doc.teams.entries()].map(([id, name]) => ({ id, name })).sort((a, b) => a.name.localeCompare(b.name, 'ja')) }))
+      .catch((error) => alive && setTeams({ kind: 'error', message: describeN01Error(error) }));
+    return () => {
+      alive = false;
+    };
+  }, [explicit, season, matchesApi]);
+  const seasonTitle = seasons.kind === 'ready' ? (seasons.value.find((entry) => entry.tournamentId === season)?.title ?? season) : season;
+  const summary = explicit ? `${explicit.leagueTitle}${seasonTitle ? ` ・ ${seasonTitle}` : ''} ・ ${explicit.teamName ?? 'チーム未選択'}` : ownTeam ? `所属チーム (${ownTeam})` : '未選択';
+  return (
+    <section className="analytics-target" aria-labelledby="analytics-target-title" data-testid="analytics-target">
+      <div className="row wrap" style={{ gap: 8, alignItems: 'center' }}>
+        <span className="kicker" id="analytics-target-title">
+          分析の対象
+        </span>
+        <strong className="small-text grow" data-testid="analytics-target-summary">
+          {summary}
+        </strong>
+        <button type="button" className="btn small" aria-expanded={open} onClick={() => setOpen((value) => !value)}>
+          {open ? '閉じる' : '対象を変更'}
+        </button>
+      </div>
+      {open ? (
+        <div className="analytics-target-panel">
+          <p className="tiny muted">ここで選ぶ対象は、アクティブチームやオーダーの設定を変えません。</p>
+          <div className="chip-row" role="group" aria-label="分析するリーグ">
+            {KNOWN_LEAGUES.map((league) => (
+              <button key={league.leagueId} type="button" className="chip" aria-pressed={explicit?.leagueId === league.leagueId} onClick={() => onChange({ leagueId: league.leagueId, leagueTitle: league.title })}>
+                {league.title}
+              </button>
+            ))}
+            <button type="button" className="chip" aria-expanded={other} onClick={() => setOther((value) => !value)}>
+              その他のリーグ
+            </button>
+          </div>
+          {other ? <LeaguePicker onPick={(picked) => picked.kind === 'league' && onChange({ leagueId: picked.id, leagueTitle: picked.title })} /> : null}
+          {explicit ? (
+            <div className="row wrap" style={{ gap: 8 }}>
+              <label className="field">
+                <span>基準のシーズン</span>
+                <select value={season ?? ''} disabled={seasons.kind !== 'ready'} onChange={(event) => onChange({ leagueId: explicit.leagueId, leagueTitle: explicit.leagueTitle, tournamentId: event.target.value })}>
+                  {seasons.kind === 'ready' ? (
+                    seasons.value.map((entry) => (
+                      <option key={entry.tournamentId} value={entry.tournamentId}>
+                        {entry.title}
+                        {entry.status === 30 ? ' (開催中)' : ''}
+                      </option>
+                    ))
+                  ) : (
+                    <option value="">{seasons.kind === 'error' ? '取得エラー' : '読み込み中…'}</option>
+                  )}
+                </select>
+              </label>
+              <label className="field">
+                <span>チーム</span>
+                <select
+                  value={explicit.teamId ?? ''}
+                  disabled={teams.kind !== 'ready' || !season}
+                  data-testid="analytics-team-select"
+                  onChange={(event) => {
+                    const picked = teams.kind === 'ready' ? teams.list.find((entry) => entry.id === event.target.value) : undefined;
+                    onChange({ leagueId: explicit.leagueId, leagueTitle: explicit.leagueTitle, ...(season ? { tournamentId: season } : {}), ...(picked ? { teamId: picked.id, teamName: picked.name } : {}) });
+                  }}
+                >
+                  <option value="">{teams.kind === 'ready' ? 'チームを選択…' : teams.kind === 'error' ? '取得エラー' : '読み込み中…'}</option>
+                  {teams.kind === 'ready'
+                    ? teams.list.map((entry) => (
+                        <option key={entry.id} value={entry.id}>
+                          {entry.name}
+                        </option>
+                      ))
+                    : null}
+                </select>
+              </label>
+            </div>
+          ) : null}
+          {explicit && ownTeam ? (
+            <button type="button" className="btn small" onClick={() => onChange(undefined)}>
+              所属チーム ({ownTeam}) に戻す
+            </button>
+          ) : null}
+        </div>
+      ) : null}
+    </section>
   );
 }
 

@@ -155,6 +155,13 @@ export default function WatchPage({ initialTab, onNavigate }: { initialTab: Watc
     setPlayer(null);
     setStatsView(STATS_VIEW);
   }, [tdid]);
+  // アドレスのチーム (`e`、選手ページでないとき): 次戦の相手などをリンクで開いたチーム。
+  const linkedTeam = league && link?.team && !link.player && !link.mid ? link.team : null;
+  const sheetTeam = linkedTeam ?? team;
+  const closeTeam = (): void => {
+    if (linkedTeam) closeWatchLink(base);
+    setTeam(null);
+  };
 
   // Where a link made from this screen starts: the league and its season, or the tournament.
   const base = useMemo<WatchLink>(
@@ -537,7 +544,18 @@ export default function WatchPage({ initialTab, onNavigate }: { initialTab: Watc
             {tab === 'results' ? <ResultsTab data={data.value} registered={registered} api={api} onTeam={setTeam} link={link} base={base} /> : null}
             {tab === 'standings' ? <StandingsTab data={data.value} registered={registered} onTeam={setTeam} /> : null}
             {tab === 'stats' ? <StatsTab data={data.value} registered={registered} api={api} onTeam={setTeam} onPlayer={openPlayer} view={statsView} onView={setStatsView} /> : null}
-            {team ? <TeamSheet teamId={team} data={data.value} registered={registered} factory={factory} onClose={() => setTeam(null)} onPlayer={openPlayer} /> : null}
+            {sheetTeam ? (
+              <TeamSheet
+                teamId={sheetTeam}
+                data={data.value}
+                registered={registered}
+                factory={factory}
+                onClose={closeTeam}
+                onPlayer={linkedTeam ? (next) => openPlayerPage(next.oid, next.teamId) : openPlayer}
+                versus={linkedTeam ? (link?.versus ?? null) : null}
+                onCard={(key) => pushWatchLink({ ...base, card: key })}
+              />
+            ) : null}
             {player ? (
               <PlayerCard
                 key={player.oid}
@@ -984,6 +1002,8 @@ function TeamSheet({
   registered,
   onClose,
   onPlayer,
+  versus = null,
+  onCard,
 }: {
   teamId: string;
   data: SeasonData;
@@ -991,13 +1011,32 @@ function TeamSheet({
   factory: MatchesApiFactory;
   onClose: () => void;
   onPlayer: (player: PlayerRef) => void;
+  /** 次戦の相手として開いたとき: その対戦カードの `lsid`。当日の公開済みオーダーへの入口を出す。 */
+  versus?: string | null;
+  onCard?: (key: string) => void;
 }): React.JSX.Element {
   const profile = teamProfile(data.season, data.cards, data.games, teamId);
   const forms = playerForms(data.season, data.games, teamId);
   const cards = data.cards.filter((card) => card.teams.some((t) => t.id === teamId));
+  // 次戦のカードは ID (lsid + 相手チームの tpid) で決める。名前では探さない。
+  const nextCard = versus ? (cards.find((card) => card.lsid === versus) ?? null) : null;
+  if (!data.season.teams.has(teamId)) {
+    return (
+      <Sheet title="チーム" onClose={onClose}>
+        <p className="small-text" data-testid="team-missing">
+          {data.season.title} に、このチーム (ID {teamId}) が見つかりません。次戦の情報が古い可能性があります。ホームで n01 を再同期してください。
+        </p>
+      </Sheet>
+    );
+  }
   return (
     <Sheet title={profile.name} onClose={onClose}>
       <div className="team-sheet" data-testid="team-sheet">
+        {versus ? (
+          <p className="kicker" data-testid="team-sheet-versus">
+            次戦の相手{nextCard ? ` ・ ${nextCard.title || nextCard.divisionTitle}` : ''}
+          </p>
+        ) : null}
         <p className="sheet-season" data-testid="team-sheet-season">
           <span className="kicker">対象シーズン</span>
           <strong>{data.season.title}</strong>
@@ -1022,7 +1061,7 @@ function TeamSheet({
             );
           })}
         </ul>
-        <h3 className="section-mini">メンバー ({data.season.title} の試合から)</h3>
+        <h3 className="section-mini">{versus ? '過去の出場傾向 (今季の実績) ・ メンバー' : `メンバー (${data.season.title} の試合から)`}</h3>
         <div className="table-scroll">
           <table className="players-form small-text" data-testid="player-forms">
             <thead>
@@ -1060,6 +1099,23 @@ function TeamSheet({
         </div>
         <p className="muted small-text">League Order が {data.season.title} の試合記録から集計 (5 試合未満は参考値)。選手はこのシーズンのメンバー ID で区別し、名前だけで統合しません。</p>
         <UsageTable teamId={teamId} data={data} onPlayer={onPlayer} />
+        {versus ? (
+          <section aria-labelledby="planned-heading" data-testid="team-sheet-planned">
+            <h3 className="section-mini" id="planned-heading">
+              当日の公開済みオーダー
+            </h3>
+            <p className="small-text">
+              上の出場傾向は過去の実績で、当日の出場者ではありません。当日のオーダーは、n01 で両チームが確定して公開された分だけを、対戦カードに「予定」として表示します (未公開・未確定・取得失敗はその状態を表示)。
+            </p>
+            {nextCard && onCard ? (
+              <button type="button" className="btn small" onClick={() => onCard(nextCard.key)} data-testid="open-next-card">
+                対戦カードで公開済みオーダーを見る
+              </button>
+            ) : (
+              <p className="small-text muted">このシーズンの日程に次戦のカードが見つかりません。</p>
+            )}
+          </section>
+        ) : null}
       </div>
     </Sheet>
   );

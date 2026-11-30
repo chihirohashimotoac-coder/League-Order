@@ -10,6 +10,7 @@ import {
   StatusBadge,
 } from '../components/ui';
 import { MyStatsCard } from './ViewerPages';
+import { pushWatchLink } from '../features/matches/watchLink';
 import { Icon, type IconName } from '../components/icons';
 import { ChangelogSheet } from '../components/ChangelogSheet';
 import { N01TeamWizard, type N01WizardMode } from '../components/n01/N01TeamWizard';
@@ -473,6 +474,17 @@ function OrderCard({
           <Icon name="target" size={22} />
           {forNextMatch ? '次戦のオーダーを作る' : 'オーダーを作る'}
         </button>
+        {binding && match && intel?.nextMatchStatus === 'resolved' ? (
+          <button
+            type="button"
+            className="btn small"
+            data-testid="see-opponent"
+            onClick={() => pushWatchLink({ league: intel.leagueId, season: intel.tournamentId, team: match.opponentTeamId, versus: match.matchId })}
+          >
+            <Icon name="users" size={16} />
+            相手を見る
+          </button>
+        ) : null}
         {binding ? (
           <button type="button" className="btn small" onClick={onSync}>
             <Icon name="refresh" size={16} />

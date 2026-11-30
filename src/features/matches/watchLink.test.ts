@@ -104,7 +104,7 @@ describe('watch link: tab, player, team (2026-11-30)', () => {
   it('drops a player or team without its season (ids are season-scoped), and versus without a team', () => {
     expect(parseWatchLink('#/watch?l=lg_a_1&p=o1&e=tp1')).toEqual({ league: 'lg_a_1' });
     expect(parseWatchLink('#/watch?l=lg_a_1&t=t_a_1&o=0_ls1')).toEqual({ league: 'lg_a_1', season: 't_a_1' });
-    expect(parseWatchLink('#/watch?l=lg_a_1&t=t_a_1&e=tp1&o=0_ls1')).toEqual({ league: 'lg_a_1', season: 't_a_1', team: 'tp1', versus: '0_ls1' });
+    expect(parseWatchLink('#/watch?l=lg_a_1&t=t_a_1&e=tp1&o=ls1')).toEqual({ league: 'lg_a_1', season: 't_a_1', team: 'tp1', versus: 'ls1' });
   });
 
   it('openStatsOf: a chosen league opens its スタッツ by the address; nothing chosen leaves the address alone', async () => {

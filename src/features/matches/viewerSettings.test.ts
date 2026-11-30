@@ -33,3 +33,23 @@ describe('注目選手の照合 (followed)', () => {
     expect(followStateOf([], 'A1', ref, 'Arrows').state).toBe('none');
   });
 });
+
+describe('分析の閲覧対象・比較条件 (analytics / analyticsCompare)', () => {
+  it('チームはシーズンと組でだけ保つ。形の違う値は捨てる', async () => {
+    const { parseAnalyticsTarget } = await import('./watchSettings');
+    expect(parseAnalyticsTarget({ leagueId: 'lg_l3hI_3397', leagueTitle: 'ATDO', tournamentId: 't_ABvC_5234', teamId: 'tp1', teamName: 'A' })).toEqual({ leagueId: 'lg_l3hI_3397', leagueTitle: 'ATDO', tournamentId: 't_ABvC_5234', teamId: 'tp1', teamName: 'A' });
+    expect(parseAnalyticsTarget({ leagueId: 'lg_l3hI_3397', leagueTitle: 'ATDO', teamId: 'tp1' })).toEqual({ leagueId: 'lg_l3hI_3397', leagueTitle: 'ATDO' });
+    expect(parseAnalyticsTarget({ leagueId: 'bad' })).toBeUndefined();
+  });
+
+  it('リーグごとに 1 件。期間・種別・範囲は既知の値だけ、比較は 3 人まで', async () => {
+    const { parseSavedCompares } = await import('./watchSettings');
+    const base = { leagueId: 'lg_l3hI_3397', tournamentId: 't_ABvC_5234', mode: 'last3', mainScope: 'singles', othersPart: 'trios', scopeKind: 'division', selected: 'p:1', compare: [{ key: 'p:2', name: 'B' }, { key: 'p:3' }, { key: 'p:4', name: 'D' }, { key: 'p:5', name: 'E' }], savedAt: 5 };
+    const [saved] = parseSavedCompares([base, { ...base, mode: 'current' }]);
+    expect(saved.compare).toHaveLength(3);
+    expect(saved.compare[1]).toEqual({ key: 'p:3', name: '' });
+    expect(parseSavedCompares([base, { ...base, mode: 'current' }])).toHaveLength(1);
+    expect(parseSavedCompares([{ ...base, mode: 'forever' }])).toEqual([]);
+    expect(parseSavedCompares([{ ...base, othersPart: 'nope' }])[0].othersPart).toBe('others');
+  });
+});
