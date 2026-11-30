@@ -1132,6 +1132,10 @@ function TeamSheet({
               <button type="button" className="btn small" onClick={() => onCard(nextCard.key)} data-testid="open-next-card">
                 対戦カードで公開済みオーダーを見る
               </button>
+            ) : data.pending ? (
+              <p className="small-text muted" role="status">日程を読み込み中です。</p>
+            ) : data.fixturesError || data.gamesError ? (
+              <p className="small-text muted">日程・試合一覧を取得できなかったため、次戦のカードを確認できません。</p>
             ) : (
               <p className="small-text muted">このシーズンの日程に次戦のカードが見つかりません。</p>
             )}

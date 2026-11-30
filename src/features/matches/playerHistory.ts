@@ -82,10 +82,21 @@ function newestFirst(a: Appearance, b: Appearance): number {
   return b.startTime - a.startTime || (a.mid < b.mid ? 1 : a.mid > b.mid ? -1 : 0);
 }
 
+/**
+ * 本人の所属側にあるのに、本人が出たかを ID で照合できない終了ゲーム (投順 `order` がない、名前だけで `oid` がない)。
+ * 本人の `oid` が見つかった行は数えない。
+ */
+export function unmatchedRows(rows: readonly GameRow[], oid: string, team: string | null): GameRow[] {
+  if (!team) return [];
+  return rows.filter((game) => game.finished && !game.sides.some((side) => side.members.some((member) => member.oid === oid)) && game.sides.some((side) => side.teamId === team && (side.members.length === 0 || side.members.some((member) => !member.oid))));
+}
+
 export function playerHistory(
   season: SeasonDocument,
   oid: string,
   sources: {
+    /** 本人の所属 (確かめたもの)。照合できない行を数えるため。 */
+    team?: string | null;
     /** 観戦のシーズン一覧 (古い順・上限あり)。 */
     season: { games: readonly GameRow[]; truncated: boolean; unsure?: boolean; unreadable?: number; pending?: boolean; error?: string | null };
     /** 新しい順の一覧。`null` = まだ読んでいない、`'failed'` = 読めなかった。`failedAfter`: 途中のページで止まった。 */
@@ -128,6 +139,10 @@ export function playerHistory(
   }
   if (newest !== null && newest !== 'failed' && newest.failedAfter) reasons.push(`一覧の途中のページを取得できませんでした (${newest.failedAfter})。それより古い出場は確認できていません。`);
   if (newest !== null && newest !== 'failed' && newest.unreadable > 0) reasons.push(`読めない行が ${newest.unreadable} 件ありました。`);
+  // 照合できない行が、最新の候補と同時刻以降 (または開始時刻不明) にあれば、それが本人の最新かもしれない。
+  const unmatched = unmatchedRows([...rows.values()], oid, sources.team ?? null);
+  const blocking = latest?.startTime != null ? unmatched.filter((game) => game.startTime === null || game.startTime >= latest.startTime!) : unmatched;
+  if (blocking.length > 0) reasons.push(`投順の記録がなく本人が出たかを確かめられない終了ゲームが ${blocking.length} 件、${latest ? '最新の候補以降に' : ''}あります。`);
   if (appearances.length > dated.length) reasons.push(`開始時刻のないゲームが ${appearances.length - dated.length} 件あり、日付順には並べられません (履歴の最後に表示)。`);
   const state: LatestState = appearances.length === 0 && reasons.length === 0 ? 'none' : reasons.length > 0 ? 'partial' : 'confirmed';
   return { appearances, latest, state, reasons, inProgress };

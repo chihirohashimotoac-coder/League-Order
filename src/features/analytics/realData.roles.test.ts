@@ -272,3 +272,10 @@ describe('選手ページの公式値 (Codex 監査、2026-11-30)', () => {
     expect(playerSeasonFigures(projection, 't', 'x', [{ tournamentId: 't', players: [{ oid: 'x', line: { ...line } }] }] as unknown as SeasonData[]).leg.value).toBeNull();
   });
 });
+
+it('公式値の代替: 枠がすべて 01 でも、実際に Cricket のゲームがあれば Leg を 01 として出さない (Codex 監査 2 回目)', async () => {
+  const { officialPlayerFigures } = await import('./projection');
+  const pureSlots = slots2024.filter((slot) => slot.schid !== '8kxb');
+  expect(officialPlayerFigures(OFFICIAL_2024_2ND['6s5w'], pureSlots, [0, 1], null, true).leg.value).toBeNull();
+  expect(officialPlayerFigures(OFFICIAL_2024_2ND['6s5w'], pureSlots, [0, 1], null, false).leg.value).not.toBeNull();
+});

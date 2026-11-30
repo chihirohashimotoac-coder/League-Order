@@ -1,7 +1,7 @@
 import { expect, test, type Page } from '@playwright/test';
 import { pinFixtureClock } from './n01Server';
 import { c001Rows, serveN01Canned, today } from './cannedN01';
-import { TDID, list, tournamentDoc } from '../src/features/matches/testFixtures';
+import { TDID, gameRow, list, side, tournamentDoc } from '../src/features/matches/testFixtures';
 
 /**
  * 選手の成績を見る (2026-11-30): チーム未登録の初回から、既知リーグの選手検索まで 2 タップ。
@@ -299,4 +299,15 @@ test.describe('選手ページの公式値: 分析の集計を使えない季 (C
     await expect(page.getByTestId('player-season-stats')).toContainText('75.15');
     await expect(page.getByTestId('player-season-stats')).not.toContainText('7/10');
   });
+});
+
+test('照合できない行 (投順が名前だけ): 実際の行から数え、直近と履歴を確定と言わない (Codex 監査 2 回目)', async ({ page }) => {
+  await pinFixtureClock(page);
+  // 本人の所属 (AAAA) 側の投順が名前だけ (oid なし) の終了ゲームが、本人の最新の出場より新しい。
+  const nameOnly = gameRow('c010', 'AAAA', 'BBBB', 'sg02', [{ name: 'AAAA', tpid: 'AAAA', order: [{ oname: 'A1' }], winLegs: 2, winSets: 0, allScore: 1002, allDarts: 45 }, side('BBBB', [['b1', 'B1']], 0, 700, 42)], { start: 1_800_000_950, mid: 'name_only' });
+  await serveN01Canned(page, undefined, (operation, q) => (operation === 'match/list' && q?.get('fields') && q.get('tmid__regex') && !q.get('startTime__gte') ? list([...c001Rows(), ...today(), nameOnly]) : sameName(operation, q)));
+  await page.goto(PLAYER_URL);
+  await expect(page.getByTestId('latest-state')).toContainText('確かめられない終了ゲームが 1 件');
+  await expect(page.getByTestId('history-incomplete')).toContainText('投順の記録がなく');
+  await expect(page.getByTestId('player-season-stats')).toContainText('取得範囲の参考値');
 });

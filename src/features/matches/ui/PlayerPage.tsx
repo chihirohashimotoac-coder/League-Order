@@ -8,7 +8,7 @@ import type { PlayerRef } from '../../../domain/types';
 import type { GameList, MatchesApi } from '../api';
 import { pooledRate } from '../insights';
 import { playerGames } from '../playerCard';
-import { KIND_LABEL, playerHistory, seasonCoverage } from '../playerHistory';
+import { KIND_LABEL, playerHistory, seasonCoverage, unmatchedRows } from '../playerHistory';
 import type { Appearance } from '../playerHistory';
 import { followStateOf } from '../watchSettings';
 import { officialPlayerFigures, playerSeasonFigures, projectSeasons } from '../../analytics/projection';
@@ -91,7 +91,14 @@ export function PlayerPage({
   const statsRowForFallback = stats.kind === 'ready' ? (stats.value.find((entry) => entry.oid === oid) ?? null) : null;
   const fallback =
     needFallback && slots?.tdid === season.tournamentId && slots.value !== 'error' && stats.kind === 'ready'
-      ? officialPlayerFigures(statsRowForFallback?.line ?? null, slots.value, season.divisions.map((division) => division.index), statsRowForFallback?.divisionIndex ?? (statsRowForFallback?.teamId ? teamDivision(season, statsRowForFallback.teamId) : null))
+      ? officialPlayerFigures(
+          statsRowForFallback?.line ?? null,
+          slots.value,
+          season.divisions.map((division) => division.index),
+          statsRowForFallback?.divisionIndex ?? (statsRowForFallback?.teamId ? teamDivision(season, statsRowForFallback.teamId) : null),
+          // 読めた試合に Cricket があれば、枠の判定より実際の種別を優先 (Leg を 01 として出さない)。
+          data.games.some((game) => game.matchType === 'cricket'),
+        )
       : null;
   const shownFigures = figures ?? fallback;
   const figuresNote = (period.status === 'loading' && !periodLoad) || (needFallback && !fallback && slots?.value !== 'error' && stats.kind !== 'error') ? '読み込み中…' : !shownFigures ? '—' : null;
@@ -163,8 +170,8 @@ export function PlayerPage({
     };
   }, [api, season.tournamentId, fetchTeam]);
   const history = useMemo(
-    () => playerHistory(season, oid, { season: { games: data.games, truncated: data.truncated, unsure: data.unsureGames, unreadable: data.unreadableGames, pending: data.pending, error: data.gamesError }, newest }),
-    [season, oid, data.games, data.truncated, data.unsureGames, data.unreadableGames, data.pending, data.gamesError, newest],
+    () => playerHistory(season, oid, { team: confirmedTeam, season: { games: data.games, truncated: data.truncated, unsure: data.unsureGames, unreadable: data.unreadableGames, pending: data.pending, error: data.gamesError }, newest }),
+    [season, oid, confirmedTeam, data.games, data.truncated, data.unsureGames, data.unreadableGames, data.pending, data.gamesError, newest],
   );
   const singles = useMemo(() => {
     const games = playerGames(history.appearances.length ? [...data.games, ...(newest && newest !== 'failed' ? newest.games : [])] : data.games, oid);
@@ -175,10 +182,9 @@ export function PlayerPage({
   // どちらも上限・失敗なら、その間の試合が欠けうる。
   // 投順 (order) が欠けた行: 本人の所属側にあれば、本人が出たかを照合できない。
   const unattributed = useMemo(() => {
-    if (!confirmedTeam) return 0;
     const rows = new Map([...data.games, ...(newest && newest !== 'failed' ? newest.games : [])].map((game) => [game.mid, game]));
-    return [...rows.values()].filter((game) => game.finished && game.sides.some((side) => side.teamId === confirmedTeam && side.members.length === 0)).length;
-  }, [data.games, newest, confirmedTeam]);
+    return unmatchedRows([...rows.values()], oid, confirmedTeam).length;
+  }, [data.games, newest, confirmedTeam, oid]);
   const coverage = seasonCoverage({ pending: data.pending, error: data.gamesError, truncated: data.truncated, unsure: data.unsureGames, unreadable: data.unreadableGames }, newest, { readTeam: fetchTeam, playerTeam: confirmedTeam }, unattributed);
   const seasonComplete = coverage.complete;
   const sameName = useMemo(() => {

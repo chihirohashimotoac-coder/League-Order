@@ -323,8 +323,10 @@ export function playerSeasonFigures(projection: Projection, tournamentId: string
  * 01 だけ → すべて公式値。Cricket を含む → 3DA・First 9 は公式値 (n01 は Cricket を別に集計)、Leg は 01 の
  * ゲーム記録で数え直せないので値なし。種別不明 → 値なし。
  */
-export function officialPlayerFigures(line: StatLine | null, slots: readonly SlotEvidence[], divisions: readonly number[], division: number | null): { avg: PlayerFigure; first9: PlayerFigure; leg: PlayerFigure } {
-  const composition = seasonComposition(slots, division !== null ? [division] : divisions).composition;
+export function officialPlayerFigures(line: StatLine | null, slots: readonly SlotEvidence[], divisions: readonly number[], division: number | null, cricketPlayed = false): { avg: PlayerFigure; first9: PlayerFigure; leg: PlayerFigure } {
+  const bySlots = seasonComposition(slots, division !== null ? [division] : divisions).composition;
+  // 枠がすべて 01 でも、実際に Cricket のゲームがあれば (分析の effectiveComposition と同じく) 混在として扱う。
+  const composition = bySlots === 'pure01' && cricketPlayed ? 'mixed' : bySlots;
   const official: MetricAdoption = { state: 'official', reason: composition === 'pure01' ? '01 だけのシーズン (ディビジョン)' : 'n01 は Cricket を別の項目で集計するため、得点・投数は 01 のみ' };
   const excluded = (reason: string): MetricAdoption => ({ state: 'excluded', reason });
   if (composition === 'unknown' || !line) {

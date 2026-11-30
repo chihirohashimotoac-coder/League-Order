@@ -179,3 +179,23 @@ describe('seasonCoverage (Codex 監査、2026-11-30)', () => {
     expect(result.reasons.join()).toContain('2 件');
   });
 });
+
+describe('照合できない行 (Codex 監査 2 回目、2026-11-30)', () => {
+  const nameOnly = (n: number, start: number) =>
+    gameRow(`c${n}`, 'AAAA', 'BBBB', 'sg02', [{ name: 'AAAA', tpid: 'AAAA', order: [{ oname: 'A1' }], winLegs: 2, winSets: 0, allScore: 1002, allDarts: 45 }, side('BBBB', [['b1', 'B1']], 0, 700, 42)], { start, mid: `n${n}` });
+  it('最新の候補より新しい、名前だけ (oid なし) の行が本人の所属側にあれば、直近を確定と言わない', async () => {
+    const { unmatchedRows } = await import('./playerHistory');
+    const newest = { games: rows([nameOnly(9, 1_800_000_900), sg(1, 1_800_000_000)]), truncated: false, unreadable: 0, unsure: false };
+    expect(unmatchedRows(newest.games, 'a1', 'AAAA').map((game) => game.mid)).toEqual(['n9']);
+    const history = playerHistory(season, 'a1', { team: 'AAAA', season: { games: [], truncated: false }, newest });
+    expect(history.latest?.mid).toBe('g1');
+    expect(history.state).toBe('partial');
+    expect(history.reasons.join()).toContain('確かめられない終了ゲームが 1 件');
+    // 古い方にあるだけなら最新は確定 (網羅は別に判定)。所属が分からなければ数えない。
+    const older = { ...newest, games: rows([sg(1, 1_800_000_900), nameOnly(9, 1_800_000_000)]) };
+    expect(playerHistory(season, 'a1', { team: 'AAAA', season: { games: [], truncated: false }, newest: older }).state).toBe('confirmed');
+    expect(unmatchedRows(newest.games, 'a1', null)).toEqual([]);
+    // 照合できる出場が 0 件でも「出場なし」と断定しない。
+    expect(playerHistory(season, 'a1', { team: 'AAAA', season: { games: [], truncated: false }, newest: { ...newest, games: rows([nameOnly(9, 1_800_000_900)]) } }).state).toBe('partial');
+  });
+});
