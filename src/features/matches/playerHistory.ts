@@ -147,8 +147,11 @@ export function seasonCoverage(
   season: { pending?: boolean; error?: string | null; truncated: boolean; unsure?: boolean; unreadable?: number },
   newest: (GameList & { failedAfter?: string }) | null | 'failed',
   scope: { readTeam: string | null; playerTeam: string | null },
+  /** 本人の所属側の投順 (order) が欠けた終了ゲームの数 (本人が出たかを照合できない)。 */
+  unattributed = 0,
 ): { complete: boolean; reasons: string[] } {
   const reasons: string[] = [];
+  if (unattributed > 0) reasons.push(`投順の記録がなく、本人が出たかを確かめられないゲームが ${unattributed} 件あります。`);
   const sameScope = scope.readTeam === null || scope.readTeam === scope.playerTeam;
   if (newest === null) reasons.push('新しい順の一覧を読み込み中です。');
   else if (newest === 'failed') reasons.push('新しい順の一覧を取得できませんでした。');
@@ -157,7 +160,7 @@ export function seasonCoverage(
     else if (newest.truncated) reasons.push('新しい順の一覧は上限までしか読めていません。');
     if (newest.unsure) reasons.push('新しい順の一覧のページの境目が同じ開始時刻でした。');
     if (newest.unreadable > 0) reasons.push(`新しい順の一覧に読めない行が ${newest.unreadable} 件ありました。`);
-    if (!sameScope) reasons.push('新しい順の一覧の所属チームが、本人の所属と一致しません。');
+    if (!sameScope) reasons.push(scope.playerTeam === null ? '本人の所属を確かめられないため、所属で絞った一覧では今季全体と言えません。' : '新しい順の一覧の所属チームが、本人の所属と一致しません。');
   }
   const newestComplete = newest !== null && newest !== 'failed' && !newest.truncated && !newest.unsure && newest.unreadable === 0 && sameScope;
   if (season.pending) reasons.push('シーズン一覧 (古い順) を読み込み中です。');
@@ -168,6 +171,6 @@ export function seasonCoverage(
     if (season.unreadable) reasons.push(`シーズン一覧 (古い順) に読めない行が ${season.unreadable} 件ありました。`);
   }
   const seasonComplete = !season.pending && !season.error && !season.truncated && !season.unsure && !season.unreadable;
-  const complete = newestComplete || seasonComplete;
+  const complete = (newestComplete || seasonComplete) && unattributed === 0;
   return { complete, reasons: complete ? [] : reasons };
 }

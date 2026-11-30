@@ -11,7 +11,9 @@ import { playerGames } from '../playerCard';
 import { KIND_LABEL, playerHistory, seasonCoverage } from '../playerHistory';
 import type { Appearance } from '../playerHistory';
 import { followStateOf } from '../watchSettings';
-import { playerSeasonFigures, projectSeasons } from '../../analytics/projection';
+import { officialPlayerFigures, playerSeasonFigures, projectSeasons } from '../../analytics/projection';
+import type { SlotEvidence } from '../../analytics/gameKind';
+import { teamDivision } from '../parse';
 import type { PlayerFigure } from '../../analytics/projection';
 import { defaultServices, usePeriodLoad } from '../../analytics/ui/usePeriodLoad';
 import { useGamesLoad } from '../../analytics/ui/useRoleData';
@@ -69,15 +71,36 @@ export function PlayerPage({
   const figures = useMemo(() => {
     if (!periodLoad || !periodLoad.seasons.some((entry) => entry.tournamentId === season.tournamentId)) return null;
     const projection = projectSeasons(periodLoad.seasons, 'all01', { games: periodGames.load?.games ?? new Map(), failed: periodGames.load?.failed ?? new Set(), pending: periodGames.load?.pending });
-    return playerSeasonFigures(projection, season.tournamentId, oid);
+    return playerSeasonFigures(projection, season.tournamentId, oid, periodLoad.seasons);
   }, [periodLoad, periodGames.load, season.tournamentId, oid]);
-  const figuresNote = period.status === 'loading' && !periodLoad ? '読み込み中…' : !figures ? '—' : null;
+  // 分析の読み込みでこの季を使えない (対象外の季・チーム集計の取得失敗など) ときは、シーズンのゲーム枠の構成で採否を決め、
+  // 観戦で取得済みの公式の選手行を使う (分析の集計の成否に、公開選手ページの公式値を巻き込まない)。
+  const [slots, setSlots] = useState<{ tdid: string; value: SlotEvidence[] | 'error' } | null>(null);
+  const needFallback = !!periodLoad && !figures;
+  useEffect(() => {
+    if (!needFallback) return;
+    const controller = new AbortController();
+    const tdid = season.tournamentId;
+    services
+      .createApi(controller.signal)
+      .slotEvidence(tdid)
+      .then((value) => setSlots({ tdid, value }))
+      .catch(() => !controller.signal.aborted && setSlots({ tdid, value: 'error' }));
+    return () => controller.abort();
+  }, [needFallback, services, season.tournamentId]);
+  const statsRowForFallback = stats.kind === 'ready' ? (stats.value.find((entry) => entry.oid === oid) ?? null) : null;
+  const fallback =
+    needFallback && slots?.tdid === season.tournamentId && slots.value !== 'error' && stats.kind === 'ready'
+      ? officialPlayerFigures(statsRowForFallback?.line ?? null, slots.value, season.divisions.map((division) => division.index), statsRowForFallback?.divisionIndex ?? (statsRowForFallback?.teamId ? teamDivision(season, statsRowForFallback.teamId) : null))
+      : null;
+  const shownFigures = figures ?? fallback;
+  const figuresNote = (period.status === 'loading' && !periodLoad) || (needFallback && !fallback && slots?.value !== 'error' && stats.kind !== 'error') ? '読み込み中…' : !shownFigures ? '—' : null;
   // 値を出せない理由 (分析の対象外のシーズン・取得失敗)。0 や公式の混在値では埋めない。
   const figuresReason = !figures && periodLoad
     ? (periodLoad.skipped.find((entry) => entry.tournamentId === season.tournamentId)?.reason ??
       periodLoad.failures.find((entry) => entry.tournamentId === season.tournamentId)?.reason ??
       periodLoad.listError?.reason ??
-      '集計を取得できませんでした')
+      '集計を取得できませんでした') + (fallback ? '。n01 公式の選手スタッツから、シーズンのゲーム枠で 01 と確かめられる値だけを表示しています' : '')
     : null;
   const row = stats.kind === 'ready' ? (stats.value.find((entry) => entry.oid === oid) ?? null) : null;
   // 名簿 (チーム戦のシーズン): 成績の行がない選手 (未出場・記録なし) も、名簿の ID で本人と分かる。
@@ -101,7 +124,16 @@ export function PlayerPage({
   const rosterState = roster.tdid === season.tournamentId ? roster.state : 'loading';
   const fromRoster = rosterState instanceof Map ? (rosterState.get(oid) ?? null) : null;
 
-  const [newest, setNewest] = useState<(GameList & { failedAfter?: string }) | null | 'failed'>(null);
+  // 新しい順の一覧は、読んだ条件 (シーズン・所属) と一緒に持つ: 条件が変わったあとの古い応答を、新しい条件のものとして使わない。
+  const [newestRead, setNewestRead] = useState<{ tdid: string; team: string | null; result: (GameList & { failedAfter?: string }) | 'failed'; error: string | null } | null>(null);
+  // 新しい順の一覧を読むときのチーム: その一覧自身から決めたもの以外 (決め直して読み直しを繰り返さない)。
+  const seasonGamesTeam = useMemo(() => {
+    for (const game of data.games) for (const side of game.sides) if (side.members.some((entry) => entry.oid === oid)) return side.teamId || null;
+    return null;
+  }, [data.games, oid]);
+  const fetchTeam = row?.teamId ?? fromRoster?.teamId ?? seasonGamesTeam ?? linkTeam;
+  const newest = newestRead && newestRead.tdid === season.tournamentId && newestRead.team === fetchTeam ? newestRead.result : null;
+  const newestError = newest === 'failed' ? (newestRead?.error ?? null) : null;
   // 名前と所属: 成績の行 → 名簿 → このシーズンのゲームの記録 (古い順の一覧・新しい順の一覧) の順に。
   const fromGames = useMemo(() => {
     for (const game of [...data.games, ...(newest && newest !== 'failed' ? newest.games : [])])
@@ -111,30 +143,21 @@ export function PlayerPage({
       }
     return null;
   }, [data.games, newest, oid]);
-  // 新しい順の一覧を読むときのチーム: その一覧自身から決めたもの以外 (決め直して読み直しを繰り返さない)。
-  const seasonGamesTeam = useMemo(() => {
-    for (const game of data.games) for (const side of game.sides) if (side.members.some((entry) => entry.oid === oid)) return side.teamId || null;
-    return null;
-  }, [data.games, oid]);
-  const fetchTeam = row?.teamId ?? fromRoster?.teamId ?? seasonGamesTeam ?? linkTeam;
   const name = row?.name ?? fromRoster?.name ?? fromGames?.name ?? null;
-  const teamId = row?.teamId ?? fromRoster?.teamId ?? fromGames?.teamId ?? linkTeam;
+  // 本人の所属として確かめたもの (成績の行・名簿・試合の記録)。共有リンクの所属 (`e`) は確認の代わりにしない。
+  const confirmedTeam = row?.teamId ?? fromRoster?.teamId ?? fromGames?.teamId ?? null;
+  const teamId = confirmedTeam ?? linkTeam;
   const teamName = teamId ? (season.teams.get(teamId) ?? null) : null;
 
-  const [newestError, setNewestError] = useState<string | null>(null);
   useEffect(() => {
     let alive = true;
-    setNewest(null);
-    setNewestError(null);
-    // 季や選手を変えたあとに遅れて返った応答は、いま表示中の選手に書き込まない (`alive`)。
+    const tdid = season.tournamentId;
+    const team = fetchTeam;
+    // 季や選手を変えたあとに遅れて返った応答は、いま表示中の選手に書き込まない (`alive` と、読んだ条件の照合)。
     api
-      .teamGamesNewest(season.tournamentId, fetchTeam)
-      .then((list) => alive && setNewest(list))
-      .catch((error) => {
-        if (!alive) return;
-        setNewest('failed');
-        setNewestError(describeN01Error(error));
-      });
+      .teamGamesNewest(tdid, team)
+      .then((list) => alive && setNewestRead({ tdid, team, result: list, error: null }))
+      .catch((error) => alive && setNewestRead({ tdid, team, result: 'failed', error: describeN01Error(error) }));
     return () => {
       alive = false;
     };
@@ -150,7 +173,13 @@ export function PlayerPage({
   }, [data.games, newest, oid, history.appearances.length]);
   // 今季の全ゲームを読めたか (最新の確認とは別): 新しい順のチーム一覧を最後まで読めたか、古い順の一覧が上限内。
   // どちらも上限・失敗なら、その間の試合が欠けうる。
-  const coverage = seasonCoverage({ pending: data.pending, error: data.gamesError, truncated: data.truncated, unsure: data.unsureGames, unreadable: data.unreadableGames }, newest, { readTeam: fetchTeam, playerTeam: teamId });
+  // 投順 (order) が欠けた行: 本人の所属側にあれば、本人が出たかを照合できない。
+  const unattributed = useMemo(() => {
+    if (!confirmedTeam) return 0;
+    const rows = new Map([...data.games, ...(newest && newest !== 'failed' ? newest.games : [])].map((game) => [game.mid, game]));
+    return [...rows.values()].filter((game) => game.finished && game.sides.some((side) => side.teamId === confirmedTeam && side.members.length === 0)).length;
+  }, [data.games, newest, confirmedTeam]);
+  const coverage = seasonCoverage({ pending: data.pending, error: data.gamesError, truncated: data.truncated, unsure: data.unsureGames, unreadable: data.unreadableGames }, newest, { readTeam: fetchTeam, playerTeam: confirmedTeam }, unattributed);
   const seasonComplete = coverage.complete;
   const sameName = useMemo(() => {
     if (stats.kind !== 'ready' || !name) return [];
@@ -237,9 +266,9 @@ export function PlayerPage({
           対象: {season.title} ・ 01 のゲーム (Cricket は含みません)
         </p>
         <dl className="pc-grid" data-testid="player-season-stats">
-          <FigureCell label="3DA" figure={figures?.avg ?? null} note={figuresNote} unit="本" />
-          <FigureCell label="First 9" figure={figures?.first9 ?? null} note={figuresNote} unit="本" />
-          <FigureCell label="01 Leg 勝率" figure={figures?.leg ?? null} note={figuresNote} percent />
+          <FigureCell label="3DA" figure={shownFigures?.avg ?? null} note={figuresNote} unit="本" />
+          <FigureCell label="First 9" figure={shownFigures?.first9 ?? null} note={figuresNote} unit="本" />
+          <FigureCell label="01 Leg 勝率" figure={shownFigures?.leg ?? null} note={figuresNote} percent />
           <div>
             <dt>Singles 01 平均</dt>
             <dd>
@@ -249,7 +278,7 @@ export function PlayerPage({
         </dl>
         {figuresReason ? (
           <p className="small-text muted" data-testid="player-figures-reason">
-            3DA・First 9・01 Leg 勝率を出せません: {figuresReason}
+            分析の集計を使えません: {figuresReason}
           </p>
         ) : null}
         <p className="tiny muted">

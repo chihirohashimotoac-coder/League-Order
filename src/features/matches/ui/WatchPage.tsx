@@ -1055,6 +1055,12 @@ function TeamSheet({
           <strong>{data.season.title}</strong>
           <span className="tag">{data.season.status === 30 ? '開催中' : data.season.status === 40 ? '終了' : 'シーズン'}</span>
         </p>
+        {data.pending || data.gamesError ? (
+          <p className="small-text" role={data.gamesError ? 'alert' : 'status'} data-testid="team-sheet-games-note">
+            {data.pending ? '日程・試合一覧を読み込み中です。' : `試合一覧を取得できませんでした (${data.gamesError})。`}戦績・対戦・出場傾向は、試合一覧を読めてから表示します。
+          </p>
+        ) : (
+        <>
         <p className="small-text">
           {registered.includes(teamId) ? '登録チーム ・ ' : ''}
           {profile.cards.w}勝 {profile.cards.d}分 {profile.cards.l}敗 (公式) ・{' '}
@@ -1112,6 +1118,8 @@ function TeamSheet({
         </div>
         <p className="muted small-text">League Order が {data.season.title} の試合記録から集計 (5 試合未満は参考値)。選手はこのシーズンのメンバー ID で区別し、名前だけで統合しません。</p>
         <UsageTable teamId={teamId} data={data} onPlayer={onPlayer} />
+        </>
+        )}
         {versus ? (
           <section aria-labelledby="planned-heading" data-testid="team-sheet-planned">
             <h3 className="section-mini" id="planned-heading">

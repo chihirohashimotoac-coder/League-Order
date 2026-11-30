@@ -160,3 +160,22 @@ describe('seasonCoverage: 今季の全ゲームを読めたか (最新の確認�
     expect(seasonCoverage({ truncated: false, error: 'x' }, 'failed', { readTeam: null, playerTeam: 'AAAA' }).reasons.join()).toContain('取得できませんでした');
   });
 });
+
+describe('seasonCoverage (Codex 監査、2026-11-30)', () => {
+  const clean = { games: [], truncated: false, unreadable: 0, unsure: false };
+  it('本人の所属を確かめられない (共有リンクの所属だけ) なら、所属で絞った一覧では今季全体と言わない', async () => {
+    const { seasonCoverage } = await import('./playerHistory');
+    const result = seasonCoverage({ truncated: true }, clean, { readTeam: 'AAAA', playerTeam: null });
+    expect(result.complete).toBe(false);
+    expect(result.reasons.join()).toContain('本人の所属を確かめられない');
+    // リーグ全体を最後まで読めていれば今季全体。
+    expect(seasonCoverage({ truncated: true }, clean, { readTeam: null, playerTeam: null }).complete).toBe(true);
+  });
+
+  it('本人の所属側に投順の欠けた終了ゲームがあれば、件数と理由を出して参考値にする', async () => {
+    const { seasonCoverage } = await import('./playerHistory');
+    const result = seasonCoverage({ truncated: false }, clean, { readTeam: 'AAAA', playerTeam: 'AAAA' }, 2);
+    expect(result.complete).toBe(false);
+    expect(result.reasons.join()).toContain('2 件');
+  });
+});

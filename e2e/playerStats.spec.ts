@@ -64,7 +64,7 @@ const SEASON_TITLE = 'Spring League 1st';
 const sameName = (operation: string, q?: URLSearchParams): unknown => {
   if (operation === 'league/tournament/list') return { result: 0, league: { lgid: 'lg_l3hI_3397', title: 'ATDO' }, list: [{ tdid: TDID, title: SEASON_TITLE, status: 30, t_date: 1_800_000_000, createTime: 1_790_000_000 }] };
   if (operation === 'tournament/get' && q?.get('tdid') === TDID) return tournamentDoc({ '0_c001': { AAAA: { BBBB: { r: 3, a: 55.5 } }, BBBB: { AAAA: { r: 2, a: 50.1 } } } }, { title: SEASON_TITLE });
-  if (operation === 'tournament/stats') return { result: 0, stats: { a1: { tpid: 'AAAA', score: 3006, darts: 120, f9Score: 900, f9Darts: 36, leg: 10, winLeg: 7, ton80: 2, highOut: 120, best: 15 }, b1: { tpid: 'BBBB', score: 2400, darts: 120, leg: 10, winLeg: 3 }, x1: { tpid: 'CCCC', score: 1800, darts: 120, leg: 4, winLeg: 1 } } };
+  if (operation === 'tournament/stats' && (q?.get('kind') ?? 'player_stats_list') === 'player_stats_list') return { result: 0, stats: { a1: { tpid: 'AAAA', score: 3006, darts: 120, f9Score: 900, f9Darts: 36, leg: 10, winLeg: 7, ton80: 2, highOut: 120, best: 15 }, b1: { tpid: 'BBBB', score: 2400, darts: 120, leg: 10, winLeg: 3 }, x1: { tpid: 'CCCC', score: 1800, darts: 120, leg: 4, winLeg: 1 } } };
   if (operation === 'team/player/list') return { result: 0, list: [{ tpid: 'AAAA', oid: 'a1', oname: 'A1' }, { tpid: 'BBBB', oid: 'b1', oname: 'B1' }, { tpid: 'CCCC', oid: 'x1', oname: 'A1' }] };
   return null;
 };
@@ -277,5 +277,26 @@ test.describe('独立検証 (2026-11-30) の回帰', () => {
     await expect(page.getByTestId('history-incomplete')).toContainText('取得範囲の参考値');
     await expect(page.getByTestId('history-incomplete')).toContainText('読めない行');
     await expect(page.getByTestId('player-season-stats')).toContainText('取得範囲の参考値');
+  });
+});
+
+test.describe('選手ページの公式値: 分析の集計を使えない季 (Codex 監査、2026-11-30)', () => {
+  test('分析の対象外の季 (固定データの「Test …」) でも、取得済みの公式の選手値を出す (Cricket を含むので Leg は「—」)', async ({ page }) => {
+    await pinFixtureClock(page);
+    await serveN01Canned(page);
+    await page.goto(PLAYER_URL);
+    const stats = page.getByTestId('player-season-stats');
+    await expect(stats).toContainText('75.15');
+    await expect(stats.locator('div').filter({ hasText: '01 Leg 勝率' })).toContainText('—');
+    await expect(stats).not.toContainText('7/10');
+    await expect(page.getByTestId('player-figures-reason')).toContainText('n01 公式の選手スタッツから');
+  });
+
+  test('チーム集計 (stats_list) だけが失敗しても、公式の選手値は出す', async ({ page }) => {
+    await pinFixtureClock(page);
+    await serveN01Canned(page, undefined, (operation, q) => (operation === 'tournament/stats' && q?.get('kind') === 'stats_list' ? FAILED : sameName(operation, q)));
+    await page.goto(PLAYER_URL);
+    await expect(page.getByTestId('player-season-stats')).toContainText('75.15');
+    await expect(page.getByTestId('player-season-stats')).not.toContainText('7/10');
   });
 });

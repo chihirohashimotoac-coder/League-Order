@@ -2,6 +2,8 @@ import { describe, expect, it } from 'vitest';
 import { parseSlotEvidence } from './api/parse';
 import { seasonComposition, slotFamily, slotFor } from './gameKind';
 import { projectSeasons } from './projection';
+import type { Projection } from './projection';
+import type { SeasonData } from './seasonData';
 import { checkPlayerSeason, reconstructGame, addVerified, bestLegsByStart } from './reconstruct';
 import type { GameReconstruction, PlayerContributions } from './reconstruct';
 import { classifyGames, linesFromGames } from './roleGames';
@@ -239,5 +241,34 @@ describe('選手ページの「01 Leg勝率」(playerSeasonFigures、2026-11-30 
     expect(figures.leg.value).toBeNull();
     expect(figures.leg.won).toBeUndefined();
     expect(figures.leg.adoption?.state).toBe('excluded');
+  });
+});
+
+describe('選手ページの公式値 (Codex 監査、2026-11-30)', () => {
+  it('分析の読み込みがない季: 構成で採否を決める。Cricket を含めば 3DA は公式値・Leg は値なし。01 だけなら Leg も公式値', async () => {
+    const { officialPlayerFigures } = await import('./projection');
+    const line = OFFICIAL_2024_2ND['6s5w'];
+    const mixed = officialPlayerFigures(line, slots2024, [0, 1], null);
+    expect(mixed.avg.adoption?.state).toBe('official');
+    expect(mixed.avg.value).toBeCloseTo((line.score! / line.darts!) * 3);
+    expect(mixed.leg.value).toBeNull();
+    expect(mixed.leg.adoption?.state).toBe('excluded');
+    const pure = officialPlayerFigures(line, slots2024.filter((slot) => slot.schid !== '8kxb'), [0, 1], null);
+    expect(pure.leg).toMatchObject({ won: 3, played: 9 });
+    expect(officialPlayerFigures(null, slots2024, [0, 1], null).avg.value).toBeNull();
+  });
+
+  it('Cricket を含む季で、投影が置き換えなかった (01 だけのディビジョンの) 選手の行は公式値として表示する', async () => {
+    const { playerSeasonFigures } = await import('./projection');
+    const line = { ...OFFICIAL_2024_2ND['6s5w'] };
+    const original = [{ tournamentId: 't', players: [{ oid: 'x', line }] }] as unknown as SeasonData[];
+    const projection = {
+      scope: 'all01',
+      seasons: original,
+      adoption: [{ tournamentId: 't', composition: 'mixed', metrics: { ppr: { state: 'official' }, first9: { state: 'official' }, legSet: { state: 'excluded' }, keepBreak: { state: 'excluded' }, records: { state: 'official' }, match: { state: 'official' } } }],
+    } as unknown as Projection;
+    expect(playerSeasonFigures(projection, 't', 'x', original).leg).toMatchObject({ won: 3, played: 9, adoption: { state: 'official' } });
+    // 置き換えられた行 (別の行) なら季の採用状態 (除外) のまま。
+    expect(playerSeasonFigures(projection, 't', 'x', [{ tournamentId: 't', players: [{ oid: 'x', line: { ...line } }] }] as unknown as SeasonData[]).leg.value).toBeNull();
   });
 });

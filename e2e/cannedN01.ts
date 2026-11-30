@@ -35,6 +35,7 @@ export async function serveN01Canned(page: Page, live?: () => unknown, extra?: (
     const q = url.searchParams;
     log.push(`${operation}?${q.toString()}`);
     let body: unknown = extra?.(operation, q) ?? null;
+    const injected = body !== null;
     if (body !== null) {
       // 差し込んだ応答
     } else if (operation === 'league/tournament/list') body = { result: 0, league: { lgid: 'lg_l3hI_3397', title: 'ATDO' }, list: [{ tdid: TDID, title: 'Test League 1st', status: 30, t_date: 1_800_000_000, createTime: 1_790_000_000 }] };
@@ -61,9 +62,11 @@ export async function serveN01Canned(page: Page, live?: () => unknown, extra?: (
     else if (operation === 'tournament/stats') body = { result: 0, stats: { a1: { tpid: 'AAAA', score: 3006, darts: 120, leg: 10, winLeg: 7, ton80: 2, highOut: 120, best: 15 }, b1: { tpid: 'BBBB', score: 2400, darts: 120, leg: 10, winLeg: 3, ton80: 0 } } };
     else if (operation === 'team/player/list') body = { result: 0, list: [{ tpid: 'AAAA', oid: 'a1', oname: 'A1' }, { tpid: 'BBBB', oid: 'b1', oname: 'B1' }] };
     // n01 は kind ごとに別の集計を返す: チーム単位 (stats_list) は選手の行の合計、High In は記録なし。
-    if (operation === 'tournament/stats' && body !== null && q.get('kind') && q.get('kind') !== 'player_stats_list') {
+    // 差し込んだ応答はそのまま返す。既知の kind だけを答え、それ以外は見つからない (誤った kind を見逃さない)。
+    if (!injected && operation === 'tournament/stats' && body !== null && q.get('kind') !== 'player_stats_list') {
       const rows = Object.values((body as { stats?: Record<string, Record<string, number | string>> }).stats ?? {});
       if (q.get('kind') === 'player_high_in') body = { result: 0, kind: 'player_high_in', stats: [] };
+      else if (q.get('kind') !== 'stats_list') body = null;
       else {
         const teams: Record<string, Record<string, number | string>> = {};
         for (const row of rows) {

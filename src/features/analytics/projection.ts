@@ -1,4 +1,5 @@
-import type { Composition } from './gameKind';
+import type { Composition, SlotEvidence } from './gameKind';
+import { seasonComposition } from './gameKind';
 import { classifyGames, linesFromGames, tallyGames } from './roleGames';
 import type { ClassifiedGame, GameScope, GameTally, PerPlayerScores, SeasonGames, TeamContributions } from './roleGames';
 import type { PlayerSeason, SeasonData, TeamSeason } from './seasonData';
@@ -300,14 +301,40 @@ export interface PlayerFigure {
   adoption: MetricAdoption | null;
 }
 
-export function playerSeasonFigures(projection: Projection, tournamentId: string, oid: string): { avg: PlayerFigure; first9: PlayerFigure; leg: PlayerFigure } {
-  const adoption = projection.adoption.find((entry) => entry.tournamentId === tournamentId) ?? null;
+export function playerSeasonFigures(projection: Projection, tournamentId: string, oid: string, original?: readonly SeasonData[]): { avg: PlayerFigure; first9: PlayerFigure; leg: PlayerFigure } {
+  const seasonAdoption = projection.adoption.find((entry) => entry.tournamentId === tournamentId) ?? null;
   const line = projection.seasons.find((entry) => entry.tournamentId === tournamentId)?.players.find((entry) => entry.oid === oid)?.line ?? null;
+  // Cricket を含む季でも、01 だけのディビジョンの選手の行は公式値のまま残る (投影が行を置き換えない):
+  // その選手には季全体の「数え直し / 除外」ではなく、公式値として採用の状態を揃える。
+  const untouched = seasonAdoption?.composition === 'mixed' && line !== null && line === original?.find((entry) => entry.tournamentId === tournamentId)?.players.find((entry) => entry.oid === oid)?.line;
+  const adoption: SeasonAdoption | null = seasonAdoption && untouched ? { ...seasonAdoption, metrics: { ...seasonAdoption.metrics, legSet: { state: 'official', reason: 'Cricket のないディビジョンのため公式値' } } } : seasonAdoption;
   const used = (group: MetricGroup): boolean => adoption?.metrics[group].state === 'official' || adoption?.metrics[group].state === 'recomputed';
   const legKnown = used('legSet') && line !== null && line.leg !== null && line.leg > 0 && line.winLeg !== null;
   return {
     avg: { value: used('ppr') && line ? n01Avg3(line) : null, darts: line?.darts ?? null, adoption: adoption?.metrics.ppr ?? null },
     first9: { value: used('first9') && line ? n01First9(line) : null, darts: line?.f9Darts ?? null, adoption: adoption?.metrics.first9 ?? null },
     leg: legKnown ? { value: (line!.winLeg! / line!.leg!) * 100, won: line!.winLeg!, played: line!.leg!, adoption: adoption!.metrics.legSet } : { value: null, adoption: adoption?.metrics.legSet ?? null },
+  };
+}
+
+/**
+ * 分析の読み込みを使えない季 (分析の対象外のシーズン・チーム集計の取得失敗など) の公式値: シーズンのゲーム枠の
+ * 構成 (`seasonComposition`、分析と同じ判定) で採否を決め、観戦で取得済みの n01 公式の選手行を使う。
+ * 01 だけ → すべて公式値。Cricket を含む → 3DA・First 9 は公式値 (n01 は Cricket を別に集計)、Leg は 01 の
+ * ゲーム記録で数え直せないので値なし。種別不明 → 値なし。
+ */
+export function officialPlayerFigures(line: StatLine | null, slots: readonly SlotEvidence[], divisions: readonly number[], division: number | null): { avg: PlayerFigure; first9: PlayerFigure; leg: PlayerFigure } {
+  const composition = seasonComposition(slots, division !== null ? [division] : divisions).composition;
+  const official: MetricAdoption = { state: 'official', reason: composition === 'pure01' ? '01 だけのシーズン (ディビジョン)' : 'n01 は Cricket を別の項目で集計するため、得点・投数は 01 のみ' };
+  const excluded = (reason: string): MetricAdoption => ({ state: 'excluded', reason });
+  if (composition === 'unknown' || !line) {
+    const none = excluded(line ? '種別不明のゲーム枠を含むため、公式の通算値を 01 として採用できません' : '公式の選手行がありません');
+    return { avg: { value: null, adoption: none }, first9: { value: null, adoption: none }, leg: { value: null, adoption: none } };
+  }
+  const legKnown = composition === 'pure01' && line.leg !== null && line.leg > 0 && line.winLeg !== null;
+  return {
+    avg: { value: n01Avg3(line), darts: line.darts, adoption: official },
+    first9: { value: n01First9(line), darts: line.f9Darts, adoption: official },
+    leg: legKnown ? { value: (line.winLeg! / line.leg!) * 100, won: line.winLeg!, played: line.leg!, adoption: official } : { value: null, adoption: composition === 'pure01' ? official : excluded('公式の Leg には Cricket が含まれ、01 のゲーム記録から数え直せませんでした') },
   };
 }
