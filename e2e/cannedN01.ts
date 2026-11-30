@@ -60,6 +60,19 @@ export async function serveN01Canned(page: Page, live?: () => unknown, extra?: (
       body = { result: 0, list: [{ tmid: q.get('tmid'), tpid: 'AAAA', schid: 'sg01', fix: 1, order: [{ oid: 'a1', oname: 'A1' }] }, { tmid: q.get('tmid'), tpid: 'CCCC', schid: 'sg01', fix: 1, order: [{ oid: 'c1', oname: 'C1' }] }] };
     else if (operation === 'tournament/stats') body = { result: 0, stats: { a1: { tpid: 'AAAA', score: 3006, darts: 120, leg: 10, winLeg: 7, ton80: 2, highOut: 120, best: 15 }, b1: { tpid: 'BBBB', score: 2400, darts: 120, leg: 10, winLeg: 3, ton80: 0 } } };
     else if (operation === 'team/player/list') body = { result: 0, list: [{ tpid: 'AAAA', oid: 'a1', oname: 'A1' }, { tpid: 'BBBB', oid: 'b1', oname: 'B1' }] };
+    // n01 は kind ごとに別の集計を返す: チーム単位 (stats_list) は選手の行の合計、High In は記録なし。
+    if (operation === 'tournament/stats' && body !== null && q.get('kind') && q.get('kind') !== 'player_stats_list') {
+      const rows = Object.values((body as { stats?: Record<string, Record<string, number | string>> }).stats ?? {});
+      if (q.get('kind') === 'player_high_in') body = { result: 0, kind: 'player_high_in', stats: [] };
+      else {
+        const teams: Record<string, Record<string, number | string>> = {};
+        for (const row of rows) {
+          const team = (teams[String(row.tpid)] ??= { tpid: String(row.tpid), match: 1, winMatch: 0 });
+          for (const key of ['score', 'darts', 'leg', 'winLeg', 'f9Score', 'f9Darts', 'ton80']) if (typeof row[key] === 'number') team[key] = Number(team[key] ?? 0) + Number(row[key]);
+        }
+        body = { result: 0, kind: 'stats_list', stats: teams };
+      }
+    }
     if (body === null) return route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ result: -1, error: 'not found' }) });
     return route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify(body), headers: { 'access-control-allow-origin': '*' } });
   });

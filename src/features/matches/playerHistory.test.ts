@@ -136,3 +136,27 @@ it('出場が 1 件も拾えなくても、同時刻の境目の不確かさは�
   expect(history.state).toBe('partial');
   expect(history.reasons.join()).toContain('同じ開始時刻');
 });
+
+describe('seasonCoverage: 今季の全ゲームを読めたか (最新の確認とは別、2026-11-30 の独立検証)', () => {
+  const clean = { games: [], truncated: false, unreadable: 0, unsure: false };
+  it('新旧どちらの一覧にも欠け (読めない行・上限・同時刻) があれば、網羅していない (理由つき)', async () => {
+    const { seasonCoverage } = await import('./playerHistory');
+    const result = seasonCoverage({ truncated: true, unreadable: 2 }, { ...clean, truncated: false, unreadable: 1 }, { readTeam: 'AAAA', playerTeam: 'AAAA' });
+    expect(result.complete).toBe(false);
+    expect(result.reasons.join()).toContain('新しい順の一覧に読めない行が 1 件');
+    expect(result.reasons.join()).toContain('シーズン一覧 (古い順) に読めない行が 2 件');
+    // 最新の出場は確定でも、シーズン全体は確定ではない (別々に判定)。
+    const history = playerHistory(season, 'a1', { season: { games: rows([sg(1, 1_800_000_000)]), truncated: true }, newest: { games: rows([sg(2, 1_800_000_600), sg(1, 1_800_000_000)]), truncated: true, unreadable: 0, unsure: false } });
+    expect(history.state).toBe('confirmed');
+    expect(seasonCoverage({ truncated: true }, { games: [], truncated: true, unreadable: 0, unsure: false }, { readTeam: 'AAAA', playerTeam: 'AAAA' }).complete).toBe(false);
+  });
+
+  it('取得範囲に問題がなければ網羅。所属の違う一覧・読み込み中・取得失敗では網羅と言わない', async () => {
+    const { seasonCoverage } = await import('./playerHistory');
+    expect(seasonCoverage({ truncated: true }, clean, { readTeam: 'AAAA', playerTeam: 'AAAA' })).toEqual({ complete: true, reasons: [] });
+    expect(seasonCoverage({ truncated: false }, 'failed', { readTeam: 'AAAA', playerTeam: 'AAAA' }).complete).toBe(true);
+    expect(seasonCoverage({ truncated: true }, clean, { readTeam: 'BBBB', playerTeam: 'AAAA' }).complete).toBe(false);
+    expect(seasonCoverage({ truncated: false, pending: true }, null, { readTeam: null, playerTeam: 'AAAA' }).complete).toBe(false);
+    expect(seasonCoverage({ truncated: false, error: 'x' }, 'failed', { readTeam: null, playerTeam: 'AAAA' }).reasons.join()).toContain('取得できませんでした');
+  });
+});

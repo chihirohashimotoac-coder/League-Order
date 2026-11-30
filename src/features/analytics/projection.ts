@@ -3,6 +3,7 @@ import { classifyGames, linesFromGames, tallyGames } from './roleGames';
 import type { ClassifiedGame, GameScope, GameTally, PerPlayerScores, SeasonGames, TeamContributions } from './roleGames';
 import type { PlayerSeason, SeasonData, TeamSeason } from './seasonData';
 import type { StatCounter, StatLine } from './types';
+import { n01Avg3, n01First9 } from './n01Figures';
 
 /**
  * Seasons as the chosen game kind sees them (P0 合算 + P2 役割別).
@@ -283,4 +284,30 @@ export function projectSeasons(seasons: readonly SeasonData[], scope: GameScope,
 /** Seasons that supply at least one figure for this view. */
 export function contributingSeasons(adoption: readonly SeasonAdoption[]): number {
   return adoption.filter((a) => a.metrics.ppr.state === 'official' || a.metrics.ppr.state === 'recomputed' || a.metrics.legSet.state !== 'excluded').length;
+}
+
+/**
+ * 選手ページの「今季の成績」(2026-11-30): 分析の「01全体」と同じ投影 (`projectSeasons(…, 'all01')`) から、
+ * 1 季・1 選手の 3DA・First 9・Leg を、指標ごとの採用の状態 (公式値 / ゲーム記録から数え直し / 除外) つきで。
+ * Cricket を含む季の公式の Leg は使わない (01 の Leg を数え直せなければ値なし)。欠けた勝数を 0 にしない。
+ */
+export interface PlayerFigure {
+  value: number | null;
+  /** 3DA・First 9 は投数、Leg は勝ち Leg / Leg。 */
+  darts?: number | null;
+  won?: number;
+  played?: number;
+  adoption: MetricAdoption | null;
+}
+
+export function playerSeasonFigures(projection: Projection, tournamentId: string, oid: string): { avg: PlayerFigure; first9: PlayerFigure; leg: PlayerFigure } {
+  const adoption = projection.adoption.find((entry) => entry.tournamentId === tournamentId) ?? null;
+  const line = projection.seasons.find((entry) => entry.tournamentId === tournamentId)?.players.find((entry) => entry.oid === oid)?.line ?? null;
+  const used = (group: MetricGroup): boolean => adoption?.metrics[group].state === 'official' || adoption?.metrics[group].state === 'recomputed';
+  const legKnown = used('legSet') && line !== null && line.leg !== null && line.leg > 0 && line.winLeg !== null;
+  return {
+    avg: { value: used('ppr') && line ? n01Avg3(line) : null, darts: line?.darts ?? null, adoption: adoption?.metrics.ppr ?? null },
+    first9: { value: used('first9') && line ? n01First9(line) : null, darts: line?.f9Darts ?? null, adoption: adoption?.metrics.first9 ?? null },
+    leg: legKnown ? { value: (line!.winLeg! / line!.leg!) * 100, won: line!.winLeg!, played: line!.leg!, adoption: adoption!.metrics.legSet } : { value: null, adoption: adoption?.metrics.legSet ?? null },
+  };
 }

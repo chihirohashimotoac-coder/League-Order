@@ -8,10 +8,13 @@ import type { PlayerRef } from '../../../domain/types';
 import type { GameList, MatchesApi } from '../api';
 import { pooledRate } from '../insights';
 import { playerGames } from '../playerCard';
-import { KIND_LABEL, playerHistory } from '../playerHistory';
+import { KIND_LABEL, playerHistory, seasonCoverage } from '../playerHistory';
 import type { Appearance } from '../playerHistory';
 import { followStateOf } from '../watchSettings';
-import { n01Avg3, n01First9, n01WinRateLeg } from '../../analytics/n01Figures';
+import { playerSeasonFigures, projectSeasons } from '../../analytics/projection';
+import type { PlayerFigure } from '../../analytics/projection';
+import { defaultServices, usePeriodLoad } from '../../analytics/ui/usePeriodLoad';
+import { useGamesLoad } from '../../analytics/ui/useRoleData';
 import type { SeasonData } from './useMatchContext';
 import { formatRate, seasonStatsSource, useFollowed, usePlayerStats } from './useMatchContext';
 import { Sparkline } from './PlayerCard';
@@ -57,6 +60,25 @@ export function PlayerPage({
   const season = data.season;
   const source = useMemo(() => seasonStatsSource(season), [season]);
   const stats = usePlayerStats(api, season.tournamentId, true, source);
+  // 今季の 3DA・First 9・Leg 勝率: 分析の「01全体」と同じ判定・集計 (Cricket を含む季は 01 のゲームから数え直す)。
+  const services = useMemo(() => defaultServices(), []);
+  const periodRequest = useMemo(() => ({ mode: 'specified' as const, currentTournamentId: season.tournamentId, specifiedTournamentId: season.tournamentId }), [season.tournamentId]);
+  const period = usePeriodLoad(services, leagueId, periodRequest, 0);
+  const periodLoad = period.status === 'done' && period.loadKey === period.requestKey ? period.load : null;
+  const periodGames = useGamesLoad(services, periodLoad, 'all01', 0);
+  const figures = useMemo(() => {
+    if (!periodLoad || !periodLoad.seasons.some((entry) => entry.tournamentId === season.tournamentId)) return null;
+    const projection = projectSeasons(periodLoad.seasons, 'all01', { games: periodGames.load?.games ?? new Map(), failed: periodGames.load?.failed ?? new Set(), pending: periodGames.load?.pending });
+    return playerSeasonFigures(projection, season.tournamentId, oid);
+  }, [periodLoad, periodGames.load, season.tournamentId, oid]);
+  const figuresNote = period.status === 'loading' && !periodLoad ? '読み込み中…' : !figures ? '—' : null;
+  // 値を出せない理由 (分析の対象外のシーズン・取得失敗)。0 や公式の混在値では埋めない。
+  const figuresReason = !figures && periodLoad
+    ? (periodLoad.skipped.find((entry) => entry.tournamentId === season.tournamentId)?.reason ??
+      periodLoad.failures.find((entry) => entry.tournamentId === season.tournamentId)?.reason ??
+      periodLoad.listError?.reason ??
+      '集計を取得できませんでした')
+    : null;
   const row = stats.kind === 'ready' ? (stats.value.find((entry) => entry.oid === oid) ?? null) : null;
   // 名簿 (チーム戦のシーズン): 成績の行がない選手 (未出場・記録なし) も、名簿の ID で本人と分かる。
   const [roster, setRoster] = useState<{ tdid: string; state: 'loading' | 'error' | Map<string, { name: string; teamId: string | null }> }>({ tdid: season.tournamentId, state: 'loading' });
@@ -118,8 +140,8 @@ export function PlayerPage({
     };
   }, [api, season.tournamentId, fetchTeam]);
   const history = useMemo(
-    () => playerHistory(season, oid, { season: { games: data.games, truncated: data.truncated, unsure: data.unsureGames, unreadable: data.unreadableGames }, newest }),
-    [season, oid, data.games, data.truncated, data.unsureGames, data.unreadableGames, newest],
+    () => playerHistory(season, oid, { season: { games: data.games, truncated: data.truncated, unsure: data.unsureGames, unreadable: data.unreadableGames, pending: data.pending, error: data.gamesError }, newest }),
+    [season, oid, data.games, data.truncated, data.unsureGames, data.unreadableGames, data.pending, data.gamesError, newest],
   );
   const singles = useMemo(() => {
     const games = playerGames(history.appearances.length ? [...data.games, ...(newest && newest !== 'failed' ? newest.games : [])] : data.games, oid);
@@ -128,7 +150,8 @@ export function PlayerPage({
   }, [data.games, newest, oid, history.appearances.length]);
   // 今季の全ゲームを読めたか (最新の確認とは別): 新しい順のチーム一覧を最後まで読めたか、古い順の一覧が上限内。
   // どちらも上限・失敗なら、その間の試合が欠けうる。
-  const seasonComplete = (newest !== null && newest !== 'failed' && !newest.truncated) || (!data.truncated && !data.unsureGames);
+  const coverage = seasonCoverage({ pending: data.pending, error: data.gamesError, truncated: data.truncated, unsure: data.unsureGames, unreadable: data.unreadableGames }, newest, { readTeam: fetchTeam, playerTeam: teamId });
+  const seasonComplete = coverage.complete;
   const sameName = useMemo(() => {
     if (stats.kind !== 'ready' || !name) return [];
     const key = normalizeName(name);
@@ -139,13 +162,14 @@ export function PlayerPage({
   const found = name !== null;
   if (!found) {
     // 照合中 / 確認できない (取得失敗・一部だけ) / 見つからない (すべて読めて、どこにもない) を分ける。
-    const checking = stats.kind === 'loading' || rosterState === 'loading' || newest === null;
+    const checking = stats.kind === 'loading' || rosterState === 'loading' || newest === null || !!data.pending;
     const incomplete =
       stats.kind === 'error' ||
       rosterState === 'error' ||
       newest === 'failed' ||
       (newest !== null && (newest.truncated || newest.unsure || newest.unreadable > 0)) ||
       data.truncated ||
+      !!data.gamesError ||
       !!data.unsureGames ||
       data.unreadableGames > 0;
     return (
@@ -174,12 +198,8 @@ export function PlayerPage({
   }
 
   const ref: PlayerRef = { league: leagueId, season: season.tournamentId, oid, team: teamId };
-  const line = row?.line ?? null;
-  const avg = line ? n01Avg3(line) : null;
-  const f9 = line ? n01First9(line) : null;
-  const legRate = line ? n01WinRateLeg(line) : null;
+
   const latest = history.latest;
-  const statsNote = stats.kind === 'loading' ? '読み込み中…' : stats.kind === 'error' ? '取得できませんでした' : !row ? '成績の行がありません (未計測)' : null;
 
   return (
     <div className="player-page" data-testid="player-page">
@@ -214,27 +234,12 @@ export function PlayerPage({
 
       <Card kicker="SEASON" title="今季の成績">
         <p className="small-text muted" style={{ marginTop: 0 }}>
-          対象: {season.title} ・ 01 (n01 の選手別集計。シングルス・ダブルス等の種別をまたぐ値)
+          対象: {season.title} ・ 01 のゲーム (Cricket は含みません)
         </p>
         <dl className="pc-grid" data-testid="player-season-stats">
-          <div>
-            <dt>3DA</dt>
-            <dd>
-              {statsNote ?? formatRate(avg)} {line?.darts ? <span className="muted small-text">({line.darts} 本)</span> : null}
-            </dd>
-          </div>
-          <div>
-            <dt>First 9</dt>
-            <dd>
-              {statsNote ?? formatRate(f9)} {line?.f9Darts ? <span className="muted small-text">({line.f9Darts} 本)</span> : null}
-            </dd>
-          </div>
-          <div>
-            <dt>Leg 勝率</dt>
-            <dd>
-              {statsNote ?? (legRate === null ? '—' : `${legRate.toFixed(1)}%`)} {line?.leg ? <span className="muted small-text">({line.winLeg ?? 0}/{line.leg} Leg)</span> : null}
-            </dd>
-          </div>
+          <FigureCell label="3DA" figure={figures?.avg ?? null} note={figuresNote} unit="本" />
+          <FigureCell label="First 9" figure={figures?.first9 ?? null} note={figuresNote} unit="本" />
+          <FigureCell label="01 Leg 勝率" figure={figures?.leg ?? null} note={figuresNote} percent />
           <div>
             <dt>Singles 01 平均</dt>
             <dd>
@@ -242,8 +247,13 @@ export function PlayerPage({
             </dd>
           </div>
         </dl>
+        {figuresReason ? (
+          <p className="small-text muted" data-testid="player-figures-reason">
+            3DA・First 9・01 Leg 勝率を出せません: {figuresReason}
+          </p>
+        ) : null}
         <p className="tiny muted">
-          出典: 3DA・First 9・Leg 勝率は n01 公式の選手スタッツ (計算式は n01 のスタッツ画面と同じ)。Singles 01 平均は League Order がこのシーズンのシングルス 01 のゲーム記録から集計 (Σ得点 × 3 ÷ Σダーツ数)。値のないものは「—」(0 ではありません)。
+          出典: 3DA・First 9・01 Leg 勝率は、分析の「01全体」と同じ集計です。01 だけのシーズンは n01 公式の選手スタッツ、Cricket を含むシーズンの Leg は 01 のゲーム記録から数え直し、確定できなければ「—」(0 ではありません)。各値の下に、公式値か数え直しかを示します。Singles 01 平均は League Order がシングルス 01 のゲーム記録から集計 (Σ得点 × 3 ÷ Σダーツ数)。
         </p>
       </Card>
 
@@ -279,12 +289,38 @@ export function PlayerPage({
           </button>
         ) : null}
         {seasonComplete ? null : (
-          <p className="small-text muted" data-testid="history-incomplete">
-            このシーズンのゲームが多く、一覧の上限までしか読めていません。履歴と Singles 01 平均は、読めた範囲 (新しい順と古い順) の参考値で、間の試合が欠けている可能性があります。
-          </p>
+          <div className="small-text muted" data-testid="history-incomplete">
+            <p style={{ margin: '6px 0 2px' }}>履歴と Singles 01 平均は、取得範囲の参考値です (今季のすべての試合を確認できていません)。</p>
+            <ul className="plain-list tiny">
+              {coverage.reasons.map((reason) => (
+                <li key={reason}>{reason}</li>
+              ))}
+            </ul>
+          </div>
         )}
         <p className="tiny muted">新しい順。ゲームを押すと試合の詳細を開きます。ダブルス等はチーム側の値なので、個人の成績は表示しません。</p>
       </Card>
+    </div>
+  );
+}
+
+const ADOPTION_TEXT: Record<string, string> = { official: 'n01 公式', recomputed: '01 のゲーム記録から数え直し', excluded: '確定できません', unavailable: '確定できません', players: '一部の選手のみ' };
+
+function FigureCell({ label, figure, note, unit, percent = false }: { label: string; figure: PlayerFigure | null; note: string | null; unit?: string; percent?: boolean }): React.JSX.Element {
+  const state = figure?.adoption?.state;
+  const text = note ?? (figure?.value === null || figure?.value === undefined ? '—' : percent ? `${figure.value.toFixed(1)}%` : formatRate(figure.value));
+  const count = figure && figure.value !== null ? (percent ? `${figure.won}/${figure.played} Leg` : figure.darts ? `${figure.darts} ${unit}` : null) : null;
+  return (
+    <div>
+      <dt>{label}</dt>
+      <dd>
+        {text} {count ? <span className="muted small-text">({count})</span> : null}
+        {state && !note ? (
+          <span className="muted tiny" style={{ display: 'block' }} title={figure?.adoption?.reason}>
+            {ADOPTION_TEXT[state] ?? state}
+          </span>
+        ) : null}
+      </dd>
     </div>
   );
 }

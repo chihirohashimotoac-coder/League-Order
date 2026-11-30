@@ -87,7 +87,7 @@ export function playerHistory(
   oid: string,
   sources: {
     /** 観戦のシーズン一覧 (古い順・上限あり)。 */
-    season: { games: readonly GameRow[]; truncated: boolean; unsure?: boolean; unreadable?: number };
+    season: { games: readonly GameRow[]; truncated: boolean; unsure?: boolean; unreadable?: number; pending?: boolean; error?: string | null };
     /** 新しい順の一覧。`null` = まだ読んでいない、`'failed'` = 読めなかった。`failedAfter`: 途中のページで止まった。 */
     newest: (GameList & { failedAfter?: string }) | null | 'failed';
   },
@@ -112,6 +112,8 @@ export function playerHistory(
   else if (newest === 'failed') {
     // 新しい順で確かめられなかった: シーズン一覧 (古い順) の範囲での表示であることを必ず出す。
     reasons.push('新しい順の一覧を取得できませんでした。表示はシーズン一覧 (古い順) で確認できた範囲です。');
+    if (sources.season.pending) reasons.push('シーズン一覧 (古い順) はまだ読み込み中です。');
+    if (sources.season.error) reasons.push(`シーズン一覧 (古い順) も取得できませんでした (${sources.season.error})。`);
     if (sources.season.truncated) reasons.push('シーズン一覧は古い順の上限までしか読めていません。より新しい出場がある可能性があります。');
     if (sources.season.unsure) reasons.push('シーズン一覧のページの境目が同じ開始時刻でした。');
     if (sources.season.unreadable) reasons.push(`シーズン一覧に読めない行が ${sources.season.unreadable} 件ありました。`);
@@ -132,3 +134,40 @@ export function playerHistory(
 }
 
 export const KIND_LABEL: Record<AppearanceKind, string> = { SINGLES: 'シングルス', DOUBLES: 'ダブルス', TRIOS: 'トリオス', GALLON: 'ガロン', TEAM: 'チーム戦', UNKNOWN: '種別不明' };
+
+/**
+ * 今季の全ゲームを読めたか (「最新の出場を確認できたか」とは別): 履歴と Singles 01 平均を今季全体の値と
+ * 言えるのは、次のどちらかを確かめたときだけ。
+ * - 新しい順の一覧を最後まで、途中の失敗・読めない行・同時刻の境目なしに読めた (本人の所属チームで絞った
+ *   一覧なら、その所属が本人の所属と一致する。リーグ全体の一覧ならそれで足りる)。
+ * - 古い順のシーズン一覧を上限内で、失敗・読めない行・同時刻の境目なしに読めた。
+ * 確かめられなければ、分かる範囲の理由を返す (画面は「取得範囲の参考値」と出す)。
+ */
+export function seasonCoverage(
+  season: { pending?: boolean; error?: string | null; truncated: boolean; unsure?: boolean; unreadable?: number },
+  newest: (GameList & { failedAfter?: string }) | null | 'failed',
+  scope: { readTeam: string | null; playerTeam: string | null },
+): { complete: boolean; reasons: string[] } {
+  const reasons: string[] = [];
+  const sameScope = scope.readTeam === null || scope.readTeam === scope.playerTeam;
+  if (newest === null) reasons.push('新しい順の一覧を読み込み中です。');
+  else if (newest === 'failed') reasons.push('新しい順の一覧を取得できませんでした。');
+  else {
+    if (newest.failedAfter) reasons.push('新しい順の一覧の途中のページを取得できませんでした。');
+    else if (newest.truncated) reasons.push('新しい順の一覧は上限までしか読めていません。');
+    if (newest.unsure) reasons.push('新しい順の一覧のページの境目が同じ開始時刻でした。');
+    if (newest.unreadable > 0) reasons.push(`新しい順の一覧に読めない行が ${newest.unreadable} 件ありました。`);
+    if (!sameScope) reasons.push('新しい順の一覧の所属チームが、本人の所属と一致しません。');
+  }
+  const newestComplete = newest !== null && newest !== 'failed' && !newest.truncated && !newest.unsure && newest.unreadable === 0 && sameScope;
+  if (season.pending) reasons.push('シーズン一覧 (古い順) を読み込み中です。');
+  else if (season.error) reasons.push('シーズン一覧 (古い順) を取得できませんでした。');
+  else {
+    if (season.truncated) reasons.push('シーズン一覧 (古い順) は上限までしか読めていません。');
+    if (season.unsure) reasons.push('シーズン一覧 (古い順) のページの境目が同じ開始時刻でした。');
+    if (season.unreadable) reasons.push(`シーズン一覧 (古い順) に読めない行が ${season.unreadable} 件ありました。`);
+  }
+  const seasonComplete = !season.pending && !season.error && !season.truncated && !season.unsure && !season.unreadable;
+  const complete = newestComplete || seasonComplete;
+  return { complete, reasons: complete ? [] : reasons };
+}

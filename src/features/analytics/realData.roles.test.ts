@@ -218,3 +218,26 @@ describe('real data: per-player figures of doubles and team games', () => {
     expect([...best]).toEqual([[501, 26]]);
   });
 });
+
+describe('選手ページの「01 Leg勝率」(playerSeasonFigures、2026-11-30 の独立検証)', () => {
+  it('Cricket 混在の季: 01 のゲームから数え直した 2/4 Leg = 50.0% (公式の 3/9 = 33.3% は使わない)', async () => {
+    const { playerSeasonFigures } = await import('./projection');
+    const projection = projectSeasons([season2024()], 'all01', { games: new Map([[TDID_2024_2ND, { tournamentId: TDID_2024_2ND, games: desperadoGames(), dropped: { unfinished: 0, unreadable: 0, nonLeague: 0 }, complete: true }]]), failed: new Set() });
+    const figures = playerSeasonFigures(projection, TDID_2024_2ND, '6s5w');
+    expect(OFFICIAL_2024_2ND['6s5w']).toMatchObject({ leg: 9, winLeg: 3 });
+    expect(figures.leg).toMatchObject({ won: 2, played: 4, value: 50 });
+    expect(figures.leg.adoption?.state).toBe('recomputed');
+    // 3DA・First 9 は 01 のみの公式値 (n01 は Cricket を別の項目で集計)。
+    expect(figures.avg.adoption?.state).toBe('official');
+    expect(figures.avg.darts).toBe(103);
+  });
+
+  it('ゲーム記録を読めないとき (確定できない): Leg 勝率は値なし。33.3% (3/9) を 01 として出さない', async () => {
+    const { playerSeasonFigures } = await import('./projection');
+    const projection = projectSeasons([season2024()], 'all01', { games: new Map(), failed: new Set([TDID_2024_2ND]) });
+    const figures = playerSeasonFigures(projection, TDID_2024_2ND, '6s5w');
+    expect(figures.leg.value).toBeNull();
+    expect(figures.leg.won).toBeUndefined();
+    expect(figures.leg.adoption?.state).toBe('excluded');
+  });
+});
