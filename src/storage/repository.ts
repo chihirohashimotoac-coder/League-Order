@@ -1,5 +1,5 @@
 import { parseRuleAnswers } from '../domain/orders/ruleResolution';
-import { parseFollowed, parseWatch } from '../features/matches/watchSettings';
+import { parseViewerSettings } from '../features/matches/watchSettings';
 import { DEFAULT_N01_SETTINGS } from '../domain/types';
 import type {
   AppSettings,
@@ -83,8 +83,7 @@ export class Repository {
           customWeights: mergeDefined(DEFAULT_WEIGHTS, stored.customWeights),
           n01: mergeDefined(DEFAULT_N01_SETTINGS, stored.n01),
           ...(stored.ruleAnswers ? { ruleAnswers: parseRuleAnswers(stored.ruleAnswers) } : {}),
-          ...(parseWatch(stored.watch) ? { watch: parseWatch(stored.watch)! } : {}),
-    ...(parseFollowed(stored.followed)?.length ? { followed: parseFollowed(stored.followed)! } : {}),
+          ...parseViewerSettings(stored as unknown as Record<string, unknown>),
         }
       : DEFAULT_SETTINGS;
 

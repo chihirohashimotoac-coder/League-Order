@@ -3,7 +3,7 @@ import { Card, EmptyState, useToast } from '../components/ui';
 import { Icon } from '../components/icons';
 import { useAppStore } from '../state/appStore';
 import type { Page } from '../navigation';
-import { openStatsOf } from '../features/matches/watchLink';
+import { openStatsOf, pushWatchLink } from '../features/matches/watchLink';
 
 /**
  * The screens a viewer without a team reaches from the bottom bar (the same five tabs as with a
@@ -46,6 +46,7 @@ export function ViewerHome({ onRegister, onNavigate }: ViewerActions): React.JSX
   const watch = store.settings.watch;
   return (
     <div className="viewer-home" data-testid="viewer-home">
+      <MyStatsCard hint />
       {watch ? (
         <Card kicker="STATS" title="選手の成績を見る">
           <p className="small-text" style={{ marginTop: 0 }}>
@@ -102,5 +103,39 @@ export function ViewerOrder({ onRegister }: ViewerActions): React.JSX.Element {
     >
       n01 からの取り込みでも、手入力でも登録できます。
     </EmptyState>
+  );
+}
+
+/**
+ * ホームの「自分の成績」(2026-11-30): 選手ページで「自分として保存」した選手を 1 タップで開く。
+ * チーム登録の有無・アクティブチームとは関係しない。`hint`: 未保存のとき、保存のしかたを出す。
+ */
+export function MyStatsCard({ hint = false }: { hint?: boolean }): React.JSX.Element | null {
+  const store = useAppStore();
+  const me = store.settings.me;
+  if (!me && !hint) return null;
+  return (
+    <Card kicker="ME" title="自分の成績">
+      {me ? (
+        <>
+          <p className="small-text" style={{ marginTop: 0 }}>
+            <strong>{me.name}</strong> ・ {me.teamName ?? '所属不明'} ・ {me.leagueTitle} ・ {me.seasonTitle}
+          </p>
+          <button
+            type="button"
+            className="btn primary"
+            data-testid="open-my-stats"
+            onClick={() => pushWatchLink({ league: me.league, season: me.season, player: me.oid, ...(me.team ? { team: me.team } : {}) })}
+          >
+            <Icon name="chart" size={18} />
+            自分の成績を開く
+          </button>
+        </>
+      ) : (
+        <p className="small-text muted" style={{ margin: 0 }}>
+          選手ページの「自分として保存」で、ここから 1 タップで開けるようになります。
+        </p>
+      )}
+    </Card>
   );
 }

@@ -1,0 +1,342 @@
+import { useEffect, useMemo, useState } from 'react';
+import { Card } from '../../../components/ui';
+import { Icon } from '../../../components/icons';
+import { useAppStore } from '../../../state/appStore';
+import { describeN01Error } from '../../../integrations/n01/client';
+import { normalizeName } from '../../../domain/n01/names';
+import type { PlayerRef } from '../../../domain/types';
+import type { GameList, MatchesApi } from '../api';
+import { pooledRate } from '../insights';
+import { playerGames } from '../playerCard';
+import { KIND_LABEL, playerHistory } from '../playerHistory';
+import type { Appearance } from '../playerHistory';
+import { followStateOf } from '../watchSettings';
+import { n01Avg3, n01First9, n01WinRateLeg } from '../../analytics/n01Figures';
+import type { SeasonData } from './useMatchContext';
+import { formatRate, seasonStatsSource, useFollowed, usePlayerStats } from './useMatchContext';
+import { Sparkline } from './PlayerCard';
+import { CopyLink } from './CopyLink';
+
+/**
+ * 選手ページ (2026-11-30): 選手カードの先にある、1 シーズンの 1 選手のページ。上から
+ * 1. 選手情報 2. 今季の成績 (n01 公式の選手集計) 3. 直近の出場 4. 推移と履歴。
+ *
+ * 本人は「シーズン + メンバー ID (`oid`)」で決める (名前では決めない)。同じ名前の別の選手は候補として
+ * 所属と一緒に見せ、どちらかに寄せることはしない。直近の出場は新しい順の一覧で確かめる
+ * (`MatchesApi.teamGamesNewest`)。確かめきれないときは、確認できた範囲と理由を出す。
+ */
+
+const HISTORY_STEP = 20;
+
+export function PlayerPage({
+  data,
+  api,
+  leagueId,
+  leagueTitle,
+  oid,
+  linkTeam,
+  shareUrl,
+  onBack,
+  onGame,
+  onPlayer,
+  onSearch,
+}: {
+  data: SeasonData;
+  api: MatchesApi;
+  leagueId: string;
+  leagueTitle: string;
+  oid: string;
+  /** リンクにあった所属 (`e`)。シーズンの記録と食い違えば記録を優先し、その旨を出す。 */
+  linkTeam: string | null;
+  shareUrl: string;
+  onBack: () => void;
+  onGame: (mid: string, title: string) => void;
+  onPlayer: (oid: string, teamId: string | null) => void;
+  onSearch: () => void;
+}): React.JSX.Element {
+  const season = data.season;
+  const source = useMemo(() => seasonStatsSource(season), [season]);
+  const stats = usePlayerStats(api, season.tournamentId, true, source);
+  const row = stats.kind === 'ready' ? (stats.value.find((entry) => entry.oid === oid) ?? null) : null;
+  // 名前と所属: 成績の行 → このシーズンのゲームの記録の順に。
+  const fromGames = useMemo(() => {
+    for (const game of data.games)
+      for (const side of game.sides) {
+        const member = side.members.find((entry) => entry.oid === oid);
+        if (member) return { name: member.name, teamId: side.teamId || null };
+      }
+    return null;
+  }, [data.games, oid]);
+  const name = row?.name ?? fromGames?.name ?? null;
+  const teamId = row?.teamId ?? fromGames?.teamId ?? linkTeam;
+  const teamName = teamId ? (season.teams.get(teamId) ?? null) : null;
+
+  const [newest, setNewest] = useState<GameList | null | 'failed'>(null);
+  const [newestError, setNewestError] = useState<string | null>(null);
+  useEffect(() => {
+    let alive = true;
+    setNewest(null);
+    setNewestError(null);
+    // 季や選手を変えたあとに遅れて返った応答は、いま表示中の選手に書き込まない (`alive`)。
+    api
+      .teamGamesNewest(season.tournamentId, teamId)
+      .then((list) => alive && setNewest(list))
+      .catch((error) => {
+        if (!alive) return;
+        setNewest('failed');
+        setNewestError(describeN01Error(error));
+      });
+    return () => {
+      alive = false;
+    };
+  }, [api, season.tournamentId, teamId]);
+  const history = useMemo(
+    () => playerHistory(season, oid, { season: { games: data.games, truncated: data.truncated, unsure: data.unsureGames }, newest }),
+    [season, oid, data.games, data.truncated, data.unsureGames, newest],
+  );
+  const singles = useMemo(() => {
+    const games = playerGames(history.appearances.length ? [...data.games, ...(newest && newest !== 'failed' ? newest.games : [])] : data.games, oid);
+    const unique = [...new Map(games.map((game) => [game.mid, game])).values()].sort((a, b) => (a.startTime ?? 0) - (b.startTime ?? 0));
+    return { trend: unique.filter((game) => game.singlesAverage !== null).map((game) => game.singlesAverage!), season: pooledRate(unique.flatMap((game) => (game.singlesPair ? [game.singlesPair] : []))), games: unique.filter((game) => game.singlesPair).length };
+  }, [data.games, newest, oid, history.appearances.length]);
+  const sameName = useMemo(() => {
+    if (stats.kind !== 'ready' || !name) return [];
+    const key = normalizeName(name);
+    return stats.value.filter((entry) => entry.oid !== oid && normalizeName(entry.name) === key);
+  }, [stats, name, oid]);
+  const [shown, setShown] = useState(HISTORY_STEP);
+
+  const found = name !== null;
+  if (!found) {
+    return (
+      <div className="player-page" data-testid="player-page">
+        <BackButton onBack={onBack} />
+        {stats.kind === 'loading' ? (
+          <p className="muted small-text" role="status">
+            <span className="spinner" aria-hidden="true" /> 選手を確認しています…
+          </p>
+        ) : (
+          <Card kicker="PLAYER" title="選手が見つかりません">
+            <p className="small-text" data-testid="player-missing">
+              {season.title} に、この選手 (ID {oid}) の記録がありません。リンクが古い、別のシーズンの選手、または非公開の可能性があります。
+              {stats.kind === 'error' ? ` 選手成績の取得エラー: ${stats.message}` : ''}
+            </p>
+            <button type="button" className="btn primary" onClick={onSearch}>
+              選手名で検索する
+            </button>
+          </Card>
+        )}
+      </div>
+    );
+  }
+
+  const ref: PlayerRef = { league: leagueId, season: season.tournamentId, oid, team: teamId };
+  const line = row?.line ?? null;
+  const avg = line ? n01Avg3(line) : null;
+  const f9 = line ? n01First9(line) : null;
+  const legRate = line ? n01WinRateLeg(line) : null;
+  const latest = history.latest;
+  const statsNote = stats.kind === 'loading' ? '読み込み中…' : stats.kind === 'error' ? '取得できませんでした' : !row ? '成績の行がありません (未計測)' : null;
+
+  return (
+    <div className="player-page" data-testid="player-page">
+      <BackButton onBack={onBack} />
+      <section className="player-page-head" aria-labelledby="player-page-name">
+        <span className="kicker">PLAYER</span>
+        <h2 id="player-page-name" className="player-page-name">
+          {name}
+        </h2>
+        <p className="small-text" data-testid="player-page-scope">
+          {teamName ?? '所属不明'} ・ {leagueTitle} ・ {season.title}
+        </p>
+        {linkTeam && teamId && linkTeam !== teamId ? <p className="small-text muted">リンクの所属と、このシーズンの記録の所属が違うため、記録の所属を表示しています。</p> : null}
+        {sameName.length ? (
+          <div className="notice info small-text" data-testid="same-name">
+            <Icon name="alert" size={16} />
+            <span className="grow">
+              同じ名前の選手が {season.title} に他に {sameName.length} 人います (別人として扱います):{' '}
+              {sameName.map((entry, index) => (
+                <span key={entry.oid}>
+                  {index > 0 ? '・' : ''}
+                  <button type="button" className="linklike" onClick={() => onPlayer(entry.oid, entry.teamId)}>
+                    {entry.teamId ? (season.teams.get(entry.teamId) ?? entry.teamId) : '所属不明'}
+                  </button>
+                </span>
+              ))}
+            </span>
+          </div>
+        ) : null}
+        <PlayerActions name={name} teamName={teamName} ref_={ref} leagueTitle={leagueTitle} seasonTitle={season.title} shareUrl={shareUrl} />
+      </section>
+
+      <Card kicker="SEASON" title="今季の成績">
+        <p className="small-text muted" style={{ marginTop: 0 }}>
+          対象: {season.title} ・ 01 (n01 の選手別集計。シングルス・ダブルス等の種別をまたぐ値)
+        </p>
+        <dl className="pc-grid" data-testid="player-season-stats">
+          <div>
+            <dt>3DA</dt>
+            <dd>
+              {statsNote ?? formatRate(avg)} {line?.darts ? <span className="muted small-text">({line.darts} 本)</span> : null}
+            </dd>
+          </div>
+          <div>
+            <dt>First 9</dt>
+            <dd>
+              {statsNote ?? formatRate(f9)} {line?.f9Darts ? <span className="muted small-text">({line.f9Darts} 本)</span> : null}
+            </dd>
+          </div>
+          <div>
+            <dt>Leg 勝率</dt>
+            <dd>
+              {statsNote ?? (legRate === null ? '—' : `${legRate.toFixed(1)}%`)} {line?.leg ? <span className="muted small-text">({line.winLeg ?? 0}/{line.leg} Leg)</span> : null}
+            </dd>
+          </div>
+          <div>
+            <dt>Singles 01 平均</dt>
+            <dd>
+              {formatRate(singles.season)} <span className="muted small-text">({singles.games} 試合)</span>
+            </dd>
+          </div>
+        </dl>
+        <p className="tiny muted">
+          出典: 3DA・First 9・Leg 勝率は n01 公式の選手スタッツ (計算式は n01 のスタッツ画面と同じ)。Singles 01 平均は League Order がこのシーズンのシングルス 01 のゲーム記録から集計 (Σ得点 × 3 ÷ Σダーツ数)。値のないものは「—」(0 ではありません)。
+        </p>
+      </Card>
+
+      <Card kicker="LATEST" title="直近の出場">
+        {latest ? (
+          <AppearanceButton entry={latest} onGame={onGame} testId="player-latest" />
+        ) : history.state === 'none' ? (
+          <p className="small-text">このシーズンに、終了した出場はまだありません{history.inProgress ? ` (進行中 ${history.inProgress} 件)` : ''}。</p>
+        ) : (
+          <p className="small-text muted">{newest === null ? '確認しています…' : '確認できた範囲に出場はありません。'}</p>
+        )}
+        <LatestNote state={history.state} reasons={history.reasons} error={newestError} inProgress={history.inProgress} hasLatest={!!latest} />
+      </Card>
+
+      <Card kicker="HISTORY" title="推移と履歴">
+        <div className="pc-top">
+          <div>
+            <span className="muted small-text">Singles 01 平均の推移 (古い順・{singles.trend.length} 試合)</span>
+          </div>
+          <Sparkline values={singles.trend} />
+        </div>
+        {singles.trend.length < 2 ? <p className="small-text muted">推移はシングルス 01 の 2 試合以上で表示します。</p> : null}
+        <ol className="player-history" data-testid="player-history">
+          {history.appearances.slice(0, shown).map((entry) => (
+            <li key={entry.mid}>
+              <AppearanceButton entry={entry} onGame={onGame} />
+            </li>
+          ))}
+        </ol>
+        {history.appearances.length > shown ? (
+          <button type="button" className="btn small" onClick={() => setShown((n) => n + HISTORY_STEP)}>
+            さらに表示 (残り {history.appearances.length - shown} 件)
+          </button>
+        ) : null}
+        <p className="tiny muted">新しい順。ゲームを押すと試合の詳細を開きます。ダブルス等はチーム側の値なので、個人の成績は表示しません。</p>
+      </Card>
+    </div>
+  );
+}
+
+function BackButton({ onBack }: { onBack: () => void }): React.JSX.Element {
+  return (
+    <button type="button" className="btn ghost small" onClick={onBack} data-testid="player-page-back">
+      <Icon name="chevronLeft" size={16} /> 戻る
+    </button>
+  );
+}
+
+function dateOf(startTime: number | null): string {
+  if (startTime === null) return '日付不明';
+  const date = new Date(startTime * 1000);
+  return `${date.getFullYear()}/${date.getMonth() + 1}/${date.getDate()}`;
+}
+
+function AppearanceButton({ entry, onGame, testId }: { entry: Appearance; onGame: (mid: string, title: string) => void; testId?: string }): React.JSX.Element {
+  const result = entry.result === 'win' ? '勝' : entry.result === 'loss' ? '負' : '—';
+  return (
+    <button type="button" className="appearance" onClick={() => onGame(entry.mid, entry.title)} data-testid={testId ?? 'player-appearance'}>
+      <span className="appearance-date">{dateOf(entry.startTime)}</span>
+      <span className="appearance-main">
+        <span className="appearance-vs">vs {entry.opponent}</span>
+        <span className="appearance-meta small-text muted">
+          {KIND_LABEL[entry.kind]}
+          {entry.matchType === 'cricket' ? ' (Cricket)' : ''}
+          {entry.legs ? ` ・ ${entry.legs[0]}-${entry.legs[1]}` : ''}
+          {entry.kind === 'SINGLES' && entry.matchType === '01' ? ` ・ 平均 ${formatRate(entry.singlesAverage)}` : entry.kind !== 'SINGLES' ? ' ・ 個人成績なし' : ''}
+        </span>
+      </span>
+      <span className={`appearance-result ${entry.result ?? 'none'}`} aria-label={entry.result === 'win' ? '勝ち' : entry.result === 'loss' ? '負け' : '勝敗不明'}>
+        {result}
+      </span>
+    </button>
+  );
+}
+
+function LatestNote({ state, reasons, error, inProgress, hasLatest }: { state: string; reasons: string[]; error: string | null; inProgress: number; hasLatest: boolean }): React.JSX.Element | null {
+  if (state === 'confirmed')
+    return (
+      <p className="tiny muted" data-testid="latest-state">
+        n01 の一覧を新しい順に確認した最新の終了ゲームです{inProgress ? ` (進行中 ${inProgress} 件は含みません)` : ''}。
+      </p>
+    );
+  if (state === 'none') return null;
+  return (
+    <div className="small-text" data-testid="latest-state">
+      <p className="muted" style={{ margin: '6px 0 2px' }}>
+        {hasLatest ? '確認できた範囲での最新です。' : ''}
+        {error ? ` 取得エラー: ${error}` : ''}
+      </p>
+      <ul className="plain-list tiny muted">
+        {reasons.map((reason) => (
+          <li key={reason}>{reason}</li>
+        ))}
+      </ul>
+    </div>
+  );
+}
+
+function PlayerActions({ name, teamName, ref_, leagueTitle, seasonTitle, shareUrl }: { name: string; teamName: string | null; ref_: PlayerRef; leagueTitle: string; seasonTitle: string; shareUrl: string }): React.JSX.Element {
+  const store = useAppStore();
+  const followed = useFollowed();
+  const me = store.settings.me;
+  const isMe = !!me && me.season === ref_.season && me.oid === ref_.oid;
+  const follow = followStateOf(followed.list, name, ref_, teamName);
+  const saveMe = (): void => store.updateSettings({ me: { ...ref_, name, teamName, leagueTitle, seasonTitle } });
+  return (
+    <div className="player-actions" data-testid="player-actions">
+      <div className="row wrap" style={{ gap: 8 }}>
+        {isMe ? (
+          <button type="button" className="btn small" onClick={() => store.updateSettings({ me: undefined })} data-testid="unsave-me">
+            自分の保存を解除
+          </button>
+        ) : (
+          <button type="button" className="btn small primary" onClick={saveMe} data-testid="save-me">
+            {me ? '自分をこの選手に変更' : '自分として保存'}
+          </button>
+        )}
+        {follow.state === 'ambiguous' ? null : (
+          <button
+            type="button"
+            className={`btn small follow${follow.state === 'following' ? ' on' : ''}`}
+            aria-pressed={follow.state === 'following'}
+            disabled={follow.state === 'none' && followed.full}
+            onClick={() => followed.toggle(name, teamName, ref_)}
+          >
+            <span aria-hidden="true">{follow.state === 'following' ? '★' : '☆'}</span> {follow.state === 'following' ? '注目選手から外す' : '注目選手に追加'}
+          </button>
+        )}
+        <CopyLink url={shareUrl} label="リンクを共有" />
+      </div>
+      {isMe ? <p className="tiny muted">この端末の「自分の成績」に保存しています。</p> : me ? <p className="tiny muted">現在の「自分」: {me.name} ({me.teamName ?? '所属不明'} ・ {me.seasonTitle})</p> : null}
+      {follow.state === 'ambiguous' && follow.entry ? (
+        <p className="small-text notice info" data-testid="follow-ambiguous">
+          同じ名前の注目選手が登録済みです (所属 {follow.entry.team ?? '不明'}{follow.entry.ref ? ` ・ 別のシーズンまたは別の選手` : ''})。注目は名前で照合するため、この選手の試合も注目として表示されます。別人の可能性があるので、自動では紐付け直しません。
+        </p>
+      ) : null}
+    </div>
+  );
+}

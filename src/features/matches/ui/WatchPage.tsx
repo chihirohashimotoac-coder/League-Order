@@ -28,6 +28,7 @@ import { WatchShown } from './useScreenWake';
 import { BracketPath, NowView, TournamentHub } from './CompetitionViews';
 import type { CompetitionMatch } from '../competition';
 import { PlayerCard } from './PlayerCard';
+import { PlayerPage } from './PlayerPage';
 import { shortSlot } from './CardTrail';
 import { ListCoverage } from './ListCoverage';
 import { BrowseLinks, BrowseView, startBrowse } from './BrowseView';
@@ -241,7 +242,9 @@ export default function WatchPage({ initialTab, onNavigate }: { initialTab: Watc
   const matchPage = gameMid !== null && !nowPage && !browseGame && !followedGame;
   // A game's page over a list (kept underneath, hidden): it opens at its top with the keyboard
   // focus on it; the way back lands where the list was left, focus on what opened the game.
-  const pageOpen = matchPage || !!nowPage || browseGame || followedGame;
+  // 選手ページ (`p`): リーグのシーズンの中で、試合を開いていないとき。
+  const playerOid = league && link?.player && !gameMid ? link.player : null;
+  const pageOpen = matchPage || !!nowPage || browseGame || followedGame || !!playerOid;
   const hubScroll = useRef(0);
   const opener = useRef<HTMLElement | null>(null);
   const remember = (): void => {
@@ -271,6 +274,31 @@ export default function WatchPage({ initialTab, onNavigate }: { initialTab: Watc
       extra={bracket}
     />
   ) : null;
+  const openPlayerPage = (oid: string, teamId: string | null): void => {
+    setPlayer(null);
+    remember();
+    pushWatchLink({ ...base, player: oid, ...(teamId ? { team: teamId } : {}) });
+  };
+  const playerPage =
+    playerOid && league && data.kind === 'ready' && !bracketEvent ? (
+      <PlayerPage
+        key={`${tdid}:${playerOid}`}
+        data={data.value}
+        api={api}
+        leagueId={league.id}
+        leagueTitle={league.title}
+        oid={playerOid}
+        linkTeam={link?.team ?? null}
+        shareUrl={watchLinkUrl({ league: league.id, ...(tdid ? { season: tdid } : {}), player: playerOid, ...(link?.team ? { team: link.team } : {}) })}
+        onBack={() => closeWatchLink({ ...base, tab: 'stats' })}
+        onSearch={() => replaceWatchLink({ ...base, tab: 'stats' })}
+        onPlayer={(oid, teamId) => replaceWatchLink({ ...base, player: oid, ...(teamId ? { team: teamId } : {}) })}
+        onGame={(mid, title) => {
+          titles.current.set(mid, title);
+          pushWatchLink({ ...base, mid });
+        }}
+      />
+    ) : null;
   const pickerSheet = picking ? (
     <Sheet title="見るリーグ・大会" onClose={() => setPicking(false)}>
       <LeaguePicker
@@ -471,8 +499,9 @@ export default function WatchPage({ initialTab, onNavigate }: { initialTab: Watc
   return (
     <div className="watch" data-testid="watch-page">
       {gamePage}
-      <div className="watch-keep" hidden={matchPage}>
-      <WatchShown shown={!matchPage}>
+      {playerPage}
+      <div className="watch-keep" hidden={matchPage || !!playerPage}>
+      <WatchShown shown={!matchPage && !playerPage}>
       {backToBrowse}
       {bar}
       {tabs}
@@ -529,6 +558,7 @@ export default function WatchPage({ initialTab, onNavigate }: { initialTab: Watc
                   setTeam(id);
                 }}
                 onClose={() => setPlayer(null)}
+                onPage={() => openPlayerPage(player.oid, player.teamId)}
               />
             ) : null}
           </>

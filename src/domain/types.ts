@@ -996,12 +996,36 @@ export interface AppSettings {
   watch?: WatchSettings;
   /** Players followed in the match screens (注目選手), matched by name. Absent = none. */
   followed?: FollowedPlayer[];
+  /** 自分として保存した選手。チーム連携・名簿とは独立。Absent = 未保存。 */
+  me?: SavedSelf;
 }
 
 export interface FollowedPlayer {
   name: string;
   /** The team the player was followed from, for display only (matching is by name). */
   team: string | null;
+  /**
+   * 選手ページから追加したとき: その季で本人を確かめられる ID (2026-11-30)。古い保存データにはない
+   * (名前だけで読み込む)。ライブの照合は今まで通り名前で、選手ページの表示はこれで本人かを確かめる。
+   */
+  ref?: PlayerRef;
+}
+
+/** 1 シーズンの中の選手 (公開 ID だけ)。`oid` はそのシーズンのメンバー ID。 */
+export interface PlayerRef {
+  league: string;
+  season: string;
+  oid: string;
+  /** そのシーズンの所属チーム (`tpid`)。 */
+  team: string | null;
+}
+
+/** 「自分として保存」した選手 (この端末に 1 人)。表示用の名前は保存時のもの。 */
+export interface SavedSelf extends PlayerRef {
+  name: string;
+  teamName: string | null;
+  leagueTitle: string;
+  seasonTitle: string;
 }
 
 export interface WatchSettings {

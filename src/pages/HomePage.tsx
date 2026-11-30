@@ -9,6 +9,7 @@ import {
   Sheet,
   StatusBadge,
 } from '../components/ui';
+import { MyStatsCard } from './ViewerPages';
 import { Icon, type IconName } from '../components/icons';
 import { ChangelogSheet } from '../components/ChangelogSheet';
 import { N01TeamWizard, type N01WizardMode } from '../components/n01/N01TeamWizard';
@@ -148,6 +149,7 @@ export function HomePage({
           {team ? (
             <OrderCard team={team} working={working} onStart={onStartOrder} onResume={onResume} onSync={() => setSyncing(team)} />
           ) : null}
+          <MyStatsCard />
           <section className="watch-strip" aria-labelledby="watch-strip-title">
             <h2 className="section-mini" id="watch-strip-title">
               観戦・分析

@@ -1,0 +1,91 @@
+import { describe, expect, it } from 'vitest';
+import { MatchesApi } from './api';
+import { RequestGovernor } from './governor';
+import type { AnalyticsOperation, AnalyticsTransport } from '../analytics/api/readApi';
+import { TDID, gameRow, list, side, tournamentDoc } from './testFixtures';
+import { parseGameRows, parseSeasonDocument } from './parse';
+import { playerHistory } from './playerHistory';
+
+/**
+ * 選手ページの「直近の出場」(2026-11-30): 新しい順の一覧で最新を確定する。
+ * 観戦のシーズン一覧は古い順に 1,000 件までなので、その末尾は最新ではない。
+ */
+
+const season = parseSeasonDocument(tournamentDoc(), TDID);
+const rows = (raw: unknown[]) => parseGameRows(list(raw)).games;
+const sg = (n: number, start: number | null, opts: { finished?: boolean; a1?: boolean } = {}) =>
+  gameRow(`c${String(n).padStart(3, '0')}`, 'AAAA', 'BBBB', 'sg01', [side('AAAA', [[opts.a1 === false ? 'a9' : 'a1', 'A1']], 2, 1002, 45), side('BBBB', [['b1', 'B1']], 0, 700, 42)], { start: start ?? 0, mid: `g${n}`, finished: opts.finished });
+
+function server(all: unknown[]): { transport: AnalyticsTransport; calls: Record<string, string>[] } {
+  const calls: Record<string, string>[] = [];
+  const transport: AnalyticsTransport = {
+    request: async (operation: AnalyticsOperation, params: Record<string, string>) => {
+      if (operation !== 'match/list') throw new Error(`unexpected ${operation}`);
+      calls.push(params);
+      const dir = params.order === 'asc' ? 1 : -1;
+      const hit = (all as Record<string, unknown>[])
+        .filter((row) => String(row.tmid).includes(params.tmid__regex))
+        .sort((a, b) => dir * ((a.startTime as number) - (b.startTime as number)));
+      const skip = Number(params.skip ?? 0);
+      return list(hit.slice(skip, skip + Number(params.count)));
+    },
+  };
+  return { transport, calls };
+}
+const governor = () => new RequestGovernor(10_000, () => 0, async () => undefined);
+
+describe('teamGamesNewest + playerHistory', () => {
+  it('大きいシーズン: 古い順の上限 (1,000 件) より新しい位置の終了試合を最新として選ぶ', async () => {
+    // 1,200 ゲーム。本人 (a1) の最新は 1,150 番目 — 古い順 1,000 件の外。
+    const all = Array.from({ length: 1200 }, (_, i) => sg(i, 1_800_000_000 + i * 60, { a1: i % 50 === 0 }));
+    const { transport, calls } = server(all);
+    const api = new MatchesApi({ transport, governor: governor(), pollGovernor: governor() });
+    const seasonList = await api.seasonGames(TDID);
+    expect(seasonList.truncated).toBe(true);
+    const fromSeasonOnly = playerHistory(season, 'a1', { season: seasonList, newest: 'failed' });
+    expect(fromSeasonOnly.latest?.mid).toBe('g950');
+    expect(fromSeasonOnly.state).toBe('partial');
+    const newest = await api.teamGamesNewest(TDID, 'AAAA');
+    // チームの ID で絞り、新しい順に読む。
+    expect(calls.at(-1)).toMatchObject({ tmid__regex: '_AAAA', order: 'desc' });
+    const history = playerHistory(season, 'a1', { season: seasonList, newest });
+    expect(history.latest?.mid).toBe('g1150');
+    // 上限 (5 ページ) で止まっても、最新は読んだ範囲の内側なので確定。
+    expect(newest.truncated).toBe(true);
+    expect(history.state).toBe('confirmed');
+    expect(history.appearances.slice(0, 2).map((entry) => entry.mid)).toEqual(['g1150', 'g1100']);
+  });
+
+  it('同じ開始時刻・重複・進行中・日付欠損: 1 件ずつ、進行中は数えず、日付なしは最後に理由付きで', () => {
+    const seasonRows = rows([sg(1, 1_800_000_000), sg(2, 1_800_000_100), sg(3, 1_800_000_100), sg(4, null), sg(5, 1_800_000_200, { finished: false })]);
+    const newest = { games: rows([sg(3, 1_800_000_100), sg(2, 1_800_000_100), sg(1, 1_800_000_000)]), truncated: false, unreadable: 0, unsure: false };
+    const history = playerHistory(season, 'a1', { season: { games: seasonRows, truncated: false }, newest });
+    expect(history.appearances.map((entry) => entry.mid)).toEqual(['g3', 'g2', 'g1', 'g4']);
+    expect(history.latest?.mid).toBe('g3');
+    expect(history.inProgress).toBe(1);
+    expect(history.state).toBe('partial');
+    expect(history.reasons.join()).toContain('開始時刻のないゲームが 1 件');
+  });
+
+  it('ページの境目が同時刻なら確定と言わない。別人 (同じ名前・別の ID) は数えない', () => {
+    const newest = { games: rows([sg(1, 1_800_000_000), sg(2, 1_800_000_100, { a1: false })]), truncated: false, unreadable: 0, unsure: true };
+    const history = playerHistory(season, 'a1', { season: { games: [], truncated: false }, newest });
+    expect(history.appearances.map((entry) => entry.mid)).toEqual(['g1']);
+    expect(history.state).toBe('partial');
+    expect(history.reasons.join()).toContain('同じ開始時刻');
+  });
+
+  it('ダブルスは種別・勝敗だけ (チーム側の得点を個人の平均にしない)。シングルス 01 は本人の平均', () => {
+    const doubles = gameRow('c009', 'AAAA', 'BBBB', 'db01', [side('AAAA', [['a1', 'A1'], ['a2', 'A2']], 1, 900, 51), side('BBBB', [['b1', 'B1'], ['b2', 'B2']], 2, 1002, 48)], { start: 1_800_000_900, mid: 'd9' });
+    const history = playerHistory(season, 'a1', { season: { games: rows([doubles, sg(1, 1_800_000_000)]), truncated: false }, newest: { games: [], truncated: false, unreadable: 0, unsure: false } });
+    expect(history.appearances[0]).toMatchObject({ mid: 'd9', kind: 'DOUBLES', result: 'loss', singlesAverage: null, opponent: 'BBBB' });
+    expect(history.appearances[1]).toMatchObject({ mid: 'g1', kind: 'SINGLES', result: 'win' });
+    expect(history.appearances[1].singlesAverage).toBeCloseTo((1002 / 45) * 3);
+    expect(history.state).toBe('confirmed');
+  });
+
+  it('出場なし・取得前を区別する', () => {
+    expect(playerHistory(season, 'zz', { season: { games: [], truncated: false }, newest: { games: [], truncated: false, unreadable: 0, unsure: false } }).state).toBe('none');
+    expect(playerHistory(season, 'zz', { season: { games: [], truncated: false }, newest: null }).state).toBe('partial');
+  });
+});

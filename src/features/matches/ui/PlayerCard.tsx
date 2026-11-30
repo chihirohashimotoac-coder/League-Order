@@ -31,6 +31,7 @@ export function PlayerCard({
   onOrder,
   onTeam,
   onClose,
+  onPage,
 }: {
   oid: string;
   name: string;
@@ -42,6 +43,8 @@ export function PlayerCard({
   onOrder: () => void;
   onTeam: (teamId: string) => void;
   onClose: () => void;
+  /** 選手ページ (前回の試合・推移・履歴) を開く。 */
+  onPage?: () => void;
 }): React.JSX.Element {
   const games = useMemo(() => playerGames(data.games, oid), [data.games, oid]);
   const zeroOne = games.filter((game) => game.matchType === '01');
@@ -105,6 +108,12 @@ export function PlayerCard({
         >
           <span aria-hidden="true">{following ? '★' : '☆'}</span> {following ? '注目選手から外す' : '注目選手に追加'}
         </button>
+
+        {onPage ? (
+          <button type="button" className="btn small primary" onClick={onPage} data-testid="open-player-page">
+            選手ページを開く (直近の試合・推移)
+          </button>
+        ) : null}
 
         <div className="pc-top">
           <div>
@@ -192,7 +201,7 @@ export function PlayerCard({
   );
 }
 
-function Sparkline({ values }: { values: number[] }): React.JSX.Element | null {
+export function Sparkline({ values }: { values: number[] }): React.JSX.Element | null {
   if (values.length < 2) return null;
   const W = 150;
   const H = 46;

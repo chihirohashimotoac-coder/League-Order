@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useState } from 'react';
 import { MAX_FOLLOWED } from '../watchSettings';
+import type { FollowedPlayer, PlayerRef } from '../../../domain/types';
 import { useAppStore } from '../../../state/appStore';
 import type { MatchesApi } from '../api';
 import type { Fixture, GameRow, SeasonDocument } from '../parse';
@@ -330,8 +331,9 @@ export function usePlayerStats(api: MatchesApi | null, tournamentId: string | nu
 export interface Followed {
   names: ReadonlySet<string>;
   isFollowed: (name: string) => boolean;
-  toggle: (name: string, team: string | null) => void;
+  toggle: (name: string, team: string | null, ref?: PlayerRef) => void;
   full: boolean;
+  list: readonly FollowedPlayer[];
 }
 
 export function useFollowed(): Followed {
@@ -343,10 +345,11 @@ export function useFollowed(): Followed {
     names,
     isFollowed: (name) => names.has(name.trim()),
     full: list.length >= MAX_FOLLOWED,
-    toggle: (name, team) => {
+    list,
+    toggle: (name, team, ref) => {
       const key = name.trim();
       if (!key) return;
-      const next = names.has(key) ? list.filter((entry) => entry.name !== key) : list.length >= MAX_FOLLOWED ? list : [...list, { name: key, team }];
+      const next = names.has(key) ? list.filter((entry) => entry.name !== key) : list.length >= MAX_FOLLOWED ? list : [...list, { name: key, team, ...(ref ? { ref } : {}) }];
       store.updateSettings({ followed: next });
     },
   };

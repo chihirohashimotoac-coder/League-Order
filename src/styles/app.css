@@ -8332,6 +8332,105 @@ ul.plain {
 }
 
 /* ---------------------------------------------------------------------------
+   選手ページ (player page, 2026-11-30)
+   --------------------------------------------------------------------------- */
+
+.player-page {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  min-width: 0;
+}
+
+.player-page-head {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  min-width: 0;
+}
+
+.player-page-name {
+  margin: 0;
+  font-size: 1.5em;
+  line-height: 1.2;
+  overflow-wrap: anywhere;
+}
+
+.player-actions {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.player-history {
+  list-style: none;
+  margin: 8px 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.appearance {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  width: 100%;
+  min-height: 44px;
+  padding: 8px 10px;
+  border: 1px solid var(--color-border);
+  border-radius: 8px;
+  background: var(--color-paper);
+  color: var(--color-text);
+  text-align: left;
+  font: inherit;
+  cursor: pointer;
+}
+
+.appearance:hover {
+  border-color: var(--color-border-strong);
+}
+
+.appearance:focus-visible {
+  outline: 2px solid var(--color-accent);
+  outline-offset: 2px;
+}
+
+.appearance-date {
+  flex: none;
+  font-size: 0.8em;
+  color: var(--color-text-secondary);
+  font-variant-numeric: tabular-nums;
+}
+
+.appearance-main {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  flex: 1;
+}
+
+.appearance-vs {
+  font-weight: 700;
+  overflow-wrap: anywhere;
+}
+
+.appearance-result {
+  flex: none;
+  font-weight: 800;
+  min-width: 1.6em;
+  text-align: center;
+}
+
+.appearance-result.win {
+  color: var(--color-success);
+}
+
+.appearance-result.loss {
+  color: var(--color-danger);
+}
+
+/* ---------------------------------------------------------------------------
    カード勝率の推移 (card estimate trail)
    --------------------------------------------------------------------------- */
 
