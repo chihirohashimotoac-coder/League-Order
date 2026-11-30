@@ -47,17 +47,15 @@ export function ViewerHome({ onRegister, onNavigate }: ViewerActions): React.JSX
   return (
     <div className="viewer-home" data-testid="viewer-home">
       <MyStatsCard hint />
-      {watch ? (
-        <Card kicker="STATS" title="選手の成績を見る">
-          <p className="small-text" style={{ marginTop: 0 }}>
-            {watch.title} の選手を名前で検索し、今季の成績・直近の試合・推移を見られます。
-          </p>
-          <button type="button" className="btn primary" onClick={() => openStatsOf(watch, onNavigate)} data-testid="viewer-stats">
-            <Icon name="chart" size={18} />
-            選手の成績を見る
-          </button>
-        </Card>
-      ) : null}
+      <Card kicker="STATS" title="選手の成績を見る">
+        <p className="small-text" style={{ marginTop: 0 }}>
+          {watch ? `${watch.title} の選手を名前で検索し、今季の成績・直近の試合・推移を見られます。` : 'リーグを選び、選手を名前で検索して、今季の成績・直近の試合・推移を見られます。'}
+        </p>
+        <button type="button" className="btn primary" onClick={() => openStatsOf(watch ?? null, onNavigate)} data-testid="viewer-stats">
+          <Icon name="chart" size={18} />
+          選手の成績を見る
+        </button>
+      </Card>
       <Card kicker="WATCH" title="観戦中">
         <p className="small-text" style={{ marginTop: 0 }}>
           <strong>{watch?.title ?? '—'}</strong>
