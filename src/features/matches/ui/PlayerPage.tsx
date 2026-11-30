@@ -355,6 +355,11 @@ function FigureCell({ label, figure, note, unit, percent = false }: { label: str
             {ADOPTION_TEXT[state] ?? state}
           </span>
         ) : null}
+        {!note && figure?.heldReason ? (
+          <span className="muted tiny" style={{ display: 'block' }} data-testid="figure-reason">
+            {figure.heldReason}
+          </span>
+        ) : null}
       </dd>
     </div>
   );

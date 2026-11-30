@@ -77,6 +77,8 @@ export interface SeasonAdoption {
    * Every other team and player of the season is counted as usual.
    */
   held?: { teamId: string; players: boolean; team: boolean; games: number; reason: string }[];
+  /** Counted 01 games with a thrower n01 sent without `oid` (`GameLines.unresolved`), by team. */
+  unresolved?: { teamId: string; gameId: string; oids: string[] }[];
 }
 
 export interface GamesSource {
@@ -204,6 +206,7 @@ export function projectSeasons(seasons: readonly SeasonData[], scope: GameScope,
       unreadableGames: raw?.dropped.unreadable ?? 0,
       notes,
       ...(held.size > 0 ? { held: [...held.values()] } : {}),
+      ...(lines && lines.unresolved.size > 0 ? { unresolved: [...lines.unresolved].flatMap(([teamId, list]) => list.map((entry) => ({ teamId, ...entry }))) } : {}),
     };
 
     if (scope === 'all01' && composition === 'pure01') {
@@ -299,6 +302,8 @@ export interface PlayerFigure {
   won?: number;
   played?: number;
   adoption: MetricAdoption | null;
+  /** 保留の理由として本文に出すもの (本人と照合できない投順)。 */
+  heldReason?: string;
 }
 
 export function playerSeasonFigures(projection: Projection, tournamentId: string, oid: string, original?: readonly SeasonData[]): { avg: PlayerFigure; first9: PlayerFigure; leg: PlayerFigure } {
@@ -309,11 +314,15 @@ export function playerSeasonFigures(projection: Projection, tournamentId: string
   const untouched = seasonAdoption?.composition === 'mixed' && line !== null && line === original?.find((entry) => entry.tournamentId === tournamentId)?.players.find((entry) => entry.oid === oid)?.line;
   const adoption: SeasonAdoption | null = seasonAdoption && untouched ? { ...seasonAdoption, metrics: { ...seasonAdoption.metrics, legSet: { state: 'official', reason: 'Cricket のないディビジョンのため公式値' } } } : seasonAdoption;
   const used = (group: MetricGroup): boolean => adoption?.metrics[group].state === 'official' || adoption?.metrics[group].state === 'recomputed';
-  const legKnown = used('legSet') && line !== null && line.leg !== null && line.leg > 0 && line.winLeg !== null;
+  // 数え直した Leg: 所属側に選手 ID のない投順が残る 01 のゲームがあれば、本人の出場を確認できないので保留 (名前では照合しない)。
+  const teamId = projection.seasons.find((entry) => entry.tournamentId === tournamentId)?.players.find((entry) => entry.oid === oid)?.teamId ?? null;
+  const unresolved = adoption?.metrics.legSet.state === 'recomputed' && teamId !== null ? (adoption.unresolved?.filter((entry) => entry.teamId === teamId && !entry.oids.includes(oid)).length ?? 0) : 0;
+  const legAdoption: MetricAdoption | null = unresolved > 0 ? { state: 'excluded', reason: `投順の選手 ID が欠けていて、出場を確認できない 01 のゲームが${unresolved}件あるため` } : (adoption?.metrics.legSet ?? null);
+  const legKnown = unresolved === 0 && used('legSet') && line !== null && line.leg !== null && line.leg > 0 && line.winLeg !== null;
   return {
     avg: { value: used('ppr') && line ? n01Avg3(line) : null, darts: line?.darts ?? null, adoption: adoption?.metrics.ppr ?? null },
     first9: { value: used('first9') && line ? n01First9(line) : null, darts: line?.f9Darts ?? null, adoption: adoption?.metrics.first9 ?? null },
-    leg: legKnown ? { value: (line!.winLeg! / line!.leg!) * 100, won: line!.winLeg!, played: line!.leg!, adoption: adoption!.metrics.legSet } : { value: null, adoption: adoption?.metrics.legSet ?? null },
+    leg: legKnown ? { value: (line!.winLeg! / line!.leg!) * 100, won: line!.winLeg!, played: line!.leg!, adoption: adoption!.metrics.legSet } : { value: null, adoption: legAdoption, ...(unresolved > 0 ? { heldReason: legAdoption!.reason } : {}) },
   };
 }
 

@@ -311,3 +311,35 @@ test('照合できない行 (投順が名前だけ): 実際の行から数え、
   await expect(page.getByTestId('history-incomplete')).toContainText('投順の記録がなく');
   await expect(page.getByTestId('player-season-stats')).toContainText('取得範囲の参考値');
 });
+
+test.describe('01 Leg 勝率: 本人の所属側に選手 ID のない投順 (PR #70 の独立検証、2026-11-30)', () => {
+  // A1 の所属 (AAAA) 側の投順が名前と opid だけで oid がない、01 の終了ゲーム。観戦用・分析用の試合一覧の両方に返す。
+  const unresolved = gameRow('c002', 'AAAA', 'BBBB', 'sg01', [{ name: 'AAAA', tpid: 'AAAA', order: [{ opid: 'unresolved', oname: 'A1' }], winLegs: 2, winSets: 0, allScore: 1002, allDarts: 45, allMarks: 0 }, side('BBBB', [['b1', 'B1']], 0, 700, 42)], { start: 1_800_000_600 });
+  const withUnresolved = (operation: string, q: URLSearchParams): unknown => {
+    if (operation === 'match/list' && !q.get('startTime__gte') && !q.get('mid') && q.get('tdid') !== 't_Tour_0001') return list([...c001Rows(), unresolved, ...today()]);
+    return sameName(operation, q);
+  };
+
+  test('数え直した 85.7% (6/7 Leg) を出さず「—」「確定できません」と理由を出す', async ({ page }) => {
+    await pinFixtureClock(page);
+    await serveN01Canned(page, undefined, withUnresolved);
+    await page.goto('/');
+    await page.getByTestId('start-stats-open').click();
+    await page.getByRole('group', { name: '成績を見るリーグ' }).getByRole('button', { name: 'ATDO' }).click();
+    await page.getByTestId('stats-tab').getByRole('searchbox').fill('A1');
+    await page.getByTestId('stats-tab').getByRole('row').filter({ hasText: 'Arrows' }).getByRole('button', { name: 'A1', exact: true }).click();
+    await page.getByTestId('open-player-page').click();
+    const stats = page.getByTestId('player-season-stats');
+    const leg = stats.locator('div').filter({ hasText: '01 Leg 勝率' });
+    await expect(leg).toContainText('投順の選手 ID が欠けていて、出場を確認できない', { timeout: 30_000 });
+    await expect(leg).toContainText('—');
+    await expect(leg).toContainText('確定できません');
+    await expect(leg).not.toContainText('%');
+    await expect(leg).not.toContainText('Leg)');
+    await expect(stats).not.toContainText('85.7%');
+    await expect(stats).not.toContainText('6/7 Leg');
+    // 3DA は範囲外 (公式値のまま)。履歴は本人を照合できない行を示す。
+    await expect(stats).toContainText('75.15');
+    await expect(page.getByTestId('history-incomplete')).toBeVisible();
+  });
+});

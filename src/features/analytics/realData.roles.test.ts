@@ -279,3 +279,45 @@ it('公式値の代替: 枠がすべて 01 でも、実際に Cricket のゲー�
   expect(officialPlayerFigures(OFFICIAL_2024_2ND['6s5w'], pureSlots, [0, 1], null, true).leg.value).toBeNull();
   expect(officialPlayerFigures(OFFICIAL_2024_2ND['6s5w'], pureSlots, [0, 1], null, false).leg.value).not.toBeNull();
 });
+
+describe('選手ページの「01 Leg勝率」: 所属側に選手 ID のない投順 (PR #70 の独立検証、2026-11-30)', () => {
+  const team = (): string => season2024().players.find((p) => p.oid === '6s5w')!.teamId;
+  const figuresWith = async (pick: (game: ReturnType<typeof desperadoGames>[number], family: string) => number | null, extra: ReturnType<typeof desperadoGames> = []) => {
+    const { playerSeasonFigures } = await import('./projection');
+    const season = season2024();
+    const families = new Map(classifyGames(season, [...desperadoGames(), ...extra]).map((g) => [g.gameId, g.family.family]));
+    let changed = false;
+    const games = [...desperadoGames(), ...extra].map((game) => {
+      const index = changed ? null : pick(game, families.get(game.gameId)!);
+      if (index === null) return game;
+      changed = true;
+      const sides = game.sides.map((s, i) => (i === index ? { ...s, players: s.players.map((p, k) => (k === 0 ? { ...p, oid: null } : p)) } : s)) as typeof game.sides;
+      return { ...game, sides };
+    });
+    expect(changed).toBe(true);
+    const projection = projectSeasons([season], 'all01', { games: new Map([[TDID_2024_2ND, { tournamentId: TDID_2024_2ND, games, dropped: { unfinished: 0, unreadable: 0, nonLeague: 0 }, complete: true }]]), failed: new Set() });
+    return playerSeasonFigures(projection, TDID_2024_2ND, '6s5w');
+  };
+  const ownSide = (game: ReturnType<typeof desperadoGames>[number]): number => game.sides.findIndex((s) => s.teamId === team() && !s.players.some((p) => p.oid === '6s5w'));
+
+  it('本人の所属側の 01 のゲームに照合できない投順が残れば、勝率・勝数・Leg 数を保留して理由を出す', async () => {
+    const figures = await figuresWith((game, family) => (family === '01' && ownSide(game) >= 0 ? ownSide(game) : null));
+    expect(figures.leg.value).toBeNull();
+    expect(figures.leg.won).toBeUndefined();
+    expect(figures.leg.played).toBeUndefined();
+    expect(figures.leg.adoption).toMatchObject({ state: 'excluded' });
+    expect(figures.leg.adoption?.reason).toContain('選手 ID が欠けていて、出場を確認できない');
+    // 3DA は範囲外 (公式値のまま)。
+    expect(figures.avg.adoption?.state).toBe('official');
+  });
+
+  it('Cricket のゲーム・相手チーム側の欠損だけでは保留しない (50.0% = 2/4 のまま)', async () => {
+    // この季の Cricket の枠 (8kxb) のゲームを 1 件足し、所属側の投順の選手 ID を欠かせる。
+    const base = desperadoGames()[0];
+    const cricketGame = { ...base, gameId: 'cricket-unresolved', schid: '8kxb', matchType: 'cricket', sides: base.sides.map((s) => ({ ...s, players: s.players.slice(0, 2) })) as typeof base.sides };
+    const cricket = await figuresWith((game, family) => (game.gameId === 'cricket-unresolved' && family === 'cricket' ? game.sides.findIndex((s) => s.teamId === team()) : null), [cricketGame]);
+    expect(cricket.leg).toMatchObject({ won: 2, played: 4, value: 50 });
+    const other = await figuresWith((game, family) => (family === '01' ? (game.sides.findIndex((s) => s.teamId !== team()) >= 0 ? game.sides.findIndex((s) => s.teamId !== team()) : null) : null));
+    expect(other.leg).toMatchObject({ won: 2, played: 4, value: 50 });
+  });
+});
