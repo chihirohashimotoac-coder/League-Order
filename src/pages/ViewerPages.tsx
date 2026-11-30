@@ -3,6 +3,7 @@ import { Card, EmptyState, useToast } from '../components/ui';
 import { Icon } from '../components/icons';
 import { useAppStore } from '../state/appStore';
 import type { Page } from '../navigation';
+import { openStatsOf } from '../features/matches/watchLink';
 
 /**
  * The screens a viewer without a team reaches from the bottom bar (the same five tabs as with a
@@ -45,6 +46,17 @@ export function ViewerHome({ onRegister, onNavigate }: ViewerActions): React.JSX
   const watch = store.settings.watch;
   return (
     <div className="viewer-home" data-testid="viewer-home">
+      {watch ? (
+        <Card kicker="STATS" title="選手の成績を見る">
+          <p className="small-text" style={{ marginTop: 0 }}>
+            {watch.title} の選手を名前で検索し、今季の成績・直近の試合・推移を見られます。
+          </p>
+          <button type="button" className="btn primary" onClick={() => openStatsOf(watch, onNavigate)} data-testid="viewer-stats">
+            <Icon name="chart" size={18} />
+            選手の成績を見る
+          </button>
+        </Card>
+      ) : null}
       <Card kicker="WATCH" title="観戦中">
         <p className="small-text" style={{ marginTop: 0 }}>
           <strong>{watch?.title ?? '—'}</strong>

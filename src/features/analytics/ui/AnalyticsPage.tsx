@@ -23,7 +23,7 @@ import { applyLinks, linkPeople } from '../personLink';
 import type { PeriodLinks } from '../personLink';
 import { aggregateTeams } from '../aggregate';
 import { resolveBaseTeam } from '../teamView';
-import { pushWatchLink, requestWatchTab } from '../../matches/watchLink';
+import { openStatsOf, pushWatchLink, requestWatchTab } from '../../matches/watchLink';
 import type { DetailControls, DetailState, GamesState, TeamDetailState } from './useRoleData';
 
 /**
@@ -113,7 +113,7 @@ export default function AnalyticsPage({
             <button type="button" className="btn primary" onClick={() => onNavigate('home')}>
               ホームでチームを連携
             </button>
-            <button type="button" className="btn" onClick={() => onNavigate('matches')}>
+            <button type="button" className="btn" onClick={() => openStatsOf(store.settings.watch ?? null, onNavigate)}>
               観戦でスタッツを見る
             </button>
           </div>
@@ -128,7 +128,7 @@ export default function AnalyticsPage({
   // The league and the season chosen here are carried over: 観戦 opens on their スタッツ.
   const openWatchStats = (): void => {
     requestWatchTab('stats');
-    pushWatchLink({ league: binding.leagueId, ...(baseId ? { season: baseId } : {}) });
+    pushWatchLink({ league: binding.leagueId, ...(baseId ? { season: baseId } : {}), tab: 'stats' });
     onNavigate('watch');
   };
   const load = state.load && projection ? { ...state.load, seasons: projection.seasons } : state.load;

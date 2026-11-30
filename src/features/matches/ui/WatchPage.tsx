@@ -109,8 +109,12 @@ export default function WatchPage({ initialTab, onNavigate }: { initialTab: Watc
   const data = useSeasonData(tdid ? api : null, tdid);
   const [tab, setTabState] = useState<WatchTab>(() => {
     const requested = takeRequestedWatchTab();
-    return link?.card ? 'results' : (requested ?? initialTab);
+    return link?.card ? 'results' : (link?.tab ?? requested ?? initialTab);
   });
+  // A link naming its tab (スタッツへの共有・再読み込み・戻る / 進む) shows it.
+  useEffect(() => {
+    if (link?.tab && !link.card) setTabState(link.tab);
+  }, [link?.tab, link?.card]);
   useEffect(() => {
     rememberedTab = tab;
   }, [tab]);
@@ -216,6 +220,8 @@ export default function WatchPage({ initialTab, onNavigate }: { initialTab: Watc
   const setTab = (next: WatchTab): void => {
     // The chosen match belongs to the tab it was opened on.
     if (gameMid) replaceWatchLink(base);
+    // A link that names its tab keeps naming the one shown (a reload stays on it).
+    else if (link?.tab && link.league) replaceWatchLink({ ...base, tab: next });
     setTabState(next);
   };
   const pick = (next: WatchSettings): void => {
@@ -225,7 +231,7 @@ export default function WatchPage({ initialTab, onNavigate }: { initialTab: Watc
     setNow(false);
   };
   const changeSeason = (next: string): void => {
-    if (link) replaceWatchLink(league ? { league: league.id, season: next } : null);
+    if (link) replaceWatchLink(league ? { league: league.id, season: next, ...(link.tab ? { tab } : {}) } : null);
     setTournamentId(next);
   };
   // A game, from wherever it is opened (a league's results, a competition, a link, the search):

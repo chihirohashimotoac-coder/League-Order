@@ -90,3 +90,33 @@ describe('watch link: n01 の一覧 (b=)', () => {
     expect(readWatchLink()).toEqual({ browse: 'league' });
   });
 });
+
+describe('watch link: tab, player, team (2026-11-30)', () => {
+  afterEach(() => window.history.replaceState(null, '', '/'));
+
+  it('round-trips a player page and keeps a tab only for a league', () => {
+    const link = { league: 'lg_a_1', season: 't_a_1', player: 'o12', team: 'tp3', tab: 'stats' as const };
+    expect(parseWatchLink(formatWatchLink(link))).toEqual(link);
+    expect(parseWatchLink('#/watch?k=t_x_1&v=stats')).toEqual({ tournament: 't_x_1' });
+    expect(parseWatchLink('#/watch?l=lg_a_1&v=nope')).toEqual({ league: 'lg_a_1' });
+  });
+
+  it('drops a player or team without its season (ids are season-scoped), and versus without a team', () => {
+    expect(parseWatchLink('#/watch?l=lg_a_1&p=o1&e=tp1')).toEqual({ league: 'lg_a_1' });
+    expect(parseWatchLink('#/watch?l=lg_a_1&t=t_a_1&o=0_ls1')).toEqual({ league: 'lg_a_1', season: 't_a_1' });
+    expect(parseWatchLink('#/watch?l=lg_a_1&t=t_a_1&e=tp1&o=0_ls1')).toEqual({ league: 'lg_a_1', season: 't_a_1', team: 'tp1', versus: '0_ls1' });
+  });
+
+  it('openStatsOf: a chosen league opens its スタッツ by the address; nothing chosen leaves the address alone', async () => {
+    const { openStatsOf, takeRequestedWatchTab } = await import('./watchLink');
+    const seen: string[] = [];
+    openStatsOf({ kind: 'league', id: 'lg_a_1', title: 'A' }, (page) => seen.push(page));
+    expect(readWatchLink()).toEqual({ league: 'lg_a_1', tab: 'stats' });
+    expect(takeRequestedWatchTab()).toBe('stats');
+    window.history.replaceState(null, '', '/');
+    openStatsOf(null, (page) => seen.push(page));
+    expect(readWatchLink()).toBeNull();
+    expect(takeRequestedWatchTab()).toBe('stats');
+    expect(seen).toEqual(['watch', 'watch']);
+  });
+});
