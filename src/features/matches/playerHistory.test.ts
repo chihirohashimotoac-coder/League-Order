@@ -89,3 +89,44 @@ describe('teamGamesNewest + playerHistory', () => {
     expect(playerHistory(season, 'zz', { season: { games: [], truncated: false }, newest: null }).state).toBe('partial');
   });
 });
+
+describe('Codex 監査 (1 回目) の指摘', () => {
+  it('2 ページ目の取得に失敗しても 1 ページ目は残し、範囲内の最新は選べるが「確定」とは言わない', async () => {
+    const all = Array.from({ length: 150 }, (_, i) => sg(i, 1_800_000_000 + i * 60, { a1: i % 10 === 0 }));
+    let calls = 0;
+    const { transport } = server(all);
+    const failing: AnalyticsTransport = { request: async (op, params, signal) => (++calls === 2 ? Promise.reject(new Error('boom')) : transport.request(op, params, signal)) };
+    const api = new MatchesApi({ transport: failing, governor: governor(), pollGovernor: governor() });
+    const newest = await api.teamGamesNewest(TDID, 'AAAA');
+    expect(newest.games).toHaveLength(100);
+    expect(newest.failedAfter).toBeTruthy();
+    const history = playerHistory(season, 'a1', { season: { games: [], truncated: false }, newest });
+    expect(history.latest?.mid).toBe('g140');
+    expect(history.state).toBe('partial');
+    expect(history.reasons.join()).toContain('途中のページ');
+  });
+
+  it('次のページが既に読んだ同時刻の行で始まっても、境目の同時刻として扱う', async () => {
+    // 100 件目と 101 件目が同じ開始時刻。2 回目の読み取りでは同時刻の順序が入れ替わり、既出の行が先頭に来る。
+    const rows = Array.from({ length: 120 }, (_, i) => sg(i, 1_800_000_000 + (i >= 19 && i <= 20 ? 19 : i) * 60));
+    let page = 0;
+    const { transport } = server(rows);
+    const swapped: AnalyticsTransport = {
+      request: async (op, params, signal) => {
+        const body = (await transport.request(op, params, signal)) as { list: Record<string, unknown>[] };
+        if (page++ === 1) body.list.unshift({ ...(body.list[0] as object), mid: 'g20' } as Record<string, unknown>);
+        return body;
+      },
+    };
+    const api = new MatchesApi({ transport: swapped, governor: governor(), pollGovernor: governor() });
+    const newest = await api.teamGamesNewest(TDID, 'AAAA');
+    expect(newest.unsure).toBe(true);
+  });
+
+  it('新しい順を取得できなければ、シーズン一覧が上限内でも「新しい順で確認した」とは言わない', () => {
+    const history = playerHistory(season, 'a1', { season: { games: rows([sg(1, 1_800_000_000)]), truncated: false, unreadable: 2 }, newest: 'failed' });
+    expect(history.state).toBe('partial');
+    expect(history.reasons.join()).toContain('新しい順の一覧を取得できませんでした');
+    expect(history.reasons.join()).toContain('読めない行が 2 件');
+  });
+});

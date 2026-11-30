@@ -58,20 +58,47 @@ export function PlayerPage({
   const source = useMemo(() => seasonStatsSource(season), [season]);
   const stats = usePlayerStats(api, season.tournamentId, true, source);
   const row = stats.kind === 'ready' ? (stats.value.find((entry) => entry.oid === oid) ?? null) : null;
-  // 名前と所属: 成績の行 → このシーズンのゲームの記録の順に。
+  // 名簿 (チーム戦のシーズン): 成績の行がない選手 (未出場・記録なし) も、名簿の ID で本人と分かる。
+  const [roster, setRoster] = useState<{ tdid: string; state: 'loading' | 'error' | Map<string, { name: string; teamId: string | null }> }>({ tdid: season.tournamentId, state: 'loading' });
+  useEffect(() => {
+    let alive = true;
+    const tdid = season.tournamentId;
+    setRoster({ tdid, state: 'loading' });
+    if (!season.teamGames) {
+      setRoster({ tdid, state: new Map() });
+      return;
+    }
+    api
+      .roster(tdid)
+      .then((list) => alive && setRoster({ tdid, state: new Map(list.map((entry) => [entry.oid, { name: entry.name, teamId: entry.teamId ?? null }])) }))
+      .catch(() => alive && setRoster({ tdid, state: 'error' }));
+    return () => {
+      alive = false;
+    };
+  }, [api, season.tournamentId, season.teamGames]);
+  const rosterState = roster.tdid === season.tournamentId ? roster.state : 'loading';
+  const fromRoster = rosterState instanceof Map ? (rosterState.get(oid) ?? null) : null;
+
+  const [newest, setNewest] = useState<(GameList & { failedAfter?: string }) | null | 'failed'>(null);
+  // 名前と所属: 成績の行 → 名簿 → このシーズンのゲームの記録 (古い順の一覧・新しい順の一覧) の順に。
   const fromGames = useMemo(() => {
-    for (const game of data.games)
+    for (const game of [...data.games, ...(newest && newest !== 'failed' ? newest.games : [])])
       for (const side of game.sides) {
         const member = side.members.find((entry) => entry.oid === oid);
         if (member) return { name: member.name, teamId: side.teamId || null };
       }
     return null;
+  }, [data.games, newest, oid]);
+  // 新しい順の一覧を読むときのチーム: その一覧自身から決めたもの以外 (決め直して読み直しを繰り返さない)。
+  const seasonGamesTeam = useMemo(() => {
+    for (const game of data.games) for (const side of game.sides) if (side.members.some((entry) => entry.oid === oid)) return side.teamId || null;
+    return null;
   }, [data.games, oid]);
-  const name = row?.name ?? fromGames?.name ?? null;
-  const teamId = row?.teamId ?? fromGames?.teamId ?? linkTeam;
+  const fetchTeam = row?.teamId ?? fromRoster?.teamId ?? seasonGamesTeam ?? linkTeam;
+  const name = row?.name ?? fromRoster?.name ?? fromGames?.name ?? null;
+  const teamId = row?.teamId ?? fromRoster?.teamId ?? fromGames?.teamId ?? linkTeam;
   const teamName = teamId ? (season.teams.get(teamId) ?? null) : null;
 
-  const [newest, setNewest] = useState<GameList | null | 'failed'>(null);
   const [newestError, setNewestError] = useState<string | null>(null);
   useEffect(() => {
     let alive = true;
@@ -79,7 +106,7 @@ export function PlayerPage({
     setNewestError(null);
     // 季や選手を変えたあとに遅れて返った応答は、いま表示中の選手に書き込まない (`alive`)。
     api
-      .teamGamesNewest(season.tournamentId, teamId)
+      .teamGamesNewest(season.tournamentId, fetchTeam)
       .then((list) => alive && setNewest(list))
       .catch((error) => {
         if (!alive) return;
@@ -89,10 +116,10 @@ export function PlayerPage({
     return () => {
       alive = false;
     };
-  }, [api, season.tournamentId, teamId]);
+  }, [api, season.tournamentId, fetchTeam]);
   const history = useMemo(
-    () => playerHistory(season, oid, { season: { games: data.games, truncated: data.truncated, unsure: data.unsureGames }, newest }),
-    [season, oid, data.games, data.truncated, data.unsureGames, newest],
+    () => playerHistory(season, oid, { season: { games: data.games, truncated: data.truncated, unsure: data.unsureGames, unreadable: data.unreadableGames }, newest }),
+    [season, oid, data.games, data.truncated, data.unsureGames, data.unreadableGames, newest],
   );
   const singles = useMemo(() => {
     const games = playerGames(history.appearances.length ? [...data.games, ...(newest && newest !== 'failed' ? newest.games : [])] : data.games, oid);
@@ -108,18 +135,24 @@ export function PlayerPage({
 
   const found = name !== null;
   if (!found) {
+    // 照合中 / 確認できない (取得失敗・一部だけ) / 見つからない (すべて読めて、どこにもない) を分ける。
+    const checking = stats.kind === 'loading' || rosterState === 'loading' || newest === null;
+    const incomplete = stats.kind === 'error' || rosterState === 'error' || newest === 'failed' || (newest !== null && newest.truncated) || data.truncated;
     return (
       <div className="player-page" data-testid="player-page">
         <BackButton onBack={onBack} />
-        {stats.kind === 'loading' ? (
+        {checking ? (
           <p className="muted small-text" role="status">
             <span className="spinner" aria-hidden="true" /> 選手を確認しています…
           </p>
         ) : (
-          <Card kicker="PLAYER" title="選手が見つかりません">
-            <p className="small-text" data-testid="player-missing">
-              {season.title} に、この選手 (ID {oid}) の記録がありません。リンクが古い、別のシーズンの選手、または非公開の可能性があります。
+          <Card kicker="PLAYER" title={incomplete ? '選手を確認できません' : '選手が見つかりません'}>
+            <p className="small-text" data-testid={incomplete ? 'player-unconfirmed' : 'player-missing'}>
+              {incomplete
+                ? `${season.title} の記録を一部しか読めなかったため、この選手 (ID ${oid}) を確認できませんでした。時間をおいて開き直すか、選手名で検索してください。`
+                : `${season.title} に、この選手 (ID ${oid}) の記録がありません。リンクが古い、別のシーズンの選手、または非公開の可能性があります。`}
               {stats.kind === 'error' ? ` 選手成績の取得エラー: ${stats.message}` : ''}
+              {newestError ? ` 試合一覧の取得エラー: ${newestError}` : ''}
             </p>
             <button type="button" className="btn primary" onClick={onSearch}>
               選手名で検索する

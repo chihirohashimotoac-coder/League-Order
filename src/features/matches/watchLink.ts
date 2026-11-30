@@ -110,6 +110,15 @@ export function watchLinkUrl(link: WatchLink): string {
   return `${window.location.origin}${window.location.pathname}${window.location.search}${formatWatchLink(link)}`;
 }
 
+/**
+ * 選手ページの共有 (2026-11-30): 配信元・パス・検証済みのフラグメントだけ。開いているページのクエリ
+ * (`?…`) は共有先に持ち出さない。
+ */
+export function shareLinkUrl(link: WatchLink): string {
+  if (typeof window === 'undefined') return formatWatchLink(link);
+  return `${window.location.origin}${window.location.pathname}${formatWatchLink(link)}`;
+}
+
 // ---------------------------------------------------------------------------
 // The current link (browser history)
 // ---------------------------------------------------------------------------

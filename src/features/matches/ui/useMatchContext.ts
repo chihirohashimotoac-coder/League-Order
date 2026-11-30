@@ -334,6 +334,8 @@ export interface Followed {
   toggle: (name: string, team: string | null, ref?: PlayerRef) => void;
   full: boolean;
   list: readonly FollowedPlayer[];
+  /** ID 付きで登録した選手 (名前 → ID)。同じシーズンでは ID で照合する (`isFollowedMember`)。 */
+  refs: ReadonlyMap<string, PlayerRef>;
 }
 
 export function useFollowed(): Followed {
@@ -341,8 +343,10 @@ export function useFollowed(): Followed {
   const stored = store.settings.followed;
   const list = useMemo(() => stored ?? [], [stored]);
   const names = useMemo(() => new Set(list.map((entry) => entry.name)), [list]);
+  const refs = useMemo(() => new Map(list.flatMap((entry) => (entry.ref ? [[entry.name, entry.ref] as const] : []))), [list]);
   return {
     names,
+    refs,
     isFollowed: (name) => names.has(name.trim()),
     full: list.length >= MAX_FOLLOWED,
     list,

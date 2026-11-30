@@ -53,3 +53,23 @@ describe('分析の閲覧対象・比較条件 (analytics / analyticsCompare)', 
     expect(parseSavedCompares([{ ...base, othersPart: 'nope' }])[0].othersPart).toBe('others');
   });
 });
+
+describe('注目の照合: ID 付きの登録 (Codex 監査 1 回目)', () => {
+  it('同じシーズンでは oid で照合し、同じ名前の別人を注目にしない。別のシーズン・ID のない行は名前で', async () => {
+    const { followedNamesIn } = await import('./followedNow');
+    const { parseGameRows } = await import('./parse');
+    const { gameRow, list, side, TDID } = await import('./testFixtures');
+    const names = new Set(['A1']);
+    const refs = new Map([['A1', { league: 'lg_l3hI_3397', season: TDID, oid: 'a1', team: 'AAAA' }]]);
+    const [own, twin] = parseGameRows(
+      list([
+        gameRow('c001', 'AAAA', 'BBBB', 'sg01', [side('AAAA', [['a1', 'A1']], 2, 1002, 45), side('BBBB', [['b1', 'B1']], 0, 700, 42)], { mid: 'own' }),
+        gameRow('c002', 'CCCC', 'DDDD', 'sg01', [side('CCCC', [['x1', 'A1']], 2, 1002, 45), side('DDDD', [['d1', 'D1']], 0, 700, 42)], { mid: 'twin' }),
+      ]),
+    ).games;
+    expect(followedNamesIn(own, names, refs)).toEqual(['A1']);
+    expect(followedNamesIn(twin, names, refs)).toEqual([]);
+    // 古い登録 (ID なし) は今まで通り名前で。
+    expect(followedNamesIn(twin, names)).toEqual(['A1']);
+  });
+});

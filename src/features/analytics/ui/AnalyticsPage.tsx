@@ -71,13 +71,16 @@ function AnalyticsBody({
   const store = useAppStore();
   const { team, binding } = target;
   const resolved = useMemo(() => services ?? defaultServices(), [services]);
+  // 保存時の基準季と今の基準季が違えば (今季が進んだなど)、期間・選手を今の季に当てはめない。
+  // 指定季は保存した季をそのまま開く。
+  const restore = saved && (saved.mode === 'specified' || saved.tournamentId === binding.lastTournamentId) ? saved : null;
 
   const [view, setView] = useState<View>('player');
-  const [mode, setMode] = useState<PeriodMode>(saved?.mode ?? 'current');
-  const [specified, setSpecified] = useState(saved?.mode === 'specified' ? saved.tournamentId : '');
+  const [mode, setMode] = useState<PeriodMode>(restore?.mode ?? 'current');
+  const [specified, setSpecified] = useState(restore?.mode === 'specified' ? restore.tournamentId : '');
   const [reload, setReload] = useState(0);
-  const [mainScope, setMainScope] = useState<MainScope>(saved?.mainScope ?? 'all01');
-  const [othersPart, setOthersPart] = useState<OthersPart>((saved?.othersPart as OthersPart | undefined) ?? 'others');
+  const [mainScope, setMainScope] = useState<MainScope>(restore?.mainScope ?? 'all01');
+  const [othersPart, setOthersPart] = useState<OthersPart>((restore?.othersPart as OthersPart | undefined) ?? 'others');
   const compareState = useRef<CompareState | null>(null);
   const [savedAt, setSavedAt] = useState<number | null>(saved?.savedAt ?? null);
   const scope = effectiveScope(mainScope, othersPart);
@@ -202,6 +205,11 @@ function AnalyticsBody({
       />
       <ScopeBar main={mainScope} part={othersPart} onMain={setMainScope} onPart={setOthersPart} />
       </div>
+      {saved && !restore ? (
+        <p className="small-text notice info" data-testid="compare-not-restored">
+          保存した比較条件は基準季 {saved.tournamentId} のものです。今の基準季 ({binding.lastTournamentId}) と違うため、期間・選手は復元していません。保存した季で見るには「指定季」でその季を選んでください。
+        </p>
+      ) : null}
       <LoadGauge stages={stages} outcome={gaugeOutcome} previous={previousAt} />
       <LoadBanner load={state.load} loading={loading} onRetry={() => setReload((n) => n + 1)} onWatch={openWatchStats} />
       {state.load && projection && state.load.seasons.length > 0 ? <AnalysisSummary load={state.load} projection={projection} scope={scope} games={games} focus={view === 'player' ? focusSummary : null} identity={linked ? { links: linked.links, controls: identity } : null} /> : null}
@@ -217,7 +225,7 @@ function AnalyticsBody({
               role={roleView}
               onFocusSummary={setFocusSummary}
               publicRoster={target.publicRoster}
-              initialCompare={saved && (saved.teamId ?? null) === (binding.lastTeamId || null) ? { selected: saved.selected, compare: saved.compare, scopeKind: saved.scopeKind } : undefined}
+              initialCompare={restore ? { selected: restore.selected, compare: restore.compare, scopeKind: restore.scopeKind } : undefined}
               onCompareState={(next) => {
                 compareState.current = next;
               }}
@@ -315,7 +323,17 @@ export default function AnalyticsPage({
   const explicit = store.settings.analytics ?? null;
   const factory = useMatchesApiFactory();
   const matchesApi = useMemo(() => factory(), [factory]);
-  const seasons = useSeasons(explicit ? matchesApi : null, explicit?.leagueId ?? null);
+  const seasonsRead = useSeasons(explicit ? matchesApi : null, explicit?.leagueId ?? null);
+  // 別のリーグに切り替えた直後の描画では、前のリーグの一覧が残っている: そのリーグの一覧と分かるまで使わない。
+  const seasonsLeague = useRef<string | null>(null);
+  const [seasonsFor, setSeasonsFor] = useState<string | null>(null);
+  useEffect(() => {
+    if (seasonsLeague.current !== (explicit?.leagueId ?? null)) {
+      seasonsLeague.current = explicit?.leagueId ?? null;
+      setSeasonsFor(null);
+    } else if (seasonsRead.kind !== 'loading') setSeasonsFor(explicit?.leagueId ?? null);
+  }, [seasonsRead, explicit?.leagueId]);
+  const seasons: typeof seasonsRead = seasonsFor === (explicit?.leagueId ?? null) ? seasonsRead : { kind: 'loading' };
   const publicSeason = explicit ? (explicit.tournamentId ?? (seasons.kind === 'ready' ? defaultSeasonOf(seasons.value) : null)) : null;
   const target: BodyTarget | null = explicit
     ? publicSeason
@@ -324,7 +342,8 @@ export default function AnalyticsPage({
     : team?.n01
       ? { team, binding: team.n01, players: store.teamPlayers, publicRoster: false }
       : null;
-  const saved = target ? (store.settings.analyticsCompare?.find((entry) => entry.leagueId === target.binding.leagueId) ?? null) : null;
+  // 保存した比較条件: 同じリーグ・同じチーム (公開チームは基準季の ID、所属チームは連携の ID) のものだけ。
+  const saved = target ? (store.settings.analyticsCompare?.find((entry) => entry.leagueId === target.binding.leagueId && (entry.teamId ?? '') === target.binding.lastTeamId) ?? null) : null;
   const setTarget = (next: AnalyticsTarget | undefined): void => store.updateSettings({ analytics: next });
 
   const bar = (
@@ -400,19 +419,22 @@ function TargetBar({
   // 対象がまだ決まっていない (リーグ・チーム未選択) 間は開いておく。
   const [open, setOpen] = useState((!explicit && !ownTeam) || (!!explicit && !explicit.teamId));
   const [other, setOther] = useState(false);
-  const [teams, setTeams] = useState<{ kind: 'idle' | 'loading' } | { kind: 'error'; message: string } | { kind: 'ready'; list: { id: string; name: string }[] }>({ kind: 'idle' });
+  type TeamList = { kind: 'idle' | 'loading' } | { kind: 'error'; message: string } | { kind: 'ready'; list: { id: string; name: string }[] };
+  const [teamsRead, setTeams] = useState<{ season: string | null; state: TeamList }>({ season: null, state: { kind: 'idle' } });
   useEffect(() => {
     if (!explicit || !season) return;
     let alive = true;
-    setTeams({ kind: 'loading' });
+    setTeams({ season, state: { kind: 'loading' } });
     matchesApi
       .season(season)
-      .then((doc) => alive && setTeams({ kind: 'ready', list: [...doc.teams.entries()].map(([id, name]) => ({ id, name })).sort((a, b) => a.name.localeCompare(b.name, 'ja')) }))
-      .catch((error) => alive && setTeams({ kind: 'error', message: describeN01Error(error) }));
+      .then((doc) => alive && setTeams({ season, state: { kind: 'ready', list: [...doc.teams.entries()].map(([id, name]) => ({ id, name })).sort((a, b) => a.name.localeCompare(b.name, 'ja')) } }))
+      .catch((error) => alive && setTeams({ season, state: { kind: 'error', message: describeN01Error(error) } }));
     return () => {
       alive = false;
     };
   }, [explicit, season, matchesApi]);
+  // 前の季のチーム一覧を、新しい季の選択肢として出さない。
+  const teams: TeamList = teamsRead.season === season ? teamsRead.state : { kind: 'loading' };
   const seasonTitle = seasons.kind === 'ready' ? (seasons.value.find((entry) => entry.tournamentId === season)?.title ?? season) : season;
   const summary = explicit ? `${explicit.leagueTitle}${seasonTitle ? ` ・ ${seasonTitle}` : ''} ・ ${explicit.teamName ?? 'チーム未選択'}` : ownTeam ? `所属チーム (${ownTeam})` : '未選択';
   return (

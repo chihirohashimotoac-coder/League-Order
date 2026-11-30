@@ -53,7 +53,7 @@ export function FollowedView({ factory, backLabel, onBack, onGame }: { factory: 
     return () => controller.current?.abort();
   }, [api, hasFollowed]);
 
-  const games = state.rows ? followedGames(state.rows, followed.names) : [];
+  const games = state.rows ? followedGames(state.rows, followed.names, followed.refs) : [];
   const registered = [...followed.names];
 
   return (

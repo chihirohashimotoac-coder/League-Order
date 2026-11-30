@@ -6,6 +6,8 @@ import { gameRowOfLive, parseLeagueTmid, slotOf, slotsFor } from '../parse';
 import type { MatchCard } from '../cards';
 import { gameWinner, slotKindLabel } from '../cards';
 import { PLAN_TEXT, isFixtureToday, leagueCardTmid, planCard } from '../plannedOrders';
+import { competitionOf, isFollowedMember } from '../followedNow';
+import type { PlayerRef as SavedPlayerRef } from '../../../domain/types';
 import type { LiveStatus } from '../livePoller';
 import { LivePoller, medianMs } from '../livePoller';
 import type { LiveEvent } from '../gameStats';
@@ -174,7 +176,7 @@ export function LiveTab({
   const waiting = cards.filter((card) => card.pending).length;
   const followed = useFollowed();
   // Followed players on today's cards: the game they are in (in progress first), one line each.
-  const spots = useMemo(() => followedSpots(cards, followed.names), [cards, followed.names]);
+  const spots = useMemo(() => followedSpots(cards, followed.names, followed.refs), [cards, followed.names, followed.refs]);
   const sorted = useMemo(
     () =>
       [...cards].sort(
@@ -366,14 +368,14 @@ export interface FollowedSpot {
 }
 
 /** Each followed player's game on today's board: the game in progress, else the latest one. */
-export function followedSpots(cards: readonly BoardCard[], names: ReadonlySet<string>): FollowedSpot[] {
+export function followedSpots(cards: readonly BoardCard[], names: ReadonlySet<string>, refs?: ReadonlyMap<string, SavedPlayerRef>): FollowedSpot[] {
   const byName = new Map<string, FollowedSpot>();
   for (const card of cards) {
     for (const game of card.games) {
       for (const side of game.sides) {
         for (const member of side.members) {
           const name = member.name.trim();
-          if (!names.has(name)) continue;
+          if (!isFollowedMember(name, member.oid, competitionOf(game), names, refs)) continue;
           const spot = { card, game, name, live: !game.finished };
           const held = byName.get(name);
           if (!held || (spot.live && !held.live) || (spot.live === held.live && (game.startTime ?? 0) > (held.game.startTime ?? 0))) byName.set(name, spot);

@@ -184,6 +184,7 @@ export function PlayerAnalytics({
   // A phone shows the detail under the roster: picking a player brings their name and figures
   // into view (a large screen has them beside the roster already).
   const setSelected = (key: string): void => {
+    setRestoring(false);
     setSelectedKey(key);
     if (typeof window === 'undefined' || typeof window.matchMedia !== 'function' || !window.matchMedia('(max-width: 899px)').matches) return;
     const behavior: ScrollBehavior = window.matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth';
@@ -200,6 +201,11 @@ export function PlayerAnalytics({
   const unresolved = (initialCompare?.compare ?? []).filter((entry) => compare.includes(entry.key) && !byKey.has(entry.key));
   const savedSelectedMissing = !!initialCompare?.selected && selected === initialCompare.selected && !byKey.has(initialCompare.selected);
   const savedNames = useMemo(() => new Map((initialCompare?.compare ?? []).map((entry) => [entry.key, entry.name])), [initialCompare]);
+  // 保存した条件の復元中: 選手・比較範囲のどれかを解決できなければ、比較表を描かずに止める
+  // (一部だけ・別の人・別の範囲で比べた表を、保存した条件の表として見せない)。選び直すと外れる。
+  const [restoring, setRestoring] = useState(!!initialCompare);
+  const savedScopeMissing = !!initialCompare && scopeKind === initialCompare.scopeKind && !available.includes(initialCompare.scopeKind);
+  const holdCompare = restoring && (unresolved.length > 0 || savedSelectedMissing || savedScopeMissing);
   const compareKey = `${selectedKey ?? ''}|${compare.join(',')}|${activeScope}`;
   useEffect(() => {
     onCompareState?.({ selected: selectedKey, compare: compare.map((key) => ({ key, name: byKey.get(key)?.name ?? savedNames.get(key) ?? '' })), scopeKind: activeScope });
@@ -467,11 +473,25 @@ export function PlayerAnalytics({
             </Card>
 
             <Card title="選手を比較" kicker="COMPARE">
-              {unresolved.length || savedSelectedMissing ? (
-                <p className="small-text notice info" data-testid="compare-unresolved">
-                  保存した比較条件の選手を、いまの条件では見つけられません: {[...(savedSelectedMissing ? [savedNames.get(initialCompare!.selected!) || '表示していた選手'] : []), ...unresolved.map((entry) => entry.name || '名前不明')].join('・')}
-                  。季・期間・種別を保存時と同じにするか、選び直してください。
-                </p>
+              {holdCompare ? (
+                <div className="small-text notice info" data-testid="compare-unresolved">
+                  <span className="grow">
+                    保存した比較条件を、いまの条件では再現できません
+                    {unresolved.length || savedSelectedMissing ? `（見つからない選手: ${[...(savedSelectedMissing ? [savedNames.get(initialCompare!.selected!) || '表示していた選手'] : []), ...unresolved.map((entry) => entry.name || '名前不明')].join('・')}）` : ''}
+                    {savedScopeMissing ? `（比較範囲「${SCOPE_LABEL[initialCompare!.scopeKind]}」を選べません）` : ''}
+                    。比較表は表示していません。
+                  </span>
+                  <button
+                    type="button"
+                    className="btn small"
+                    onClick={() => {
+                      setCompare(compare.filter((key) => byKey.has(key)));
+                      setRestoring(false);
+                    }}
+                  >
+                    見つかった選手だけで比較する
+                  </button>
+                </div>
               ) : null}
               <div className="field">
                 <label htmlFor={compareSelectId}>
@@ -481,7 +501,11 @@ export function PlayerAnalytics({
                   id={compareSelectId}
                   value=""
                   disabled={compare.length >= MAX_COMPARE}
-                  onChange={(event) => event.target.value && setCompare([...compare, event.target.value])}
+                  onChange={(event) => {
+                    if (!event.target.value) return;
+                    setRestoring(false);
+                    setCompare([...compare, event.target.value]);
+                  }}
                 >
                   <option value="">選手を選択…</option>
                   {compareCandidates
@@ -494,11 +518,14 @@ export function PlayerAnalytics({
                     ))}
                 </select>
               </div>
-              {comparePeople.length > 0 ? (
+              {comparePeople.length > 0 && !holdCompare ? (
                 <>
                   <div className="chip-row">
                     {comparePeople.map((c) => (
-                      <button key={c.personKey} type="button" className="chip on" aria-label={`${c.name}を比較から外す`} onClick={() => setCompare(compare.filter((k) => k !== c.personKey))}>
+                      <button key={c.personKey} type="button" className="chip on" aria-label={`${c.name}を比較から外す`} onClick={() => {
+                          setRestoring(false);
+                          setCompare(compare.filter((k) => k !== c.personKey));
+                        }}>
                         {c.name} ×
                       </button>
                     ))}

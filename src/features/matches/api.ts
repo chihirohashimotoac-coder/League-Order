@@ -301,11 +301,11 @@ export class MatchesApi {
    * 表示名で漏れうるので、最新の確認には使わない)。チームが分からないときはリーグのゲーム全体を新しい順に。
    * 同じ開始時刻がページの境目に来たら `unsure`。行は `mid` ごとに 1 件。結果は新しい順。
    */
-  async teamGamesNewest(tournamentId: string, teamId: string | null, options: { maxPages?: number } = {}): Promise<GameList> {
+  async teamGamesNewest(tournamentId: string, teamId: string | null, options: { maxPages?: number } = {}): Promise<GameList & { failedAfter?: string }> {
     const byMid = new Map<string, GameRow>();
     let unreadable = 0;
     let unsure = false;
-    let previous: GameRow[] = [];
+    let lastStart: number | null = null;
     const maxPages = options.maxPages ?? (teamId ? 5 : MATCH_ROWS_MAX_PAGES);
     for (let page = 0; page < maxPages; page += 1) {
       const params: Record<string, string> = {
@@ -317,9 +317,20 @@ export class MatchesApi {
         fields: GAME_FIELDS,
       };
       if (page > 0) params.skip = String(page * MATCH_ROWS_PAGE);
-      const result = await this.read('match/list', this.memoised('match/list', params), parseGameRows);
-      if (page > 0 && tiedAtBoundary(previous, result.games)) unsure = true;
-      previous = result.games;
+      let result: { games: GameRow[]; rows: number; unreadable: number };
+      try {
+        // 画面に入るたびに読み直す (同じ読み取りが同時に走れば 1 回にまとめる)。終了したばかりの試合を取りこぼさない。
+        result = await this.read('match/list', this.fresh('match/list', params), parseGameRows);
+      } catch (error) {
+        // 1 ページ目が読めなければ失敗。2 ページ目以降なら、読めた分を「上限で止まった」一覧として返す
+        // (新しい順なので、読めた範囲より新しい行はすべて読んでいる)。
+        if (page === 0) throw error;
+        return { games: [...byMid.values()], truncated: true, unreadable, unsure, failedAfter: error instanceof Error ? error.message : String(error) };
+      }
+      // 前のページの最後と同じ開始時刻で次のページが始まれば (既に読んだ行でも)、同時刻の行の順序は
+      // n01 が決めていないので、その時刻の行を取りこぼしたかもしれない。
+      if (page > 0 && lastStart !== null && result.games[0]?.startTime === lastStart) unsure = true;
+      lastStart = result.games[result.games.length - 1]?.startTime ?? lastStart;
       unreadable += result.unreadable;
       for (const game of result.games) if (!byMid.has(game.mid)) byMid.set(game.mid, game);
       if (result.rows < MATCH_ROWS_PAGE) return { games: [...byMid.values()], truncated: false, unreadable, unsure };

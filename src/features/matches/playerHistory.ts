@@ -87,9 +87,9 @@ export function playerHistory(
   oid: string,
   sources: {
     /** 観戦のシーズン一覧 (古い順・上限あり)。 */
-    season: { games: readonly GameRow[]; truncated: boolean; unsure?: boolean };
-    /** 新しい順の一覧。`null` = まだ読んでいない、`'failed'` = 読めなかった。 */
-    newest: GameList | null | 'failed';
+    season: { games: readonly GameRow[]; truncated: boolean; unsure?: boolean; unreadable?: number };
+    /** 新しい順の一覧。`null` = まだ読んでいない、`'failed'` = 読めなかった。`failedAfter`: 途中のページで止まった。 */
+    newest: (GameList & { failedAfter?: string }) | null | 'failed';
   },
 ): PlayerHistory {
   const rows = new Map<string, GameRow>();
@@ -110,14 +110,18 @@ export function playerHistory(
   const newest = sources.newest;
   if (newest === null) reasons.push('新しい順の一覧を読み込み中です。表示はシーズン一覧の範囲です。');
   else if (newest === 'failed') {
-    if (sources.season.truncated) reasons.push('新しい順の一覧を取得できず、シーズン一覧は古い順の上限までしか読めていません。より新しい出場がある可能性があります。');
-    else if (sources.season.unsure) reasons.push('新しい順の一覧を取得できず、シーズン一覧のページの境目が同じ開始時刻でした。');
+    // 新しい順で確かめられなかった: シーズン一覧 (古い順) の範囲での表示であることを必ず出す。
+    reasons.push('新しい順の一覧を取得できませんでした。表示はシーズン一覧 (古い順) で確認できた範囲です。');
+    if (sources.season.truncated) reasons.push('シーズン一覧は古い順の上限までしか読めていません。より新しい出場がある可能性があります。');
+    if (sources.season.unsure) reasons.push('シーズン一覧のページの境目が同じ開始時刻でした。');
+    if (sources.season.unreadable) reasons.push(`シーズン一覧に読めない行が ${sources.season.unreadable} 件ありました。`);
   } else if (latest?.startTime !== null && latest) {
     const oldestRead = Math.min(...newest.games.map((game) => game.startTime ?? Infinity));
     // 上限で止まっても、最新の出場が読んだ範囲の内側 (最後に読んだ行より新しい) なら、それより新しい行は全部読んでいる。
     if (newest.truncated && !(latest.startTime > oldestRead)) reasons.push('一覧の上限まで読みましたが、本人の出場はその範囲より前でした。より新しい出場を確認しきれていません。');
     if (newest.unsure) reasons.push('ページの境目が同じ開始時刻で、その時刻のゲームを取りこぼした可能性があります。');
   } else if (newest.truncated) reasons.push('一覧の上限まで読みましたが、本人の出場は見つかりませんでした。');
+  if (newest !== null && newest !== 'failed' && newest.failedAfter) reasons.push(`一覧の途中のページを取得できませんでした (${newest.failedAfter})。それより古い出場は確認できていません。`);
   if (newest !== null && newest !== 'failed' && newest.unreadable > 0) reasons.push(`読めない行が ${newest.unreadable} 件ありました。`);
   if (appearances.length > dated.length) reasons.push(`開始時刻のないゲームが ${appearances.length - dated.length} 件あり、日付順には並べられません (履歴の最後に表示)。`);
   const state: LatestState = appearances.length === 0 && reasons.length === 0 ? 'none' : reasons.length > 0 ? 'partial' : 'confirmed';

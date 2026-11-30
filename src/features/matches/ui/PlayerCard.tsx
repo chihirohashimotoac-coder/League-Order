@@ -7,6 +7,7 @@ import { playerGames, playerThrowStats } from '../playerCard';
 import type { ThrowLeg } from '../parse';
 import type { SeasonData } from './useMatchContext';
 import { formatRate, useFollowed } from './useMatchContext';
+import { followStateOf } from '../watchSettings';
 
 /**
  * 選手カード: one player's season on one sheet — the Singles 01 average game by game, 100+ and
@@ -83,7 +84,11 @@ export function PlayerCard({
   }, [api, oid, zeroOne.length]);
 
   const followed = useFollowed();
-  const following = followed.isFollowed(name);
+  const teamName = teamId ? (data.season.teams.get(teamId) ?? null) : null;
+  const ref = { league: data.season.leagueId ?? '', season: data.season.tournamentId, oid, team: teamId };
+  // 選手ページと同じ照合: 同じ名前の別の選手として登録済みなら、ここからは追加も解除もしない。
+  const follow = followStateOf(followed.list, name, ref, teamName);
+  const following = follow.state === 'following';
   const stats = throws.kind === 'ready' ? throws.stats : null;
   const pct = (part: number, whole: number): string => (whole > 0 ? `${Math.round((part / whole) * 100)}%` : '—');
 
@@ -99,15 +104,21 @@ export function PlayerCard({
           {teamId ? ' ・ ' : ''}
           {data.season.title} {games.length} 試合
         </p>
-        <button
-          type="button"
-          className={`btn small follow${following ? ' on' : ''}`}
-          aria-pressed={following}
-          disabled={!following && followed.full}
-          onClick={() => followed.toggle(name, teamId ? (data.season.teams.get(teamId) ?? null) : null)}
-        >
-          <span aria-hidden="true">{following ? '★' : '☆'}</span> {following ? '注目選手から外す' : '注目選手に追加'}
-        </button>
+        {follow.state === 'ambiguous' ? (
+          <p className="small-text muted" data-testid="card-follow-ambiguous">
+            同じ名前の注目選手 (所属 {follow.entry?.team ?? '不明'}) が登録済みです。別人の可能性があるため、ここからは変更しません。
+          </p>
+        ) : (
+          <button
+            type="button"
+            className={`btn small follow${following ? ' on' : ''}`}
+            aria-pressed={following}
+            disabled={!following && followed.full}
+            onClick={() => followed.toggle(name, teamName, data.season.leagueId ? ref : undefined)}
+          >
+            <span aria-hidden="true">{following ? '★' : '☆'}</span> {following ? '注目選手から外す' : '注目選手に追加'}
+          </button>
+        )}
 
         {onPage ? (
           <button type="button" className="btn small primary" onClick={onPage} data-testid="open-player-page">

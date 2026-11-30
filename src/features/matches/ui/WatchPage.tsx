@@ -13,7 +13,7 @@ import { useMatchesApiFactory } from '../environment';
 import type { MatchesApiFactory } from '../environment';
 import { shortTitles } from '../titles';
 import type { WatchLink } from '../watchLink';
-import { closeWatchLink, currentWatchDepth, pushWatchLink, replaceWatchLink, returnToWatchEntry, takeRequestedWatchTab, useWatchLink, watchLinkUrl } from '../watchLink';
+import { closeWatchLink, currentWatchDepth, pushWatchLink, replaceWatchLink, returnToWatchEntry, shareLinkUrl, takeRequestedWatchTab, useWatchLink, watchLinkUrl } from '../watchLink';
 import type { SeasonData } from './useMatchContext';
 import { formatClock, formatRate, seasonStatsSource, usePlayerStats, useRegisteredTeamMap, useSeasonData, useSeasons } from './useMatchContext';
 import { RankingFooter, RankingSearch, matchesQuery, rankThenSearch } from './rankingList';
@@ -287,7 +287,7 @@ export default function WatchPage({ initialTab, onNavigate }: { initialTab: Watc
     pushWatchLink({ ...base, player: oid, ...(teamId ? { team: teamId } : {}) });
   };
   const playerPage =
-    playerOid && league && data.kind === 'ready' && !bracketEvent ? (
+    playerOid && league && data.kind === 'ready' && data.value.season.tournamentId === tdid && !bracketEvent ? (
       <PlayerPage
         key={`${tdid}:${playerOid}`}
         data={data.value}
@@ -296,7 +296,7 @@ export default function WatchPage({ initialTab, onNavigate }: { initialTab: Watc
         leagueTitle={league.title}
         oid={playerOid}
         linkTeam={link?.team ?? null}
-        shareUrl={watchLinkUrl({ league: league.id, ...(tdid ? { season: tdid } : {}), player: playerOid, ...(link?.team ? { team: link.team } : {}) })}
+        shareUrl={shareLinkUrl({ league: league.id, ...(tdid ? { season: tdid } : {}), player: playerOid, ...(link?.team ? { team: link.team } : {}) })}
         onBack={() => closeWatchLink({ ...base, tab: 'stats' })}
         onSearch={() => replaceWatchLink({ ...base, tab: 'stats' })}
         onPlayer={(oid, teamId) => replaceWatchLink({ ...base, player: oid, ...(teamId ? { team: teamId } : {}) })}
