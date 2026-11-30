@@ -28,7 +28,11 @@ test.describe('次戦の「相手を見る」', () => {
     // 名前ではなく ID だけがアドレスに入る。
     expect(decodeURIComponent(page.url())).toMatch(/#\/watch\?l=lg_[A-Za-z0-9]+_\d+&t=t_[A-Za-z0-9]+_\d+&e=[A-Za-z0-9_-]+&o=[A-Za-z0-9_-]+$/u);
     expect(decodeURIComponent(page.url())).not.toContain('スピンコブラ');
-    // 既存のオーダー作成に戻れる (オーダータブ)。
+    // 既存のオーダー作成に戻れる (オーダータブ)。相手のチーム詳細はモーダルのシート (スマホ幅では下部ナビを覆う) なので、閉じてから。
+    const sheet = page.getByTestId('team-sheet');
+    await expect(sheet).toBeVisible();
+    await page.getByRole('dialog').filter({ has: sheet }).getByRole('button', { name: '閉じる' }).click();
+    await expect(sheet).toHaveCount(0);
     await tabBar(page).getByRole('button', { name: 'オーダー', exact: true }).click();
     await expect(page.getByRole('heading', { name: 'オーダー設定' })).toBeVisible();
   });
