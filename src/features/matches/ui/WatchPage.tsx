@@ -13,7 +13,7 @@ import { useMatchesApiFactory } from '../environment';
 import type { MatchesApiFactory } from '../environment';
 import { shortTitles } from '../titles';
 import type { WatchLink } from '../watchLink';
-import { closeWatchLink, currentWatchDepth, pushWatchLink, replaceWatchLink, returnToWatchEntry, takeRequestedWatchTab, useWatchLink, watchLinkUrl } from '../watchLink';
+import { closeWatchLink, currentWatchDepth, pushWatchLink, replaceWatchLink, returnToWatchEntry, shareLinkUrl, takeRequestedWatchTab, useWatchLink, watchLinkUrl } from '../watchLink';
 import type { SeasonData } from './useMatchContext';
 import { formatClock, formatRate, seasonStatsSource, usePlayerStats, useRegisteredTeamMap, useSeasonData, useSeasons } from './useMatchContext';
 import { RankingFooter, RankingSearch, matchesQuery, rankThenSearch } from './rankingList';
@@ -28,6 +28,7 @@ import { WatchShown } from './useScreenWake';
 import { BracketPath, NowView, TournamentHub } from './CompetitionViews';
 import type { CompetitionMatch } from '../competition';
 import { PlayerCard } from './PlayerCard';
+import { PlayerPage } from './PlayerPage';
 import { shortSlot } from './CardTrail';
 import { ListCoverage } from './ListCoverage';
 import { BrowseLinks, BrowseView, startBrowse } from './BrowseView';
@@ -109,8 +110,12 @@ export default function WatchPage({ initialTab, onNavigate }: { initialTab: Watc
   const data = useSeasonData(tdid ? api : null, tdid);
   const [tab, setTabState] = useState<WatchTab>(() => {
     const requested = takeRequestedWatchTab();
-    return link?.card ? 'results' : (requested ?? initialTab);
+    return link?.card ? 'results' : (link?.tab ?? requested ?? initialTab);
   });
+  // A link naming its tab (スタッツへの共有・再読み込み・戻る / 進む) shows it.
+  useEffect(() => {
+    if (link?.tab && !link.card) setTabState(link.tab);
+  }, [link?.tab, link?.card]);
   useEffect(() => {
     rememberedTab = tab;
   }, [tab]);
@@ -150,6 +155,13 @@ export default function WatchPage({ initialTab, onNavigate }: { initialTab: Watc
     setPlayer(null);
     setStatsView(STATS_VIEW);
   }, [tdid]);
+  // アドレスのチーム (`e`、選手ページでないとき): 次戦の相手などをリンクで開いたチーム。
+  const linkedTeam = league && link?.team && !link.player && !link.mid ? link.team : null;
+  const sheetTeam = linkedTeam ?? team;
+  const closeTeam = (): void => {
+    if (linkedTeam) closeWatchLink(base);
+    setTeam(null);
+  };
 
   // Where a link made from this screen starts: the league and its season, or the tournament.
   const base = useMemo<WatchLink>(
@@ -216,6 +228,8 @@ export default function WatchPage({ initialTab, onNavigate }: { initialTab: Watc
   const setTab = (next: WatchTab): void => {
     // The chosen match belongs to the tab it was opened on.
     if (gameMid) replaceWatchLink(base);
+    // A link that names its tab keeps naming the one shown (a reload stays on it).
+    else if (link?.tab && link.league) replaceWatchLink({ ...base, tab: next });
     setTabState(next);
   };
   const pick = (next: WatchSettings): void => {
@@ -225,7 +239,7 @@ export default function WatchPage({ initialTab, onNavigate }: { initialTab: Watc
     setNow(false);
   };
   const changeSeason = (next: string): void => {
-    if (link) replaceWatchLink(league ? { league: league.id, season: next } : null);
+    if (link) replaceWatchLink(league ? { league: league.id, season: next, ...(link.tab ? { tab } : {}) } : null);
     setTournamentId(next);
   };
   // A game, from wherever it is opened (a league's results, a competition, a link, the search):
@@ -235,7 +249,9 @@ export default function WatchPage({ initialTab, onNavigate }: { initialTab: Watc
   const matchPage = gameMid !== null && !nowPage && !browseGame && !followedGame;
   // A game's page over a list (kept underneath, hidden): it opens at its top with the keyboard
   // focus on it; the way back lands where the list was left, focus on what opened the game.
-  const pageOpen = matchPage || !!nowPage || browseGame || followedGame;
+  // 選手ページ (`p`): リーグのシーズンの中で、試合を開いていないとき。
+  const playerOid = league && link?.player && !gameMid ? link.player : null;
+  const pageOpen = matchPage || !!nowPage || browseGame || followedGame || !!playerOid;
   const hubScroll = useRef(0);
   const opener = useRef<HTMLElement | null>(null);
   const remember = (): void => {
@@ -265,6 +281,31 @@ export default function WatchPage({ initialTab, onNavigate }: { initialTab: Watc
       extra={bracket}
     />
   ) : null;
+  const openPlayerPage = (oid: string, teamId: string | null): void => {
+    setPlayer(null);
+    remember();
+    pushWatchLink({ ...base, player: oid, ...(teamId ? { team: teamId } : {}) });
+  };
+  const playerPage =
+    playerOid && league && data.kind === 'ready' && data.value.season.tournamentId === tdid && !bracketEvent ? (
+      <PlayerPage
+        key={`${tdid}:${playerOid}`}
+        data={data.value}
+        api={api}
+        leagueId={league.id}
+        leagueTitle={league.title}
+        oid={playerOid}
+        linkTeam={link?.team ?? null}
+        shareUrl={shareLinkUrl({ league: league.id, ...(tdid ? { season: tdid } : {}), player: playerOid, ...(link?.team ? { team: link.team } : {}) })}
+        onBack={() => closeWatchLink({ ...base, tab: 'stats' })}
+        onSearch={() => replaceWatchLink({ ...base, tab: 'stats' })}
+        onPlayer={(oid, teamId) => replaceWatchLink({ ...base, player: oid, ...(teamId ? { team: teamId } : {}) })}
+        onGame={(mid, title) => {
+          titles.current.set(mid, title);
+          pushWatchLink({ ...base, mid });
+        }}
+      />
+    ) : null;
   const pickerSheet = picking ? (
     <Sheet title="見るリーグ・大会" onClose={() => setPicking(false)}>
       <LeaguePicker
@@ -465,8 +506,9 @@ export default function WatchPage({ initialTab, onNavigate }: { initialTab: Watc
   return (
     <div className="watch" data-testid="watch-page">
       {gamePage}
-      <div className="watch-keep" hidden={matchPage}>
-      <WatchShown shown={!matchPage}>
+      {playerPage}
+      <div className="watch-keep" hidden={matchPage || !!playerPage}>
+      <WatchShown shown={!matchPage && !playerPage}>
       {backToBrowse}
       {bar}
       {tabs}
@@ -498,11 +540,35 @@ export default function WatchPage({ initialTab, onNavigate }: { initialTab: Watc
               </p>
             ) : null}
             <ListCoverage state={{ truncated: data.value.truncated, unreadable: data.value.unreadableGames, unsure: data.value.unsureGames }} kind="season" />
+            {/* 日程・試合一覧はスタッツ以外のタブが使う: 読み込み中・取得エラーはそこにだけ出す (スタッツ・選手検索は止めない)。 */}
+            {tab !== 'stats' && data.value.pending ? (
+              <p className="muted small-text" role="status">
+                <span className="spinner" aria-hidden="true" /> 日程・試合一覧を読み込み中…
+              </p>
+            ) : null}
+            {tab !== 'stats' && (data.value.gamesError || data.value.fixturesError) ? (
+              <Retry message={[data.value.gamesError ? `試合一覧: ${data.value.gamesError}` : '', data.value.fixturesError ? `日程: ${data.value.fixturesError}` : ''].filter(Boolean).join(' ・ ')} onRetry={() => setRefresh((n) => n + 1)} />
+            ) : null}
+            {tab !== 'stats' && data.value.pending ? null : (
+            <>
             {tab === 'live' ? <LiveTab data={data.value} registered={registered} api={api} factory={factory} onPlayer={openPlayer} /> : null}
             {tab === 'results' ? <ResultsTab data={data.value} registered={registered} api={api} onTeam={setTeam} link={link} base={base} /> : null}
             {tab === 'standings' ? <StandingsTab data={data.value} registered={registered} onTeam={setTeam} /> : null}
+            </>
+            )}
             {tab === 'stats' ? <StatsTab data={data.value} registered={registered} api={api} onTeam={setTeam} onPlayer={openPlayer} view={statsView} onView={setStatsView} /> : null}
-            {team ? <TeamSheet teamId={team} data={data.value} registered={registered} factory={factory} onClose={() => setTeam(null)} onPlayer={openPlayer} /> : null}
+            {sheetTeam ? (
+              <TeamSheet
+                teamId={sheetTeam}
+                data={data.value}
+                registered={registered}
+                factory={factory}
+                onClose={closeTeam}
+                onPlayer={linkedTeam ? (next) => openPlayerPage(next.oid, next.teamId) : openPlayer}
+                versus={linkedTeam ? (link?.versus ?? null) : null}
+                onCard={(key) => pushWatchLink({ ...base, card: key })}
+              />
+            ) : null}
             {player ? (
               <PlayerCard
                 key={player.oid}
@@ -523,6 +589,7 @@ export default function WatchPage({ initialTab, onNavigate }: { initialTab: Watc
                   setTeam(id);
                 }}
                 onClose={() => setPlayer(null)}
+                onPage={() => openPlayerPage(player.oid, player.teamId)}
               />
             ) : null}
           </>
@@ -948,6 +1015,8 @@ function TeamSheet({
   registered,
   onClose,
   onPlayer,
+  versus = null,
+  onCard,
 }: {
   teamId: string;
   data: SeasonData;
@@ -955,18 +1024,43 @@ function TeamSheet({
   factory: MatchesApiFactory;
   onClose: () => void;
   onPlayer: (player: PlayerRef) => void;
+  /** 次戦の相手として開いたとき: その対戦カードの `lsid`。当日の公開済みオーダーへの入口を出す。 */
+  versus?: string | null;
+  onCard?: (key: string) => void;
 }): React.JSX.Element {
   const profile = teamProfile(data.season, data.cards, data.games, teamId);
   const forms = playerForms(data.season, data.games, teamId);
   const cards = data.cards.filter((card) => card.teams.some((t) => t.id === teamId));
+  // 次戦のカードは ID (lsid + 相手チームの tpid) で決める。名前では探さない。
+  const nextCard = versus ? (cards.find((card) => card.lsid === versus) ?? null) : null;
+  if (!data.season.teams.has(teamId)) {
+    return (
+      <Sheet title="チーム" onClose={onClose}>
+        <p className="small-text" data-testid="team-missing">
+          {data.season.title} に、このチーム (ID {teamId}) が見つかりません。次戦の情報が古い可能性があります。ホームで n01 を再同期してください。
+        </p>
+      </Sheet>
+    );
+  }
   return (
     <Sheet title={profile.name} onClose={onClose}>
       <div className="team-sheet" data-testid="team-sheet">
+        {versus ? (
+          <p className="kicker" data-testid="team-sheet-versus">
+            次戦の相手{nextCard ? ` ・ ${nextCard.title || nextCard.divisionTitle}` : ''}
+          </p>
+        ) : null}
         <p className="sheet-season" data-testid="team-sheet-season">
           <span className="kicker">対象シーズン</span>
           <strong>{data.season.title}</strong>
           <span className="tag">{data.season.status === 30 ? '開催中' : data.season.status === 40 ? '終了' : 'シーズン'}</span>
         </p>
+        {data.pending || data.gamesError ? (
+          <p className="small-text" role={data.gamesError ? 'alert' : 'status'} data-testid="team-sheet-games-note">
+            {data.pending ? '日程・試合一覧を読み込み中です。' : `試合一覧を取得できませんでした (${data.gamesError})。`}戦績・対戦・出場傾向は、試合一覧を読めてから表示します。
+          </p>
+        ) : (
+        <>
         <p className="small-text">
           {registered.includes(teamId) ? '登録チーム ・ ' : ''}
           {profile.cards.w}勝 {profile.cards.d}分 {profile.cards.l}敗 (公式) ・{' '}
@@ -986,7 +1080,7 @@ function TeamSheet({
             );
           })}
         </ul>
-        <h3 className="section-mini">メンバー ({data.season.title} の試合から)</h3>
+        <h3 className="section-mini">{versus ? '過去の出場傾向 (今季の実績) ・ メンバー' : `メンバー (${data.season.title} の試合から)`}</h3>
         <div className="table-scroll">
           <table className="players-form small-text" data-testid="player-forms">
             <thead>
@@ -1024,6 +1118,29 @@ function TeamSheet({
         </div>
         <p className="muted small-text">League Order が {data.season.title} の試合記録から集計 (5 試合未満は参考値)。選手はこのシーズンのメンバー ID で区別し、名前だけで統合しません。</p>
         <UsageTable teamId={teamId} data={data} onPlayer={onPlayer} />
+        </>
+        )}
+        {versus ? (
+          <section aria-labelledby="planned-heading" data-testid="team-sheet-planned">
+            <h3 className="section-mini" id="planned-heading">
+              当日の公開済みオーダー
+            </h3>
+            <p className="small-text">
+              上の出場傾向は過去の実績で、当日の出場者ではありません。当日のオーダーは、n01 で両チームが確定して公開された分だけを、対戦カードに「予定」として表示します (未公開・未確定・取得失敗はその状態を表示)。
+            </p>
+            {nextCard && onCard ? (
+              <button type="button" className="btn small" onClick={() => onCard(nextCard.key)} data-testid="open-next-card">
+                対戦カードで公開済みオーダーを見る
+              </button>
+            ) : data.pending ? (
+              <p className="small-text muted" role="status">日程を読み込み中です。</p>
+            ) : data.fixturesError || data.gamesError ? (
+              <p className="small-text muted">日程・試合一覧を取得できなかったため、次戦のカードを確認できません。</p>
+            ) : (
+              <p className="small-text muted">このシーズンの日程に次戦のカードが見つかりません。</p>
+            )}
+          </section>
+        ) : null}
       </div>
     </Sheet>
   );

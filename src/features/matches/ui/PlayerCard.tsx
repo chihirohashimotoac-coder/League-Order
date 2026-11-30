@@ -7,6 +7,7 @@ import { playerGames, playerThrowStats } from '../playerCard';
 import type { ThrowLeg } from '../parse';
 import type { SeasonData } from './useMatchContext';
 import { formatRate, useFollowed } from './useMatchContext';
+import { followStateOf } from '../watchSettings';
 
 /**
  * 選手カード: one player's season on one sheet — the Singles 01 average game by game, 100+ and
@@ -31,6 +32,7 @@ export function PlayerCard({
   onOrder,
   onTeam,
   onClose,
+  onPage,
 }: {
   oid: string;
   name: string;
@@ -42,6 +44,8 @@ export function PlayerCard({
   onOrder: () => void;
   onTeam: (teamId: string) => void;
   onClose: () => void;
+  /** 選手ページ (前回の試合・推移・履歴) を開く。 */
+  onPage?: () => void;
 }): React.JSX.Element {
   const games = useMemo(() => playerGames(data.games, oid), [data.games, oid]);
   const zeroOne = games.filter((game) => game.matchType === '01');
@@ -80,7 +84,11 @@ export function PlayerCard({
   }, [api, oid, zeroOne.length]);
 
   const followed = useFollowed();
-  const following = followed.isFollowed(name);
+  const teamName = teamId ? (data.season.teams.get(teamId) ?? null) : null;
+  const ref = { league: data.season.leagueId ?? '', season: data.season.tournamentId, oid, team: teamId };
+  // 選手ページと同じ照合: 同じ名前の別の選手として登録済みなら、ここからは追加も解除もしない。
+  const follow = followStateOf(followed.list, name, ref, teamName);
+  const following = follow.state === 'following';
   const stats = throws.kind === 'ready' ? throws.stats : null;
   const pct = (part: number, whole: number): string => (whole > 0 ? `${Math.round((part / whole) * 100)}%` : '—');
 
@@ -96,15 +104,33 @@ export function PlayerCard({
           {teamId ? ' ・ ' : ''}
           {data.season.title} {games.length} 試合
         </p>
-        <button
-          type="button"
-          className={`btn small follow${following ? ' on' : ''}`}
-          aria-pressed={following}
-          disabled={!following && followed.full}
-          onClick={() => followed.toggle(name, teamId ? (data.season.teams.get(teamId) ?? null) : null)}
-        >
-          <span aria-hidden="true">{following ? '★' : '☆'}</span> {following ? '注目選手から外す' : '注目選手に追加'}
-        </button>
+        {follow.state === 'ambiguous' ? (
+          <p className="small-text muted" data-testid="card-follow-ambiguous">
+            同じ名前の注目選手 (所属 {follow.entry?.team ?? '不明'}) が登録済みです。別人の可能性があるため、ここからは変更しません。
+          </p>
+        ) : (
+          <button
+            type="button"
+            className={`btn small follow${following ? ' on' : ''}`}
+            aria-pressed={following}
+            disabled={!following && followed.full}
+            onClick={() => followed.toggle(name, teamName, data.season.leagueId ? ref : undefined)}
+          >
+            <span aria-hidden="true">{following ? '★' : '☆'}</span> {following ? '注目選手から外す' : '注目選手に追加'}
+          </button>
+        )}
+
+        {onPage ? (
+          <button type="button" className="btn small primary" onClick={onPage} data-testid="open-player-page">
+            選手ページを開く (直近の試合・推移)
+          </button>
+        ) : null}
+
+        {data.pending || data.gamesError ? (
+          <p className="small-text muted" data-testid="player-card-games-note">
+            {data.pending ? '試合一覧を読み込み中です。' : `試合一覧を取得できませんでした (${data.gamesError})。`}試合ごとの集計 (平均・100+ など) はまだ表示できません。公式スタッツは選手ページで見られます。
+          </p>
+        ) : null}
 
         <div className="pc-top">
           <div>
@@ -192,7 +218,7 @@ export function PlayerCard({
   );
 }
 
-function Sparkline({ values }: { values: number[] }): React.JSX.Element | null {
+export function Sparkline({ values }: { values: number[] }): React.JSX.Element | null {
   if (values.length < 2) return null;
   const W = 150;
   const H = 46;

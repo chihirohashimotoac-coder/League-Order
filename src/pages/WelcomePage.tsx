@@ -1,4 +1,7 @@
 import { LeaguePicker } from '../features/matches/ui/LeaguePicker';
+import { KNOWN_LEAGUES } from '../integrations/n01/leagueRegistry';
+import { replaceWatchLink, requestWatchTab } from '../features/matches/watchLink';
+import type { WatchSettings } from '../domain/types';
 import { useState } from 'react';
 import type { DartsDiscipline, Player, Team } from '../domain/types';
 import { DISCIPLINE_STRENGTH_WEIGHTS, describeStrengthWeights, parsePprInput } from '../domain/players/strength';
@@ -31,6 +34,13 @@ export function WelcomePage({ onCreated, onWatchBack }: { onCreated?: (next: Fir
   const [busy, setBusy] = useState(false);
   const [n01Open, setN01Open] = useState(false);
   const [setup, setSetup] = useState<OnboardingDraft>(emptyDraft);
+  const [statsOpen, setStatsOpen] = useState(false);
+  // 選手の成績: 選んだリーグの既定シーズン (観戦と同じ選択規則) のスタッツを開く。タブはアドレスにも入る。
+  const openStats = (target: WatchSettings): void => {
+    requestWatchTab('stats');
+    if (target.kind === 'league') replaceWatchLink({ league: target.id, tab: 'stats' });
+    store.updateSettings({ watch: target });
+  };
 
   if (mode === 'setup') {
     return (
@@ -66,9 +76,25 @@ export function WelcomePage({ onCreated, onWatchBack }: { onCreated?: (next: Fir
       </div>
 
       <div className="welcome-actions">
+        <section className="start-option stats-option" aria-labelledby="start-stats" data-testid="start-stats">
+          <h2 id="start-stats" className="start-title">
+            選手の成績を見る
+            <span className="start-tag">チーム不要</span>
+          </h2>
+          <p className="start-note">リーグとシーズンを選び、選手名で検索して今季の成績・直近の試合・推移を見られます。</p>
+          {statsOpen ? (
+            <StatsStart onPick={openStats} />
+          ) : (
+            <button type="button" className="btn primary xl" onClick={() => setStatsOpen(true)} data-testid="start-stats-open">
+              <Icon name="chart" size={22} />
+              選手の成績を見る
+            </button>
+          )}
+        </section>
+
         <section className="start-option watch-option" aria-labelledby="start-watch">
           <h2 id="start-watch" className="start-title">
-            リーグ・大会を見る
+            試合を観戦する
             <span className="start-tag">チーム不要</span>
           </h2>
           <p className="start-note">
@@ -77,7 +103,7 @@ export function WelcomePage({ onCreated, onWatchBack }: { onCreated?: (next: Fir
           <LeaguePicker onPick={(target) => store.updateSettings({ watch: target })} />
         </section>
 
-        <h2 className="welcome-divider">チームを登録</h2>
+        <h2 className="welcome-divider">チームを登録する</h2>
         <p className="start-note">
           自分の所属チームでも、応援しているチームでも登録できます。複数のチームを登録でき、登録したチームの試合・ライブにはホームからすぐ移動できます (オーダー作成も使えます)。
         </p>
@@ -139,6 +165,27 @@ export function WelcomePage({ onCreated, onWatchBack }: { onCreated?: (next: Fir
         />
       ) : null}
     </main>
+  );
+}
+
+/** 選手の成績の入口: 既知のリーグは 1 タップ、その他は観戦と同じ検索から。 */
+function StatsStart({ onPick }: { onPick: (target: WatchSettings) => void }): React.JSX.Element {
+  const [other, setOther] = useState(false);
+  return (
+    <div className="stats-start">
+      <div className="chip-row" role="group" aria-label="成績を見るリーグ">
+        {KNOWN_LEAGUES.map((league) => (
+          <button key={league.leagueId} type="button" className="chip" onClick={() => onPick({ kind: 'league', id: league.leagueId, title: league.title })}>
+            {league.title}
+          </button>
+        ))}
+        <button type="button" className="chip" aria-expanded={other} onClick={() => setOther((open) => !open)}>
+          その他のリーグを探す
+        </button>
+      </div>
+      {other ? <LeaguePicker onPick={onPick} /> : null}
+      <p className="tiny muted">シーズンは開催中の季から始まり、表示後に切り替えられます。</p>
+    </div>
   );
 }
 

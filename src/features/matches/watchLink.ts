@@ -1,4 +1,5 @@
 import { useMemo, useSyncExternalStore } from 'react';
+import type { WatchSettings } from '../../domain/types';
 
 /**
  * A link to what is shown in 観戦: a league season, one of its cards (対戦カード), a game of
@@ -34,6 +35,14 @@ export interface WatchLink {
   browse?: 'online' | 'tournament' | 'league';
   /** `1`: 注目選手の試合 (登録した選手が出場中の試合)。`mid` と組み合わせると、そこから開いた試合。 */
   followed?: string;
+  /** 開くタブ (`v`)。スタッツから共有・再読み込みしても同じタブに戻る。シーズンのある観戦だけ。 */
+  tab?: 'live' | 'results' | 'standings' | 'stats';
+  /** 選手ページ (`p`): そのシーズンのメンバー ID (`oid`)。`season` と組み合わせる。 */
+  player?: string;
+  /** チーム (`e`): そのシーズンのエントリー ID (`tpid`)。選手ページでは所属、単独ではチームの表示。 */
+  team?: string;
+  /** 次戦の相手として開いた対戦カードの `lsid` (`o`)。`team` と組み合わせる。 */
+  versus?: string;
 }
 
 const PREFIX = '#/watch';
@@ -48,8 +57,13 @@ const KEYS: [keyof WatchLink, string][] = [
   ['now', 'n'],
   ['browse', 'b'],
   ['followed', 'f'],
+  ['tab', 'v'],
+  ['player', 'p'],
+  ['team', 'e'],
+  ['versus', 'o'],
 ];
 const BROWSE_VALUES = new Set(['online', 'tournament', 'league']);
+const TAB_VALUES = new Set(['live', 'results', 'standings', 'stats']);
 
 /** The link in a URL fragment, or `null` when the fragment is not a watch link. Unknown or malformed values are dropped. */
 export function parseWatchLink(hash: string): WatchLink | null {
@@ -69,6 +83,14 @@ export function parseWatchLink(hash: string): WatchLink | null {
   if (link.browse && link.browse !== 'online') delete link.mid;
   if (link.browse && (link.league || link.tournament || link.now)) delete link.browse;
   if (link.followed !== '1' || link.league || link.tournament || link.now || link.browse) delete link.followed;
+  // 選手・チーム・タブはリーグのシーズンの中のものだけ (ID はシーズンごと)。
+  if (!link.league || link.now || link.browse || link.followed) delete link.tab;
+  if (link.tab && !TAB_VALUES.has(link.tab)) delete link.tab;
+  if (!link.league || !link.season) {
+    delete link.player;
+    delete link.team;
+  }
+  if (!link.team || link.player) delete link.versus;
   return link;
 }
 
@@ -86,6 +108,15 @@ export function formatWatchLink(link: WatchLink): string {
 export function watchLinkUrl(link: WatchLink): string {
   if (typeof window === 'undefined') return formatWatchLink(link);
   return `${window.location.origin}${window.location.pathname}${window.location.search}${formatWatchLink(link)}`;
+}
+
+/**
+ * 選手ページの共有 (2026-11-30): 配信元・パス・検証済みのフラグメントだけ。開いているページのクエリ
+ * (`?…`) は共有先に持ち出さない。
+ */
+export function shareLinkUrl(link: WatchLink): string {
+  if (typeof window === 'undefined') return formatWatchLink(link);
+  return `${window.location.origin}${window.location.pathname}${formatWatchLink(link)}`;
 }
 
 // ---------------------------------------------------------------------------
@@ -173,4 +204,15 @@ export function takeRequestedWatchTab(): 'live' | 'results' | 'standings' | 'sta
   const tab = requestedTab;
   requestedTab = null;
   return tab;
+}
+
+/**
+ * 観戦のスタッツを開く。選んでいるリーグがあれば、そのリーグ (既定のシーズン) のスタッツを直接開く
+ * (アドレスにタブも入るので、戻る・再読み込みでもスタッツのまま)。選んでいなければ観戦で対象を選ぶ画面に
+ * 進み、選んだあとにスタッツが開く。
+ */
+export function openStatsOf(watch: WatchSettings | null, onNavigate: (page: 'watch') => void): void {
+  requestWatchTab('stats');
+  if (watch?.kind === 'league') pushWatchLink({ league: watch.id, tab: 'stats' });
+  onNavigate('watch');
 }

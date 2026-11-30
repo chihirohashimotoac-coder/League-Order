@@ -1,4 +1,4 @@
-import { N01Error, N01_ERROR_MESSAGES } from '../../integrations/n01/client';
+import { N01Error, N01_ERROR_MESSAGES, teamMatchFilter } from '../../integrations/n01/client';
 import { N01_API_BASE_URL, isAllowedN01Url } from '../../integrations/n01/endpoints';
 import { parseLeagueTournaments } from '../../integrations/n01/validation';
 import type { N01LeagueTournaments } from '../../integrations/n01/types';
@@ -290,6 +290,52 @@ export class MatchesApi {
       if (result.rows < MATCH_ROWS_PAGE) return { games, unreadable, truncated: false, unsure };
     }
     return { games, unreadable, truncated: true, unsure };
+  }
+
+  /**
+   * 1 チームのゲームを **新しい順** に (選手ページの「直近の出場」)。`seasonGames` は古い順に上限まで
+   * なので、その末尾は「最新」ではない (大きいシーズンでは新しいゲームが上限の外に残る)。
+   *
+   * 絞り込みは `tmid` に入るチームの ID (`teamMatchFilter`、n01 は部分一致で比べる): そのシーズンの
+   * チームのゲームは名前の表記と関係なく全部入る (`player` = 名前の部分一致は、改名・表記ゆれ・ダブルスの
+   * 表示名で漏れうるので、最新の確認には使わない)。チームが分からないときはリーグのゲーム全体を新しい順に。
+   * 同じ開始時刻がページの境目に来たら `unsure`。行は `mid` ごとに 1 件。結果は新しい順。
+   */
+  async teamGamesNewest(tournamentId: string, teamId: string | null, options: { maxPages?: number } = {}): Promise<GameList & { failedAfter?: string }> {
+    const byMid = new Map<string, GameRow>();
+    let unreadable = 0;
+    let unsure = false;
+    let lastStart: number | null = null;
+    const maxPages = options.maxPages ?? (teamId ? 5 : MATCH_ROWS_MAX_PAGES);
+    for (let page = 0; page < maxPages; page += 1) {
+      const params: Record<string, string> = {
+        tdid: tournamentId,
+        tmid__regex: teamId ? teamMatchFilter(teamId) : '_lg_',
+        sort: 'startTime',
+        order: 'desc',
+        count: String(MATCH_ROWS_PAGE),
+        fields: GAME_FIELDS,
+      };
+      if (page > 0) params.skip = String(page * MATCH_ROWS_PAGE);
+      let result: { games: GameRow[]; rows: number; unreadable: number };
+      try {
+        // 画面に入るたびに読み直す (同じ読み取りが同時に走れば 1 回にまとめる)。終了したばかりの試合を取りこぼさない。
+        result = await this.read('match/list', this.fresh('match/list', params), parseGameRows);
+      } catch (error) {
+        // 1 ページ目が読めなければ失敗。2 ページ目以降なら、読めた分を「上限で止まった」一覧として返す
+        // (新しい順なので、読めた範囲より新しい行はすべて読んでいる)。
+        if (page === 0) throw error;
+        return { games: [...byMid.values()], truncated: true, unreadable, unsure, failedAfter: error instanceof Error ? error.message : String(error) };
+      }
+      // 前のページの最後と同じ開始時刻で次のページが始まれば (既に読んだ行でも)、同時刻の行の順序は
+      // n01 が決めていないので、その時刻の行を取りこぼしたかもしれない。
+      if (page > 0 && lastStart !== null && result.games[0]?.startTime === lastStart) unsure = true;
+      lastStart = result.games[result.games.length - 1]?.startTime ?? lastStart;
+      unreadable += result.unreadable;
+      for (const game of result.games) if (!byMid.has(game.mid)) byMid.set(game.mid, game);
+      if (result.rows < MATCH_ROWS_PAGE) return { games: [...byMid.values()], truncated: false, unreadable, unsure };
+    }
+    return { games: [...byMid.values()], truncated: true, unreadable, unsure };
   }
 
   /**

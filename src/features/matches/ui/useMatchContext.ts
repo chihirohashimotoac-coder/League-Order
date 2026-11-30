@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useState } from 'react';
 import { MAX_FOLLOWED } from '../watchSettings';
+import type { FollowedPlayer, PlayerRef } from '../../../domain/types';
 import { useAppStore } from '../../../state/appStore';
 import type { MatchesApi } from '../api';
 import type { Fixture, GameRow, SeasonDocument } from '../parse';
@@ -87,6 +88,12 @@ export interface SeasonData {
   truncated: boolean;
   /** A page boundary of the game list fell on equal start times (`GameList.unsure`). */
   unsureGames?: boolean;
+  /** 日程・試合一覧・順位をまだ読んでいる (シーズン本体だけ読めた)。 */
+  pending?: boolean;
+  /** 試合一覧 (古い順) を取得できなかった理由。`games` は空。 */
+  gamesError?: string | null;
+  /** 日程を取得できなかった理由。`fixtures` は空。 */
+  fixturesError?: string | null;
 }
 
 export function useSeasonData(api: MatchesApi | null, tournamentId: string | null): Load<SeasonData> {
@@ -95,28 +102,42 @@ export function useSeasonData(api: MatchesApi | null, tournamentId: string | nul
     if (!api || !tournamentId) return;
     let live = true;
     setState({ kind: 'loading' });
-    (async () => {
-      const [season, fixtures, games] = await Promise.all([api.season(tournamentId), api.fixtures(tournamentId), api.seasonGames(tournamentId)]);
-      let standings: OfficialStandingGroup[] | null = null;
-      let standingsError: string | null = null;
-      try {
-        standings = await api.standings(tournamentId);
-      } catch (error) {
-        standingsError = describeN01Error(error);
-      }
-      return {
-        season,
-        fixtures,
-        games: games.games,
-        cards: buildCards(season, fixtures, games.games),
-        standings,
-        standingsError,
-        unreadableGames: games.unreadable,
-        truncated: games.truncated,
-        unsureGames: games.unsure,
-      };
-    })()
-      .then((value) => live && setState({ kind: 'ready', value, fetchedAt: Date.now() }))
+    // シーズン本体 (チーム・ディビジョン・ゲーム枠) が読めた時点で表示する: スタッツ・選手検索はこれだけで使える。
+    // 日程・試合一覧 (古い順)・順位は、遅れても失敗しても本体の表示を止めず、使う箇所でその状態を出す。
+    const fetchedAt = Date.now();
+    const caught = <T,>(promise: Promise<T>): Promise<{ ok: T } | { error: string }> => promise.then((ok) => ({ ok }), (error: unknown) => ({ error: describeN01Error(error) }));
+    const fixturesRead = caught(api.fixtures(tournamentId));
+    const gamesRead = caught(api.seasonGames(tournamentId));
+    const standingsRead = caught(api.standings(tournamentId));
+    api
+      .season(tournamentId)
+      .then(async (season) => {
+        if (!live) return;
+        const empty: SeasonData = { season, fixtures: [], games: [], cards: [], standings: null, standingsError: null, unreadableGames: 0, truncated: false, pending: true, gamesError: null, fixturesError: null };
+        setState({ kind: 'ready', value: empty, fetchedAt });
+        const [fixtures, games, standings] = await Promise.all([fixturesRead, gamesRead, standingsRead]);
+        if (!live) return;
+        const fixtureList = 'ok' in fixtures ? fixtures.ok : [];
+        const gameList = 'ok' in games ? games.ok.games : [];
+        setState({
+          kind: 'ready',
+          fetchedAt,
+          value: {
+            season,
+            fixtures: fixtureList,
+            games: gameList,
+            cards: buildCards(season, fixtureList, gameList),
+            standings: 'ok' in standings ? standings.ok : null,
+            standingsError: 'error' in standings ? standings.error : null,
+            unreadableGames: 'ok' in games ? games.ok.unreadable : 0,
+            truncated: 'ok' in games ? games.ok.truncated : false,
+            unsureGames: 'ok' in games ? games.ok.unsure : false,
+            pending: false,
+            gamesError: 'error' in games ? games.error : null,
+            fixturesError: 'error' in fixtures ? fixtures.error : null,
+          },
+        });
+      })
       .catch((error) => live && setState({ kind: 'error', message: describeN01Error(error) }));
     return () => {
       live = false;
@@ -330,8 +351,11 @@ export function usePlayerStats(api: MatchesApi | null, tournamentId: string | nu
 export interface Followed {
   names: ReadonlySet<string>;
   isFollowed: (name: string) => boolean;
-  toggle: (name: string, team: string | null) => void;
+  toggle: (name: string, team: string | null, ref?: PlayerRef) => void;
   full: boolean;
+  list: readonly FollowedPlayer[];
+  /** ID 付きで登録した選手 (名前 → ID)。同じシーズンでは ID で照合する (`isFollowedMember`)。 */
+  refs: ReadonlyMap<string, PlayerRef>;
 }
 
 export function useFollowed(): Followed {
@@ -339,14 +363,17 @@ export function useFollowed(): Followed {
   const stored = store.settings.followed;
   const list = useMemo(() => stored ?? [], [stored]);
   const names = useMemo(() => new Set(list.map((entry) => entry.name)), [list]);
+  const refs = useMemo(() => new Map(list.flatMap((entry) => (entry.ref ? [[entry.name, entry.ref] as const] : []))), [list]);
   return {
     names,
+    refs,
     isFollowed: (name) => names.has(name.trim()),
     full: list.length >= MAX_FOLLOWED,
-    toggle: (name, team) => {
+    list,
+    toggle: (name, team, ref) => {
       const key = name.trim();
       if (!key) return;
-      const next = names.has(key) ? list.filter((entry) => entry.name !== key) : list.length >= MAX_FOLLOWED ? list : [...list, { name: key, team }];
+      const next = names.has(key) ? list.filter((entry) => entry.name !== key) : list.length >= MAX_FOLLOWED ? list : [...list, { name: key, team, ...(ref ? { ref } : {}) }];
       store.updateSettings({ followed: next });
     },
   };

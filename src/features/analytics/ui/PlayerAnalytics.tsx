@@ -36,6 +36,15 @@ export interface FocusSummary {
   status: DetailStatus;
 }
 
+/** 比較条件のうち選手画面が持つもの: 表示中の選手・比較する選手・比較範囲。 */
+export interface CompareState {
+  selected: string | null;
+  compare: { key: string; name: string }[];
+  scopeKind: ScopeKind;
+  /** 保存した条件を再現できず、選び直し待ち (この間は保存させない)。 */
+  blocked?: boolean;
+}
+
 export function PlayerAnalytics({
   team,
   players,
@@ -44,6 +53,9 @@ export function PlayerAnalytics({
   onOpenMembers,
   role,
   onFocusSummary,
+  publicRoster = false,
+  initialCompare,
+  onCompareState,
 }: {
   team: Team;
   players: Player[];
@@ -53,6 +65,12 @@ export function PlayerAnalytics({
   role?: RoleViewProps;
   /** The shown player and the state of their leg read, for the page's "集計の内訳". */
   onFocusSummary?: (summary: FocusSummary | null) => void;
+  /** 公開リーグのチームを見るとき: 名簿は League Order のメンバーではなく、基準の季のそのチームの登録選手。 */
+  publicRoster?: boolean;
+  /** 保存した比較条件 (開いたときの初期値)。 */
+  initialCompare?: CompareState;
+  /** いまの比較条件 (保存ボタン用)。 */
+  onCompareState?: (state: CompareState) => void;
 }): React.JSX.Element {
   const gameScope = role?.scope ?? 'all01';
   const roleView = gameScope !== 'all01';
@@ -83,7 +101,7 @@ export function PlayerAnalytics({
   const available: ScopeKind[] = ['league'];
   if (baseTeam?.divisionIndex !== null && baseTeam?.divisionIndex !== undefined) available.unshift('division');
   if (baseTeam) available.unshift('team');
-  const [scopeKind, setScopeKind] = useState<ScopeKind>('team');
+  const [scopeKind, setScopeKind] = useState<ScopeKind>(initialCompare?.scopeKind ?? 'team');
   const activeScope: ScopeKind = available.includes(scopeKind) ? scopeKind : available[0];
 
   const scope: PlayerScope =
@@ -105,7 +123,7 @@ export function PlayerAnalytics({
   // The roster. 今季・複数季: League Order's members, matched to n01 rows only where identity is
   // proven. 指定季: everyone registered for the team in that season (former members included),
   // opened by that season's own player id — a player without a stats row is "出場なし".
-  const specifiedSeason = load.request.mode === 'specified';
+  const specifiedSeason = load.request.mode === 'specified' || publicRoster;
   const seasonGames = base ? role?.games.load?.games.get(base.tournamentId) : undefined;
   const rosterNote = specifiedSeason && base && baseTeam ? (base.roster ? null : '名簿を取得できないため、この季に成績のある選手だけを表示しています。') : null;
   const roster = useMemo((): { id: string; name: string; personKey: string | null; reason?: string; period: (typeof everyone)[number] | null }[] => {
@@ -163,11 +181,12 @@ export function PlayerAnalytics({
       });
   }, [base, baseSeason, baseMissing, baseTeam, specifiedSeason, players, byKey, seasonGames, role?.identity?.links, load.request.mode, load.seasons, load.failures.length]);
 
-  const [selected, setSelectedKey] = useState<string | null>(null);
+  const [selected, setSelectedKey] = useState<string | null>(initialCompare?.selected ?? null);
   const detailRef = useRef<HTMLDivElement | null>(null);
   // A phone shows the detail under the roster: picking a player brings their name and figures
   // into view (a large screen has them beside the roster already).
   const setSelected = (key: string): void => {
+    setRestoring(false);
     setSelectedKey(key);
     if (typeof window === 'undefined' || typeof window.matchMedia !== 'function' || !window.matchMedia('(max-width: 899px)').matches) return;
     const behavior: ScrollBehavior = window.matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth';
@@ -179,7 +198,21 @@ export function PlayerAnalytics({
   const [metricChoice, setMetric] = useState<RankMetric>('ppr');
   const metric: RankMetric = available_.rank.includes(metricChoice) ? metricChoice : available_.rank[0];
   const [trendMetric, setTrendMetric] = useState<MetricId>('ppr');
-  const [compare, setCompare] = useState<string[]>([]);
+  const [compare, setCompare] = useState<string[]>(() => initialCompare?.compare.map((entry) => entry.key) ?? []);
+  // 保存した比較の選手のうち、いまの条件 (季・期間・種別) では見つからない人。黙って消さずに名前を出す。
+  const unresolved = (initialCompare?.compare ?? []).filter((entry) => compare.includes(entry.key) && !byKey.has(entry.key));
+  const savedSelectedMissing = !!initialCompare?.selected && selected === initialCompare.selected && !byKey.has(initialCompare.selected);
+  const savedNames = useMemo(() => new Map((initialCompare?.compare ?? []).map((entry) => [entry.key, entry.name])), [initialCompare]);
+  // 保存した条件の復元中: 選手・比較範囲のどれかを解決できなければ、比較表を描かずに止める
+  // (一部だけ・別の人・別の範囲で比べた表を、保存した条件の表として見せない)。選び直すと外れる。
+  const [restoring, setRestoring] = useState(!!initialCompare);
+  const savedScopeMissing = !!initialCompare && scopeKind === initialCompare.scopeKind && !available.includes(initialCompare.scopeKind);
+  const holdCompare = restoring && (unresolved.length > 0 || savedSelectedMissing || savedScopeMissing);
+  const compareKey = `${selectedKey ?? ''}|${compare.join(',')}|${activeScope}|${holdCompare}`;
+  useEffect(() => {
+    onCompareState?.({ selected: selectedKey, compare: compare.map((key) => ({ key, name: byKey.get(key)?.name ?? savedNames.get(key) ?? '' })), scopeKind: activeScope, blocked: holdCompare });
+    // compareKey が変わったときだけ (byKey の作り直しでは送らない)。
+  }, [compareKey]);
   const compareSelectId = useId();
   const metricSelectId = useId();
 
@@ -442,6 +475,26 @@ export function PlayerAnalytics({
             </Card>
 
             <Card title="選手を比較" kicker="COMPARE">
+              {holdCompare ? (
+                <div className="small-text notice info" data-testid="compare-unresolved">
+                  <span className="grow">
+                    保存した比較条件を、いまの条件では再現できません
+                    {unresolved.length || savedSelectedMissing ? `（見つからない選手: ${[...(savedSelectedMissing ? [savedNames.get(initialCompare!.selected!) || '表示していた選手'] : []), ...unresolved.map((entry) => entry.name || '名前不明')].join('・')}）` : ''}
+                    {savedScopeMissing ? `（比較範囲「${SCOPE_LABEL[initialCompare!.scopeKind]}」を選べません）` : ''}
+                    。比較表は表示していません。
+                  </span>
+                  <button
+                    type="button"
+                    className="btn small"
+                    onClick={() => {
+                      setCompare(compare.filter((key) => byKey.has(key)));
+                      setRestoring(false);
+                    }}
+                  >
+                    見つかった選手だけで比較する
+                  </button>
+                </div>
+              ) : null}
               <div className="field">
                 <label htmlFor={compareSelectId}>
                   <span>比較する選手を追加（最大{MAX_COMPARE}名）</span>
@@ -450,7 +503,11 @@ export function PlayerAnalytics({
                   id={compareSelectId}
                   value=""
                   disabled={compare.length >= MAX_COMPARE}
-                  onChange={(event) => event.target.value && setCompare([...compare, event.target.value])}
+                  onChange={(event) => {
+                    if (!event.target.value) return;
+                    setRestoring(false);
+                    setCompare([...compare, event.target.value]);
+                  }}
                 >
                   <option value="">選手を選択…</option>
                   {compareCandidates
@@ -463,11 +520,14 @@ export function PlayerAnalytics({
                     ))}
                 </select>
               </div>
-              {comparePeople.length > 0 ? (
+              {comparePeople.length > 0 && !holdCompare ? (
                 <>
                   <div className="chip-row">
                     {comparePeople.map((c) => (
-                      <button key={c.personKey} type="button" className="chip on" aria-label={`${c.name}を比較から外す`} onClick={() => setCompare(compare.filter((k) => k !== c.personKey))}>
+                      <button key={c.personKey} type="button" className="chip on" aria-label={`${c.name}を比較から外す`} onClick={() => {
+                          setRestoring(false);
+                          setCompare(compare.filter((k) => k !== c.personKey));
+                        }}>
                         {c.name} ×
                       </button>
                     ))}

@@ -259,6 +259,12 @@ export interface GameLines {
    * belong to this view, so neither the team's nor its players' figures are complete.
    */
   kindUnknown: Map<string, string[]>;
+  /**
+   * Counted games with a side listing a thrower n01 sent without `oid` (by team): that thrower
+   * cannot be matched to a player, so the side's players' per-player counts may miss this game.
+   * `oids`: the side's throwers that could be matched.
+   */
+  unresolved: Map<string, { gameId: string; oids: string[] }[]>;
 }
 
 /**
@@ -280,6 +286,7 @@ export function linesFromGames(games: readonly ClassifiedGame[], scope: GameScop
   let counted = 0;
   const orderMissing = new Map<string, string[]>();
   const kindUnknown = new Map<string, string[]>();
+  const unresolved = new Map<string, { gameId: string; oids: string[] }[]>();
   const note = (map: Map<string, string[]>, teamId: string, gameId: string): void => void map.set(teamId, [...(map.get(teamId) ?? []), gameId]);
   for (const game of games) {
     if (game.missingOrder && game.family.family !== 'cricket' && game.role === 'unknown') {
@@ -291,6 +298,10 @@ export function linesFromGames(games: readonly ClassifiedGame[], scope: GameScop
     counted += 1;
     game.sides.forEach((side, index) => {
       if (game.missingOrder?.[index]) note(orderMissing, side.teamId, game.gameId);
+      else if (side.players.some((player) => !player.oid)) {
+        const oids = side.players.flatMap((player) => (player.oid ? [player.oid] : []));
+        unresolved.set(side.teamId, [...(unresolved.get(side.teamId) ?? []), { gameId: game.gameId, oids }]);
+      }
     });
     game.sides.forEach((side, index) => {
       const opponent = game.sides[1 - index];
@@ -312,5 +323,6 @@ export function linesFromGames(games: readonly ClassifiedGame[], scope: GameScop
     games: counted,
     orderMissing,
     kindUnknown,
+    unresolved,
   };
 }

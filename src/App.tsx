@@ -644,7 +644,8 @@ export function App(): React.JSX.Element {
   // No team, but a league chosen to watch: the same five tabs as with a team, in the same places.
   // Watching, settings and the change log work as they are; ORDER and the team screens say a
   // team is needed and offer to register one (or the sample) right there.
-  if (!hasTeams && (store.settings.watch || watchLink) && !registering) {
+  // 「自分として保存」だけの端末も (共有リンクから保存した場合など): ホームの「自分の成績」から開けるように。
+  if (!hasTeams && (store.settings.watch || store.settings.me || watchLink) && !registering) {
     const register = (): void => setRegistering(true);
     const viewerPage: Page = page === 'result' ? 'setup' : page === 'players' || page === 'formats' || page === 'pairs' || page === 'history' ? 'more' : page;
     const watching = viewerPage === 'watch' || viewerPage === 'live' || viewerPage === 'matches';
@@ -708,7 +709,7 @@ export function App(): React.JSX.Element {
   if (!hasTeams) {
     return (
       <WelcomePage
-        onWatchBack={store.settings.watch ? () => setRegistering(false) : undefined}
+        onWatchBack={store.settings.watch || store.settings.me ? () => setRegistering(false) : undefined}
         onCreated={(next) => {
           if (next.kind === 'editFormat') {
             setFormatToEdit(next.formatId);

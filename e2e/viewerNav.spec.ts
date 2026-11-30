@@ -45,9 +45,10 @@ test.describe('watching without a team: the same bottom bar', () => {
     await expect(page.getByTestId('watch-page')).toBeVisible();
     await expect(page.locator('.app-header h1')).toHaveText(league);
 
-    // 分析: needs a team linked to n01; says so, with the ways on.
+    // 分析: a public league can be chosen without a team (2026-11-30); the ways on are still there.
     await tab(page, '分析').click();
-    await expect(page.getByText('n01 と連携したチームで使えます')).toBeVisible();
+    await expect(page.getByText('公開リーグを選んで分析できます')).toBeVisible();
+    await expect(page.getByTestId('analytics-target')).toBeVisible();
     await page.getByRole('button', { name: 'ホームでチームを連携' }).click();
     await expect(page.getByTestId('viewer-home')).toBeVisible();
     await expect(tab(page, 'ホーム')).toHaveAttribute('aria-current', 'page');

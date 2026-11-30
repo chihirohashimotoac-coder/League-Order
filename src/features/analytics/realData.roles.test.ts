@@ -2,6 +2,8 @@ import { describe, expect, it } from 'vitest';
 import { parseSlotEvidence } from './api/parse';
 import { seasonComposition, slotFamily, slotFor } from './gameKind';
 import { projectSeasons } from './projection';
+import type { Projection } from './projection';
+import type { SeasonData } from './seasonData';
 import { checkPlayerSeason, reconstructGame, addVerified, bestLegsByStart } from './reconstruct';
 import type { GameReconstruction, PlayerContributions } from './reconstruct';
 import { classifyGames, linesFromGames } from './roleGames';
@@ -216,5 +218,106 @@ describe('real data: per-player figures of doubles and team games', () => {
     const s = season2024();
     const best = bestLegsByStart('6s5w', classifyGames(s, withDetailSides(desperadoGames())), rebuilt());
     expect([...best]).toEqual([[501, 26]]);
+  });
+});
+
+describe('選手ページの「01 Leg勝率」(playerSeasonFigures、2026-11-30 の独立検証)', () => {
+  it('Cricket 混在の季: 01 のゲームから数え直した 2/4 Leg = 50.0% (公式の 3/9 = 33.3% は使わない)', async () => {
+    const { playerSeasonFigures } = await import('./projection');
+    const projection = projectSeasons([season2024()], 'all01', { games: new Map([[TDID_2024_2ND, { tournamentId: TDID_2024_2ND, games: desperadoGames(), dropped: { unfinished: 0, unreadable: 0, nonLeague: 0 }, complete: true }]]), failed: new Set() });
+    const figures = playerSeasonFigures(projection, TDID_2024_2ND, '6s5w');
+    expect(OFFICIAL_2024_2ND['6s5w']).toMatchObject({ leg: 9, winLeg: 3 });
+    expect(figures.leg).toMatchObject({ won: 2, played: 4, value: 50 });
+    expect(figures.leg.adoption?.state).toBe('recomputed');
+    // 3DA・First 9 は 01 のみの公式値 (n01 は Cricket を別の項目で集計)。
+    expect(figures.avg.adoption?.state).toBe('official');
+    expect(figures.avg.darts).toBe(103);
+  });
+
+  it('ゲーム記録を読めないとき (確定できない): Leg 勝率は値なし。33.3% (3/9) を 01 として出さない', async () => {
+    const { playerSeasonFigures } = await import('./projection');
+    const projection = projectSeasons([season2024()], 'all01', { games: new Map(), failed: new Set([TDID_2024_2ND]) });
+    const figures = playerSeasonFigures(projection, TDID_2024_2ND, '6s5w');
+    expect(figures.leg.value).toBeNull();
+    expect(figures.leg.won).toBeUndefined();
+    expect(figures.leg.adoption?.state).toBe('excluded');
+  });
+});
+
+describe('選手ページの公式値 (Codex 監査、2026-11-30)', () => {
+  it('分析の読み込みがない季: 構成で採否を決める。Cricket を含めば 3DA は公式値・Leg は値なし。01 だけなら Leg も公式値', async () => {
+    const { officialPlayerFigures } = await import('./projection');
+    const line = OFFICIAL_2024_2ND['6s5w'];
+    const mixed = officialPlayerFigures(line, slots2024, [0, 1], null);
+    expect(mixed.avg.adoption?.state).toBe('official');
+    expect(mixed.avg.value).toBeCloseTo((line.score! / line.darts!) * 3);
+    expect(mixed.leg.value).toBeNull();
+    expect(mixed.leg.adoption?.state).toBe('excluded');
+    const pure = officialPlayerFigures(line, slots2024.filter((slot) => slot.schid !== '8kxb'), [0, 1], null);
+    expect(pure.leg).toMatchObject({ won: 3, played: 9 });
+    expect(officialPlayerFigures(null, slots2024, [0, 1], null).avg.value).toBeNull();
+  });
+
+  it('Cricket を含む季で、投影が置き換えなかった (01 だけのディビジョンの) 選手の行は公式値として表示する', async () => {
+    const { playerSeasonFigures } = await import('./projection');
+    const line = { ...OFFICIAL_2024_2ND['6s5w'] };
+    const original = [{ tournamentId: 't', players: [{ oid: 'x', line }] }] as unknown as SeasonData[];
+    const projection = {
+      scope: 'all01',
+      seasons: original,
+      adoption: [{ tournamentId: 't', composition: 'mixed', metrics: { ppr: { state: 'official' }, first9: { state: 'official' }, legSet: { state: 'excluded' }, keepBreak: { state: 'excluded' }, records: { state: 'official' }, match: { state: 'official' } } }],
+    } as unknown as Projection;
+    expect(playerSeasonFigures(projection, 't', 'x', original).leg).toMatchObject({ won: 3, played: 9, adoption: { state: 'official' } });
+    // 置き換えられた行 (別の行) なら季の採用状態 (除外) のまま。
+    expect(playerSeasonFigures(projection, 't', 'x', [{ tournamentId: 't', players: [{ oid: 'x', line: { ...line } }] }] as unknown as SeasonData[]).leg.value).toBeNull();
+  });
+});
+
+it('公式値の代替: 枠がすべて 01 でも、実際に Cricket のゲームがあれば Leg を 01 として出さない (Codex 監査 2 回目)', async () => {
+  const { officialPlayerFigures } = await import('./projection');
+  const pureSlots = slots2024.filter((slot) => slot.schid !== '8kxb');
+  expect(officialPlayerFigures(OFFICIAL_2024_2ND['6s5w'], pureSlots, [0, 1], null, true).leg.value).toBeNull();
+  expect(officialPlayerFigures(OFFICIAL_2024_2ND['6s5w'], pureSlots, [0, 1], null, false).leg.value).not.toBeNull();
+});
+
+describe('選手ページの「01 Leg勝率」: 所属側に選手 ID のない投順 (PR #70 の独立検証、2026-11-30)', () => {
+  const team = (): string => season2024().players.find((p) => p.oid === '6s5w')!.teamId;
+  const figuresWith = async (pick: (game: ReturnType<typeof desperadoGames>[number], family: string) => number | null, extra: ReturnType<typeof desperadoGames> = []) => {
+    const { playerSeasonFigures } = await import('./projection');
+    const season = season2024();
+    const families = new Map(classifyGames(season, [...desperadoGames(), ...extra]).map((g) => [g.gameId, g.family.family]));
+    let changed = false;
+    const games = [...desperadoGames(), ...extra].map((game) => {
+      const index = changed ? null : pick(game, families.get(game.gameId)!);
+      if (index === null) return game;
+      changed = true;
+      const sides = game.sides.map((s, i) => (i === index ? { ...s, players: s.players.map((p, k) => (k === 0 ? { ...p, oid: null } : p)) } : s)) as typeof game.sides;
+      return { ...game, sides };
+    });
+    expect(changed).toBe(true);
+    const projection = projectSeasons([season], 'all01', { games: new Map([[TDID_2024_2ND, { tournamentId: TDID_2024_2ND, games, dropped: { unfinished: 0, unreadable: 0, nonLeague: 0 }, complete: true }]]), failed: new Set() });
+    return playerSeasonFigures(projection, TDID_2024_2ND, '6s5w');
+  };
+  const ownSide = (game: ReturnType<typeof desperadoGames>[number]): number => game.sides.findIndex((s) => s.teamId === team() && !s.players.some((p) => p.oid === '6s5w'));
+
+  it('本人の所属側の 01 のゲームに照合できない投順が残れば、勝率・勝数・Leg 数を保留して理由を出す', async () => {
+    const figures = await figuresWith((game, family) => (family === '01' && ownSide(game) >= 0 ? ownSide(game) : null));
+    expect(figures.leg.value).toBeNull();
+    expect(figures.leg.won).toBeUndefined();
+    expect(figures.leg.played).toBeUndefined();
+    expect(figures.leg.adoption).toMatchObject({ state: 'excluded' });
+    expect(figures.leg.adoption?.reason).toContain('選手 ID が欠けていて、出場を確認できない');
+    // 3DA は範囲外 (公式値のまま)。
+    expect(figures.avg.adoption?.state).toBe('official');
+  });
+
+  it('Cricket のゲーム・相手チーム側の欠損だけでは保留しない (50.0% = 2/4 のまま)', async () => {
+    // この季の Cricket の枠 (8kxb) のゲームを 1 件足し、所属側の投順の選手 ID を欠かせる。
+    const base = desperadoGames()[0];
+    const cricketGame = { ...base, gameId: 'cricket-unresolved', schid: '8kxb', matchType: 'cricket', sides: base.sides.map((s) => ({ ...s, players: s.players.slice(0, 2) })) as typeof base.sides };
+    const cricket = await figuresWith((game, family) => (game.gameId === 'cricket-unresolved' && family === 'cricket' ? game.sides.findIndex((s) => s.teamId === team()) : null), [cricketGame]);
+    expect(cricket.leg).toMatchObject({ won: 2, played: 4, value: 50 });
+    const other = await figuresWith((game, family) => (family === '01' ? (game.sides.findIndex((s) => s.teamId !== team()) >= 0 ? game.sides.findIndex((s) => s.teamId !== team()) : null) : null));
+    expect(other.leg).toMatchObject({ won: 2, played: 4, value: 50 });
   });
 });

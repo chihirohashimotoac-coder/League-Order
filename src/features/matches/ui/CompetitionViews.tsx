@@ -494,7 +494,7 @@ export function NowView({ factory, onCompetition, onGame }: { factory: MatchesAp
     };
   }, [api]);
   if (!rows) return error ? <p className="small-text">取得エラー: {error}</p> : <p className="muted small-text">n01 の進行中の試合を確認中…</p>;
-  const starred = followedGames(rows, followed.names);
+  const starred = followedGames(rows, followed.names, followed.refs);
   const needle = filter.trim().toLowerCase();
   const match = (row: GameRow): boolean => !needle || `${row.title} ${row.sides.map((side) => `${side.name} ${side.members.map((m) => m.name).join(' ')}`).join(' ')}`.toLowerCase().includes(needle);
   const competitions = new Map<string, { title: string; rows: GameRow[] }>();
