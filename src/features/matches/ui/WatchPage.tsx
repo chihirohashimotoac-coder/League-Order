@@ -540,9 +540,22 @@ export default function WatchPage({ initialTab, onNavigate }: { initialTab: Watc
               </p>
             ) : null}
             <ListCoverage state={{ truncated: data.value.truncated, unreadable: data.value.unreadableGames, unsure: data.value.unsureGames }} kind="season" />
+            {/* 日程・試合一覧はスタッツ以外のタブが使う: 読み込み中・取得エラーはそこにだけ出す (スタッツ・選手検索は止めない)。 */}
+            {tab !== 'stats' && data.value.pending ? (
+              <p className="muted small-text" role="status">
+                <span className="spinner" aria-hidden="true" /> 日程・試合一覧を読み込み中…
+              </p>
+            ) : null}
+            {tab !== 'stats' && (data.value.gamesError || data.value.fixturesError) ? (
+              <Retry message={[data.value.gamesError ? `試合一覧: ${data.value.gamesError}` : '', data.value.fixturesError ? `日程: ${data.value.fixturesError}` : ''].filter(Boolean).join(' ・ ')} onRetry={() => setRefresh((n) => n + 1)} />
+            ) : null}
+            {tab !== 'stats' && data.value.pending ? null : (
+            <>
             {tab === 'live' ? <LiveTab data={data.value} registered={registered} api={api} factory={factory} onPlayer={openPlayer} /> : null}
             {tab === 'results' ? <ResultsTab data={data.value} registered={registered} api={api} onTeam={setTeam} link={link} base={base} /> : null}
             {tab === 'standings' ? <StandingsTab data={data.value} registered={registered} onTeam={setTeam} /> : null}
+            </>
+            )}
             {tab === 'stats' ? <StatsTab data={data.value} registered={registered} api={api} onTeam={setTeam} onPlayer={openPlayer} view={statsView} onView={setStatsView} /> : null}
             {sheetTeam ? (
               <TeamSheet

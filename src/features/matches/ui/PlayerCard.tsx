@@ -126,6 +126,12 @@ export function PlayerCard({
           </button>
         ) : null}
 
+        {data.pending || data.gamesError ? (
+          <p className="small-text muted" data-testid="player-card-games-note">
+            {data.pending ? '試合一覧を読み込み中です。' : `試合一覧を取得できませんでした (${data.gamesError})。`}試合ごとの集計 (平均・100+ など) はまだ表示できません。公式スタッツは選手ページで見られます。
+          </p>
+        ) : null}
+
         <div className="pc-top">
           <div>
             <span className="muted small-text">Singles 01 平均 ({trend.length} 試合)</span>
