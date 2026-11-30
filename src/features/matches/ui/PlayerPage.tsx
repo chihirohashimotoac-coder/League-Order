@@ -126,6 +126,9 @@ export function PlayerPage({
     const unique = [...new Map(games.map((game) => [game.mid, game])).values()].sort((a, b) => (a.startTime ?? 0) - (b.startTime ?? 0));
     return { trend: unique.filter((game) => game.singlesAverage !== null).map((game) => game.singlesAverage!), season: pooledRate(unique.flatMap((game) => (game.singlesPair ? [game.singlesPair] : []))), games: unique.filter((game) => game.singlesPair).length };
   }, [data.games, newest, oid, history.appearances.length]);
+  // 今季の全ゲームを読めたか (最新の確認とは別): 新しい順のチーム一覧を最後まで読めたか、古い順の一覧が上限内。
+  // どちらも上限・失敗なら、その間の試合が欠けうる。
+  const seasonComplete = (newest !== null && newest !== 'failed' && !newest.truncated) || (!data.truncated && !data.unsureGames);
   const sameName = useMemo(() => {
     if (stats.kind !== 'ready' || !name) return [];
     const key = normalizeName(name);
@@ -235,7 +238,7 @@ export function PlayerPage({
           <div>
             <dt>Singles 01 平均</dt>
             <dd>
-              {formatRate(singles.season)} <span className="muted small-text">({singles.games} 試合)</span>
+              {formatRate(singles.season)} <span className="muted small-text">({singles.games} 試合{seasonComplete ? '' : '・取得範囲の参考値'})</span>
             </dd>
           </div>
         </dl>
@@ -275,6 +278,11 @@ export function PlayerPage({
             さらに表示 (残り {history.appearances.length - shown} 件)
           </button>
         ) : null}
+        {seasonComplete ? null : (
+          <p className="small-text muted" data-testid="history-incomplete">
+            このシーズンのゲームが多く、一覧の上限までしか読めていません。履歴と Singles 01 平均は、読めた範囲 (新しい順と古い順) の参考値で、間の試合が欠けている可能性があります。
+          </p>
+        )}
         <p className="tiny muted">新しい順。ゲームを押すと試合の詳細を開きます。ダブルス等はチーム側の値なので、個人の成績は表示しません。</p>
       </Card>
     </div>
