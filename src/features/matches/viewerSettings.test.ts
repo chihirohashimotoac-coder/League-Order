@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest';
+import type { SavedCompare } from '../../domain/types';
 import { followStateOf, parseFollowed, parseSelf, parseViewerSettings } from './watchSettings';
 
 /** 自分として保存・注目選手の ID (2026-11-30): 古い保存データ・壊れた値でも閲覧は続けられる。 */
@@ -82,5 +83,16 @@ describe('注目の照合: 同じシーズンの ID は名前の表記より優�
     const refs = new Map([['A1', { league: 'lg_l3hI_3397', season: 't_ABvC_5234', oid: 'o1', team: null }]]);
     expect(isFollowedMember('A-1', 'o1', 't_ABvC_5234', new Set(['A1']), refs)).toBe(true);
     expect(isFollowedMember('A-1', 'o1', 't_other_1', new Set(['A1']), refs)).toBe(false);
+  });
+});
+
+describe('pickSavedCompare: チーム ID の一致を同名より優先 (2026-11-30 の独立検証)', () => {
+  it('別シーズンの同名チームの保存が先にあっても、選択中のチーム ID の保存を使う。名前だけの一致は候補', async () => {
+    const { pickSavedCompare } = await import('./watchSettings');
+    const otherSeason: SavedCompare = { leagueId: 'lg_l3hI_3397', othersPart: 'others', selected: null, compare: [], tournamentId: 't_ABvC_1111', mode: 'last3', mainScope: 'singles', scopeKind: 'league', teamId: 'OLD1', teamName: 'kalavinka', savedAt: 1 };
+    const current: SavedCompare = { leagueId: 'lg_l3hI_3397', othersPart: 'others', tournamentId: 't_ABvC_5234', mode: 'specified', mainScope: 'all01', scopeKind: 'team', teamId: 'GpiQ', teamName: 'kalavinka', selected: 'p:1', compare: [{ key: 'p:2', name: 'B' }], savedAt: 2 };
+    expect(pickSavedCompare([otherSeason, current], 'lg_l3hI_3397', 'GpiQ', 'kalavinka')).toEqual({ saved: current, candidate: null });
+    expect(pickSavedCompare([otherSeason], 'lg_l3hI_3397', 'GpiQ', 'kalavinka')).toEqual({ saved: null, candidate: otherSeason });
+    expect(pickSavedCompare([current], 'lg_other_1', 'GpiQ', 'kalavinka')).toEqual({ saved: null, candidate: null });
   });
 });

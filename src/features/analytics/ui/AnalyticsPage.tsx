@@ -4,7 +4,7 @@ import type { Page } from '../../../navigation';
 import { useAppStore } from '../../../state/appStore';
 import type { AnalyticsTarget, Player, SavedCompare, Team } from '../../../domain/types';
 import type { N01TeamBinding } from '../../../domain/n01/types';
-import { MAX_SAVED_COMPARES } from '../../matches/watchSettings';
+import { MAX_SAVED_COMPARES, pickSavedCompare } from '../../matches/watchSettings';
 import { useMatchesApiFactory } from '../../matches/environment';
 import { useSeasons } from '../../matches/ui/useMatchContext';
 import { KNOWN_LEAGUES } from '../../../integrations/n01/leagueRegistry';
@@ -346,15 +346,11 @@ export default function AnalyticsPage({
     : team?.n01
       ? { team, binding: team.n01, players: store.teamPlayers, publicRoster: false }
       : null;
-  // 保存した比較条件: 同じリーグ・同じチーム (公開チームは基準季の ID、所属チームは連携の ID) のものだけ。
-  // チームの ID は季ごとなので、季が変わって ID が変わったら同じ名前のチームの保存を見つけ (季違いの通知を出す)。
-  const saved = target
-    ? (store.settings.analyticsCompare?.find(
-        (entry) =>
-          entry.leagueId === target.binding.leagueId &&
-          ((entry.teamId ?? '') === target.binding.lastTeamId || (!!entry.teamName && !!target.binding.lastTeamName && entry.teamName === target.binding.lastTeamName)),
-      ) ?? null)
-    : null;
+  // 保存した比較条件: 同じリーグでチーム ID が一致するもの。名前だけ一致する保存は、本人が確かめて選んだときだけ使う。
+  const picked = target ? pickSavedCompare(store.settings.analyticsCompare, target.binding.leagueId, target.binding.lastTeamId, target.binding.lastTeamName) : { saved: null, candidate: null };
+  const [acceptedCandidate, setAcceptedCandidate] = useState<number | null>(null);
+  const useCandidate = !!picked.candidate && acceptedCandidate === picked.candidate.savedAt;
+  const saved = picked.saved ?? (useCandidate ? picked.candidate : null);
   const setTarget = (next: AnalyticsTarget | undefined): void => store.updateSettings({ analytics: next });
 
   const bar = (
@@ -406,7 +402,17 @@ export default function AnalyticsPage({
           チームを選ぶと、そのチームの選手 (基準の季の登録選手) と、チーム内・ディビジョン内の比較を表示します。リーグ全体の比較はチームなしでも表示します。
         </p>
       ) : null}
-      <AnalyticsBody key={key} onNavigate={onNavigate} services={services} TeamView={TeamView} target={target} saved={saved} />
+      {picked.candidate && !useCandidate ? (
+        <div className="small-text notice info" data-testid="compare-candidate">
+          <span className="grow">
+            同じ名前のチーム「{picked.candidate.teamName}」の比較条件が保存されています (基準季 {picked.candidate.tournamentId}・チーム ID {picked.candidate.teamId ?? '不明'})。いまのチーム (ID {target.binding.lastTeamId || '未選択'}) とは別の保存のため、自動では復元していません。
+          </span>
+          <button type="button" className="btn small" onClick={() => setAcceptedCandidate(picked.candidate!.savedAt)}>
+            この保存を確かめて使う
+          </button>
+        </div>
+      ) : null}
+      <AnalyticsBody key={`${key}|${useCandidate ? 'candidate' : ''}`} onNavigate={onNavigate} services={services} TeamView={TeamView} target={target} saved={saved} />
     </>
   );
 }

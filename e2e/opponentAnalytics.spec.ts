@@ -104,3 +104,51 @@ test.describe('公開リーグの分析 (チーム未登録)', () => {
     expect(width).toBeLessThanOrEqual(1);
   });
 });
+
+test.describe('比較条件の復元: チーム ID の一致を同名より優先 (2026-11-30 の独立検証)', () => {
+  test('別シーズンの同名チームの保存が先にあっても、選択中のチーム ID の保存 (期間・種別・母集団・選手) を復元する', async ({ page }) => {
+    await pinFixtureClock(page);
+    await serveN01(page);
+    await serveAnalyticsExtras(page);
+    await page.goto('/');
+    await page.getByRole('group', { name: 'よく使われるリーグ' }).getByRole('button', { name: 'ATDO' }).click();
+    await tabBar(page).getByRole('button', { name: '分析', exact: true }).click();
+    await page.getByTestId('analytics-target').getByRole('group', { name: '分析するリーグ' }).getByRole('button', { name: 'ATDO' }).click();
+    await page.getByTestId('analytics-team-select').selectOption({ label: 'kalavinka' });
+    // 既定でない条件: 母集団「リーグ全体」と比較の選手 1 人。
+    await page.getByRole('group', { name: '比較する母集団' }).getByRole('button', { name: 'リーグ全体' }).click();
+    const compare = page.getByRole('combobox', { name: /比較する選手を追加/ });
+    await expect(compare.locator('option').nth(1)).toBeAttached({ timeout: 30_000 });
+    const name = (await compare.locator('option').nth(1).textContent()) ?? '';
+    await compare.selectOption({ index: 1 });
+    await page.getByTestId('save-compare').click();
+    await expect(page.getByTestId('save-compare-status')).toContainText('保存済み');
+    // 別シーズンの同名チーム (ID は別) の保存を、先頭に差し込む: 期間・種別・母集団・選手がすべて違う。
+    await page.evaluate(async () => {
+      const open = indexedDB.open('darts-league-order');
+      await new Promise<void>((resolve, reject) => {
+        open.onsuccess = () => {
+          const tx = open.result.transaction('settings', 'readwrite');
+          const store = tx.objectStore('settings');
+          const get = store.get('app');
+          get.onsuccess = () => {
+            const row = get.result as { analyticsCompare: Record<string, unknown>[] };
+            const mine = row.analyticsCompare[0];
+            const decoy = { ...mine, teamId: 'OLD1', tournamentId: 't_ABvC_1111', mode: 'last3', mainScope: 'singles', scopeKind: 'team', selected: null, compare: [], savedAt: 1 };
+            store.put({ ...row, analyticsCompare: [decoy, mine] });
+          };
+          tx.oncomplete = () => resolve();
+          tx.onerror = () => reject(tx.error);
+        };
+        open.onerror = () => reject(open.error);
+      });
+    });
+    await page.reload();
+    await tabBar(page).getByRole('button', { name: '分析', exact: true }).click();
+    await expect(page.getByTestId('compare-table')).toContainText(name, { timeout: 30_000 });
+    await expect(page.getByRole('group', { name: '集計期間' }).getByRole('button', { name: '今季' })).toHaveAttribute('aria-pressed', 'true');
+    await expect(page.getByRole('group', { name: '対象ゲーム種別' }).getByRole('button', { name: '01全体' })).toHaveAttribute('aria-pressed', 'true');
+    await expect(page.getByRole('group', { name: '比較する母集団' }).getByRole('button', { name: 'リーグ全体' })).toHaveAttribute('aria-pressed', 'true');
+    await expect(page.getByTestId('compare-candidate')).toHaveCount(0);
+  });
+});

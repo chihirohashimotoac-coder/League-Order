@@ -134,3 +134,15 @@ export function followStateOf(list: readonly FollowedPlayer[], name: string, ref
   if (entry.ref) return { state: entry.ref.season === ref.season && entry.ref.oid === ref.oid ? 'following' : 'ambiguous', entry };
   return { state: entry.team === null || teamName === null || entry.team === teamName ? 'following' : 'ambiguous', entry };
 }
+
+/**
+ * 分析を開いたときに使う比較条件: 同じリーグで、チーム ID が一致する保存 (同名の別の保存より優先)。
+ * 名前だけが一致する保存 (別のシーズンの同名チームなど) は使わず `candidate` として返す: 画面がシーズン・
+ * 所属を示し、本人が確かめてから使う。保存はどちらも消さない。
+ */
+export function pickSavedCompare(list: readonly SavedCompare[] | undefined, leagueId: string, teamId: string, teamName: string): { saved: SavedCompare | null; candidate: SavedCompare | null } {
+  const inLeague = (list ?? []).filter((entry) => entry.leagueId === leagueId);
+  const saved = inLeague.find((entry) => (entry.teamId ?? '') === teamId) ?? null;
+  const candidate = saved ? null : (inLeague.find((entry) => !!entry.teamName && !!teamName && entry.teamName === teamName) ?? null);
+  return { saved, candidate };
+}
