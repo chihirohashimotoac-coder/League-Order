@@ -106,6 +106,8 @@ function normalise(operation: string, params: Record<string, string>, body: unkn
     }
     b.tournament.lg_result = results as typeof b.tournament.lg_result;
     b.tournament.lg_setting = { ...(b.tournament.lg_setting ?? {}), point_w: 2, point_d: 1, point_l: 0, include_set: 1 };
+    // チーム戦のリーグ (n01 は team_games 1): 選手ごとのスタッツ (player_stats_list) を読む。
+    (b.tournament as Record<string, unknown>).team_games = 1;
     // Names for the games, as n01 leagues give them (the fixture has none): ガロン, ダブルス1 …
     const setting = b.tournament.lg_setting as { schedule?: SlotLike[]; game_setting?: { schedule?: SlotLike[] }[] };
     nameSlots(setting.schedule);
@@ -143,6 +145,37 @@ function nameSlots(slots: SlotLike[] | undefined): void {
     count.set(slot.num_part, n);
     slot.subTitle = slot.num_part >= 4 ? 'ガロン' : slot.num_part === 3 ? (n > 1 ? `トリオス${n}` : 'トリオス') : `${slot.num_part === 2 ? 'ダブルス' : 'シングルス'}${n}`;
   }
+}
+
+/**
+ * 選手・チームのスタッツ: フィクスチャは古い形 (配列・oid なし) なので、n01 の今の形 (oid をキーにした
+ * オブジェクト、チームは tpid ごとの合計) にして答える (E2E の analyticsServer と同じ変換)。
+ */
+const STAT_SUMS = ['score', 'darts', 'leg', 'winLeg', 'f9Score', 'f9Darts', 'ton00', 'ton40', 'ton70', 'ton80'] as const;
+function demoStats(tdid: string, kind: string | undefined): unknown | undefined {
+  if (kind === 'player_high_in') return { result: 0, kind, stats: [] };
+  const rows = ((raw('tournament/stats', { tdid, kind: 'player_stats_list' }) as { player_stats_list?: Record<string, unknown>[] } | undefined)?.player_stats_list ?? []);
+  if (!rows.length) return undefined;
+  const roster = ((raw('team/player/list', { tdid }) as { list?: Record<string, unknown>[] } | undefined)?.list ?? []);
+  if (kind === 'player_stats_list') {
+    const stats: Record<string, Record<string, unknown>> = {};
+    for (const row of rows) {
+      const oid = roster.find((entry) => entry.opid === row.opid && entry.tpid === row.tpid)?.oid ?? `x_${String(row.opid ?? row.oname)}`;
+      stats[String(oid)] = row;
+    }
+    return { result: 0, kind, stats };
+  }
+  if (kind === 'stats_list') {
+    const teams: Record<string, Record<string, unknown>> = {};
+    for (const row of rows) {
+      const tpid = String(row.tpid ?? '');
+      if (!tpid) continue;
+      const acc = (teams[tpid] ??= { tpid, match: 2, winMatch: 1 });
+      for (const key of STAT_SUMS) acc[key] = Number(acc[key] ?? 0) + Number(row[key] ?? 0);
+    }
+    return { result: 0, kind, stats: teams };
+  }
+  return undefined;
 }
 
 function find(operation: string, params: Record<string, string>): unknown | undefined {
@@ -611,7 +644,21 @@ function respond(operation: string, params: Record<string, string>): unknown | u
     if (params.startTime__gte) return { result: 0, list: today };
     if (params.live === '1') return { result: 0, list: today.filter((row) => row.endMatch === 0) };
     const skip = Number(params.skip ?? 0);
-    return { result: 0, list: [...seasonRows(params.tdid), ...today].slice(skip, skip + Number(params.count ?? 100)) };
+    const rows = [...seasonRows(params.tdid), ...today];
+    if (params.order === 'desc') rows.sort((a, b) => Number(b.startTime) - Number(a.startTime));
+    return { result: 0, list: rows.slice(skip, skip + Number(params.count ?? 100)) };
+  }
+  // 選手ページの「直近の出場」: 1 チームのゲームを新しい順に (tmid にチームの ID を含む行)。
+  if (operation === 'match/list' && params.tdid && params.tmid__regex && params.fields) {
+    const today = LIVE && LIVE.tdid === params.tdid ? todayRows() : [];
+    const rows = [...seasonRows(params.tdid), ...today].filter((row) => String(row.tmid ?? '').includes(params.tmid__regex));
+    rows.sort((a, b) => (params.order === 'desc' ? -1 : 1) * (Number(a.startTime) - Number(b.startTime)));
+    const skip = Number(params.skip ?? 0);
+    return { result: 0, list: rows.slice(skip, skip + Number(params.count ?? 100)) };
+  }
+  if (operation === 'tournament/stats' && params.tdid) {
+    const stats = demoStats(params.tdid, params.kind);
+    if (stats !== undefined) return stats;
   }
   if (operation === 'tournament/standings') return standings(params.tdid);
   if (operation === 'match/get') return gameDetail(params.mid);
@@ -658,13 +705,38 @@ function respond(operation: string, params: Record<string, string>): unknown | u
   return find(operation, params);
 }
 
+/**
+ * 同じ名前の別の選手 (選手ページの「同名候補」の確認用): デモの季で、スピンコブラの最初の選手を
+ * kalavinka の最初の選手と同じ名前にする。ID (oid・opid) はそのまま (別人のまま)。
+ */
+const TWIN = (() => {
+  const roster = (raw('team/player/list', { tdid: DEMO_TDID }) as { list?: { oid: string; opid: string; tpid: string; oname: string }[] } | undefined)?.list ?? [];
+  const original = roster.find((row) => row.tpid === 'GpiQ');
+  const twin = roster.find((row) => row.tpid === '68wv');
+  return original && twin ? { oid: twin.oid, opid: twin.opid, tpid: twin.tpid, name: original.oname } : null;
+})();
+
+function withTwin<T>(body: T): T {
+  if (!TWIN) return body;
+  const walk = (value: unknown): void => {
+    if (Array.isArray(value)) value.forEach(walk);
+    else if (value && typeof value === 'object') {
+      const row = value as Record<string, unknown>;
+      if ('oname' in row && (row.oid === TWIN.oid || (row.opid === TWIN.opid && (row.tpid === undefined || row.tpid === TWIN.tpid)))) row.oname = TWIN.name;
+      Object.values(row).forEach(walk);
+    }
+  };
+  walk(body);
+  return body;
+}
+
 async function answer(operation: string, params: Record<string, string>): Promise<unknown> {
   // A little latency, so loading states are visible as they are on a phone.
   await new Promise((resolve) => setTimeout(resolve, 120));
   const body = respond(operation, params);
   if (body === undefined) throw new N01Error('notFound', 'n01 にデータが見つかりませんでした。', operation, 404);
   if (body === UNAVAILABLE) return UNAVAILABLE;
-  return structuredClone(body);
+  return params.tdid === DEMO_TDID || operation === 'match/list' || operation === 'match/get' ? withTwin(structuredClone(body)) : structuredClone(body);
 }
 
 /**
@@ -689,7 +761,7 @@ export function installDemoN01(base: string): void {
   };
   const banner = document.createElement('div');
   banner.setAttribute('role', 'note');
-  banner.textContent = `レビュー用プレビュー (commit ${__PREVIEW_COMMIT__}): n01 には接続せず、架空の模擬データを表示しています (ライブは自動で進む模擬試合。ATDO の本日の開始前カード: ${Object.values(PRE_TITLE).join('・')})。`;
+  banner.textContent = `レビュー用プレビュー (commit ${__PREVIEW_COMMIT__}): n01 には接続せず、架空の模擬データを表示しています (ライブは自動で進む模擬試合。ATDO の本日の開始前カード: ${Object.values(PRE_TITLE).join('・')}。${TWIN ? `同名候補の確認用に、スピンコブラの 1 人を「${TWIN.name}」と同じ名前にしています` : ''})。`;
   banner.style.cssText = 'position:sticky;top:0;z-index:50;padding:6px 16px;font-size:12px;background:#172026;color:#fff;text-align:center';
   document.body.prepend(banner);
 }
