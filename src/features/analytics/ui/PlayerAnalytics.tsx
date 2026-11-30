@@ -41,6 +41,8 @@ export interface CompareState {
   selected: string | null;
   compare: { key: string; name: string }[];
   scopeKind: ScopeKind;
+  /** 保存した条件を再現できず、選び直し待ち (この間は保存させない)。 */
+  blocked?: boolean;
 }
 
 export function PlayerAnalytics({
@@ -206,9 +208,9 @@ export function PlayerAnalytics({
   const [restoring, setRestoring] = useState(!!initialCompare);
   const savedScopeMissing = !!initialCompare && scopeKind === initialCompare.scopeKind && !available.includes(initialCompare.scopeKind);
   const holdCompare = restoring && (unresolved.length > 0 || savedSelectedMissing || savedScopeMissing);
-  const compareKey = `${selectedKey ?? ''}|${compare.join(',')}|${activeScope}`;
+  const compareKey = `${selectedKey ?? ''}|${compare.join(',')}|${activeScope}|${holdCompare}`;
   useEffect(() => {
-    onCompareState?.({ selected: selectedKey, compare: compare.map((key) => ({ key, name: byKey.get(key)?.name ?? savedNames.get(key) ?? '' })), scopeKind: activeScope });
+    onCompareState?.({ selected: selectedKey, compare: compare.map((key) => ({ key, name: byKey.get(key)?.name ?? savedNames.get(key) ?? '' })), scopeKind: activeScope, blocked: holdCompare });
     // compareKey が変わったときだけ (byKey の作り直しでは送らない)。
   }, [compareKey]);
   const compareSelectId = useId();

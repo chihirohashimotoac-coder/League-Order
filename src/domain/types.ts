@@ -1000,7 +1000,7 @@ export interface AppSettings {
   me?: SavedSelf;
   /** 分析で明示した閲覧対象 (公開リーグ・チーム)。アクティブチーム・オーダー設定とは独立。Absent = 所属チーム。 */
   analytics?: AnalyticsTarget;
-  /** 保存した比較条件 (リーグごとに 1 件)。 */
+  /** 保存した比較条件 (リーグ・チームごとに 1 件)。 */
   analyticsCompare?: SavedCompare[];
 }
 

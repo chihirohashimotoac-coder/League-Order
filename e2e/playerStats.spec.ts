@@ -89,7 +89,7 @@ test.describe('選手ページ', () => {
     await expect(stats).toContainText('(120 本)');
     await expect(stats).toContainText('7/10 Leg');
     // 直近: 本人の出場した終了ゲームのうち最新 (c001 のシングルス1)。進行中の c003 ダブルスは数えない。
-    await expect(page.getByTestId('player-latest')).toContainText('vs BBBB');
+    await expect(page.getByTestId('player-latest')).toContainText('vs Bulls');
     await expect(page.getByTestId('player-latest')).toContainText('シングルス');
     await expect(page.getByTestId('latest-state')).toContainText('新しい順に確認した最新');
     await expect(page.getByTestId('player-history').getByTestId('player-appearance')).toHaveCount(4);

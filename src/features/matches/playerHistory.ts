@@ -67,7 +67,7 @@ function appearanceOf(season: SeasonDocument, game: GameRow, oid: string): { app
       matchType: game.matchType,
       kind,
       side,
-      opponent: game.sides[1 - side].name,
+      opponent: season.teams.get(game.sides[1 - side].teamId) ?? game.sides[1 - side].name,
       result: winner === null ? null : winner === side ? 'win' : 'loss',
       legs,
       singlesAverage: singles && own.darts && own.score !== null ? (own.score / own.darts) * 3 : null,
@@ -115,12 +115,15 @@ export function playerHistory(
     if (sources.season.truncated) reasons.push('シーズン一覧は古い順の上限までしか読めていません。より新しい出場がある可能性があります。');
     if (sources.season.unsure) reasons.push('シーズン一覧のページの境目が同じ開始時刻でした。');
     if (sources.season.unreadable) reasons.push(`シーズン一覧に読めない行が ${sources.season.unreadable} 件ありました。`);
-  } else if (latest?.startTime !== null && latest) {
-    const oldestRead = Math.min(...newest.games.map((game) => game.startTime ?? Infinity));
-    // 上限で止まっても、最新の出場が読んだ範囲の内側 (最後に読んだ行より新しい) なら、それより新しい行は全部読んでいる。
-    if (newest.truncated && !(latest.startTime > oldestRead)) reasons.push('一覧の上限まで読みましたが、本人の出場はその範囲より前でした。より新しい出場を確認しきれていません。');
+  } else {
+    if (latest && latest.startTime !== null) {
+      const oldestRead = Math.min(...newest.games.map((game) => game.startTime ?? Infinity));
+      // 上限で止まっても、最新の出場が読んだ範囲の内側 (最後に読んだ行より新しい) なら、それより新しい行は全部読んでいる。
+      if (newest.truncated && !(latest.startTime > oldestRead)) reasons.push('一覧の上限まで読みましたが、本人の出場はその範囲より前でした。より新しい出場を確認しきれていません。');
+    } else if (newest.truncated) reasons.push('一覧の上限まで読みましたが、本人の出場は見つかりませんでした。');
+    // 出場が見つかったかどうかに関係なく、取りこぼしの可能性は理由に出す。
     if (newest.unsure) reasons.push('ページの境目が同じ開始時刻で、その時刻のゲームを取りこぼした可能性があります。');
-  } else if (newest.truncated) reasons.push('一覧の上限まで読みましたが、本人の出場は見つかりませんでした。');
+  }
   if (newest !== null && newest !== 'failed' && newest.failedAfter) reasons.push(`一覧の途中のページを取得できませんでした (${newest.failedAfter})。それより古い出場は確認できていません。`);
   if (newest !== null && newest !== 'failed' && newest.unreadable > 0) reasons.push(`読めない行が ${newest.unreadable} 件ありました。`);
   if (appearances.length > dated.length) reasons.push(`開始時刻のないゲームが ${appearances.length - dated.length} 件あり、日付順には並べられません (履歴の最後に表示)。`);

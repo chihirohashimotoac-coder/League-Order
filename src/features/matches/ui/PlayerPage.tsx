@@ -137,7 +137,14 @@ export function PlayerPage({
   if (!found) {
     // 照合中 / 確認できない (取得失敗・一部だけ) / 見つからない (すべて読めて、どこにもない) を分ける。
     const checking = stats.kind === 'loading' || rosterState === 'loading' || newest === null;
-    const incomplete = stats.kind === 'error' || rosterState === 'error' || newest === 'failed' || (newest !== null && newest.truncated) || data.truncated;
+    const incomplete =
+      stats.kind === 'error' ||
+      rosterState === 'error' ||
+      newest === 'failed' ||
+      (newest !== null && (newest.truncated || newest.unsure || newest.unreadable > 0)) ||
+      data.truncated ||
+      !!data.unsureGames ||
+      data.unreadableGames > 0;
     return (
       <div className="player-page" data-testid="player-page">
         <BackButton onBack={onBack} />

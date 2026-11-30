@@ -82,6 +82,7 @@ function AnalyticsBody({
   const [mainScope, setMainScope] = useState<MainScope>(restore?.mainScope ?? 'all01');
   const [othersPart, setOthersPart] = useState<OthersPart>((restore?.othersPart as OthersPart | undefined) ?? 'others');
   const compareState = useRef<CompareState | null>(null);
+  const [compareBlocked, setCompareBlocked] = useState(false);
   const [savedAt, setSavedAt] = useState<number | null>(saved?.savedAt ?? null);
   const scope = effectiveScope(mainScope, othersPart);
   const [focusSummary, setFocusSummaryState] = useState<FocusSummary | null>(null);
@@ -228,6 +229,7 @@ function AnalyticsBody({
               initialCompare={restore ? { selected: restore.selected, compare: restore.compare, scopeKind: restore.scopeKind } : undefined}
               onCompareState={(next) => {
                 compareState.current = next;
+                setCompareBlocked(!!next.blocked);
               }}
             />
           ) : TeamView ? (
@@ -242,7 +244,8 @@ function AnalyticsBody({
                 type="button"
                 className="btn small"
                 data-testid="save-compare"
-                disabled={loading}
+                disabled={loading || compareBlocked}
+                title={compareBlocked ? '保存した条件を再現できていないため、選び直すまで保存できません' : undefined}
                 onClick={() => {
                   const now = Date.now();
                   const current = compareState.current;
@@ -258,7 +261,8 @@ function AnalyticsBody({
                     compare: current?.compare ?? [],
                     savedAt: now,
                   };
-                  const others = (store.settings.analyticsCompare ?? []).filter((held) => held.leagueId !== binding.leagueId);
+                  // 同じリーグ・同じチームの条件だけを置き換える (別のチームの保存は残す)。
+                  const others = (store.settings.analyticsCompare ?? []).filter((held) => !(held.leagueId === binding.leagueId && (held.teamId ?? '') === binding.lastTeamId));
                   store.updateSettings({ analyticsCompare: [entry, ...others].slice(0, MAX_SAVED_COMPARES) });
                   setSavedAt(now);
                 }}
@@ -343,7 +347,14 @@ export default function AnalyticsPage({
       ? { team, binding: team.n01, players: store.teamPlayers, publicRoster: false }
       : null;
   // 保存した比較条件: 同じリーグ・同じチーム (公開チームは基準季の ID、所属チームは連携の ID) のものだけ。
-  const saved = target ? (store.settings.analyticsCompare?.find((entry) => entry.leagueId === target.binding.leagueId && (entry.teamId ?? '') === target.binding.lastTeamId) ?? null) : null;
+  // チームの ID は季ごとなので、季が変わって ID が変わったら同じ名前のチームの保存を見つけ (季違いの通知を出す)。
+  const saved = target
+    ? (store.settings.analyticsCompare?.find(
+        (entry) =>
+          entry.leagueId === target.binding.leagueId &&
+          ((entry.teamId ?? '') === target.binding.lastTeamId || (!!entry.teamName && !!target.binding.lastTeamName && entry.teamName === target.binding.lastTeamName)),
+      ) ?? null)
+    : null;
   const setTarget = (next: AnalyticsTarget | undefined): void => store.updateSettings({ analytics: next });
 
   const bar = (

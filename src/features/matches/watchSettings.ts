@@ -81,7 +81,7 @@ const MODES = new Set(['current', 'last3', 'last12', 'specified']);
 const SCOPES = new Set(['all01', 'singles', 'doubles', 'others']);
 const RANGES = new Set(['team', 'division', 'league']);
 const PARTS = new Set(['others', 'trios', 'gallon', 'team']);
-/** 保存する比較条件の上限 (リーグごとに 1 件)。 */
+/** 保存する比較条件の上限 (リーグ・チームごとに 1 件)。 */
 export const MAX_SAVED_COMPARES = 20;
 
 export function parseSavedCompares(value: unknown): SavedCompare[] {
@@ -90,7 +90,10 @@ export function parseSavedCompares(value: unknown): SavedCompare[] {
   for (const entry of value) {
     if (typeof entry !== 'object' || entry === null) continue;
     const row = entry as Record<string, unknown>;
-    if (typeof row.leagueId !== 'string' || !LEAGUE.test(row.leagueId) || out.some((held) => held.leagueId === row.leagueId)) continue;
+    if (typeof row.leagueId !== 'string' || !LEAGUE.test(row.leagueId)) continue;
+    // リーグ・チームごとに 1 件。
+    const teamKey = typeof row.teamId === 'string' && ID.test(row.teamId) ? row.teamId : '';
+    if (out.some((held) => held.leagueId === row.leagueId && (held.teamId ?? '') === teamKey)) continue;
     if (typeof row.tournamentId !== 'string' || !TOURNAMENT.test(row.tournamentId)) continue;
     if (!MODES.has(row.mode as string) || !SCOPES.has(row.mainScope as string) || !RANGES.has(row.scopeKind as string)) continue;
     const key = (v: unknown): string | null => (typeof v === 'string' && v.length > 0 && v.length <= 200 ? v : null);

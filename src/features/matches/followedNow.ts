@@ -15,6 +15,8 @@ import type { PlayerRef } from '../../domain/types';
  */
 export function isFollowedMember(name: string, oid: string | null, season: string | null, followed: ReadonlySet<string>, refs?: ReadonlyMap<string, PlayerRef>): boolean {
   const key = name.trim();
+  // 同じシーズンで ID が一致すれば、表記が違っても (改名・表記ゆれ) 本人。
+  if (oid && season && refs) for (const ref of refs.values()) if (ref.season === season && ref.oid === oid) return true;
   if (!followed.has(key)) return false;
   const ref = refs?.get(key);
   if (ref && oid && season === ref.season) return oid === ref.oid;

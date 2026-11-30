@@ -78,7 +78,7 @@ describe('teamGamesNewest + playerHistory', () => {
   it('ダブルスは種別・勝敗だけ (チーム側の得点を個人の平均にしない)。シングルス 01 は本人の平均', () => {
     const doubles = gameRow('c009', 'AAAA', 'BBBB', 'db01', [side('AAAA', [['a1', 'A1'], ['a2', 'A2']], 1, 900, 51), side('BBBB', [['b1', 'B1'], ['b2', 'B2']], 2, 1002, 48)], { start: 1_800_000_900, mid: 'd9' });
     const history = playerHistory(season, 'a1', { season: { games: rows([doubles, sg(1, 1_800_000_000)]), truncated: false }, newest: { games: [], truncated: false, unreadable: 0, unsure: false } });
-    expect(history.appearances[0]).toMatchObject({ mid: 'd9', kind: 'DOUBLES', result: 'loss', singlesAverage: null, opponent: 'BBBB' });
+    expect(history.appearances[0]).toMatchObject({ mid: 'd9', kind: 'DOUBLES', result: 'loss', singlesAverage: null, opponent: 'Bulls' });
     expect(history.appearances[1]).toMatchObject({ mid: 'g1', kind: 'SINGLES', result: 'win' });
     expect(history.appearances[1].singlesAverage).toBeCloseTo((1002 / 45) * 3);
     expect(history.state).toBe('confirmed');
@@ -129,4 +129,10 @@ describe('Codex 監査 (1 回目) の指摘', () => {
     expect(history.reasons.join()).toContain('新しい順の一覧を取得できませんでした');
     expect(history.reasons.join()).toContain('読めない行が 2 件');
   });
+});
+
+it('出場が 1 件も拾えなくても、同時刻の境目の不確かさは理由に出す (Codex 監査 2 回目)', () => {
+  const history = playerHistory(season, 'zz', { season: { games: [], truncated: false }, newest: { games: [], truncated: false, unreadable: 0, unsure: true } });
+  expect(history.state).toBe('partial');
+  expect(history.reasons.join()).toContain('同じ開始時刻');
 });

@@ -49,6 +49,8 @@ describe('分析の閲覧対象・比較条件 (analytics / analyticsCompare)', 
     expect(saved.compare).toHaveLength(3);
     expect(saved.compare[1]).toEqual({ key: 'p:3', name: '' });
     expect(parseSavedCompares([base, { ...base, mode: 'current' }])).toHaveLength(1);
+    // チームが違えば別の条件として両方残す。
+    expect(parseSavedCompares([{ ...base, teamId: 'tp1' }, { ...base, teamId: 'tp2' }])).toHaveLength(2);
     expect(parseSavedCompares([{ ...base, mode: 'forever' }])).toEqual([]);
     expect(parseSavedCompares([{ ...base, othersPart: 'nope' }])[0].othersPart).toBe('others');
   });
@@ -71,5 +73,14 @@ describe('注目の照合: ID 付きの登録 (Codex 監査 1 回目)', () => {
     expect(followedNamesIn(twin, names, refs)).toEqual([]);
     // 古い登録 (ID なし) は今まで通り名前で。
     expect(followedNamesIn(twin, names)).toEqual(['A1']);
+  });
+});
+
+describe('注目の照合: 同じシーズンの ID は名前の表記より優先 (Codex 監査 2 回目)', () => {
+  it('改名・表記ゆれでも、同じシーズンで ID が一致すれば注目', async () => {
+    const { isFollowedMember } = await import('./followedNow');
+    const refs = new Map([['A1', { league: 'lg_l3hI_3397', season: 't_ABvC_5234', oid: 'o1', team: null }]]);
+    expect(isFollowedMember('A-1', 'o1', 't_ABvC_5234', new Set(['A1']), refs)).toBe(true);
+    expect(isFollowedMember('A-1', 'o1', 't_other_1', new Set(['A1']), refs)).toBe(false);
   });
 });
