@@ -2,6 +2,7 @@ import { readFileSync } from 'node:fs';
 import { expect, test, type Page } from '@playwright/test';
 import { clickGenerate } from './ruleQuestions';
 import { tab } from './nav';
+import { whatsNewSeenState } from './whatsNewSeen';
 
 /**
  * Order lifecycle, versioning and season-commit safety (追加要件 §16).
@@ -326,7 +327,7 @@ test.describe('season commit safety (追加要件 §11-§13, §16)', () => {
 
     // Path B: a genuinely clean install (its own context, hence its own IndexedDB) with
     // the same final line-up, committed once.
-    const freshContext = await browser.newContext();
+    const freshContext = await browser.newContext({ storageState: whatsNewSeenState(test.info().project.use.baseURL!) });
     const fresh = await freshContext.newPage();
     await openApp(fresh);
     await generate(fresh);

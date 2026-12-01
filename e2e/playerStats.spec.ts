@@ -1,5 +1,6 @@
 import { expect, test, type Page } from '@playwright/test';
 import { pinFixtureClock } from './n01Server';
+import { whatsNewSeenState } from './whatsNewSeen';
 import { c001Rows, serveN01Canned, today } from './cannedN01';
 import { TDID, gameRow, list, side, tournamentDoc } from '../src/features/matches/testFixtures';
 
@@ -123,7 +124,7 @@ test.describe('選手ページ', () => {
     await openA1Page(page);
     const url = page.url();
     expect(url).toMatch(/#\/watch\?l=lg_l3hI_3397&t=t_Test_0001&p=a1&e=AAAA$/u);
-    const fresh = await browser.newContext({ serviceWorkers: 'block' });
+    const fresh = await browser.newContext({ serviceWorkers: 'block', storageState: whatsNewSeenState(test.info().project.use.baseURL!) });
     const other = await fresh.newPage();
     await pinFixtureClock(other);
     await serveN01Canned(other, undefined, sameName);

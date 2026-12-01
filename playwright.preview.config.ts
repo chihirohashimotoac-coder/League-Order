@@ -1,5 +1,6 @@
 import { existsSync } from 'node:fs';
 import { defineConfig, devices } from '@playwright/test';
+import { whatsNewSeenState } from './e2e/whatsNewSeen';
 
 /**
  * End-to-end checks of the non-production preview page (`npm run test:e2e:preview`,
@@ -24,6 +25,8 @@ export default defineConfig({
   reporter: [['list']],
   use: {
     baseURL: 'http://127.0.0.1:4180',
+    // 「今回のアップデート」は確認済みから始める (案内そのものは e2e/whatsNew.spec.ts)。
+    storageState: whatsNewSeenState('http://127.0.0.1:4180'),
     trace: 'retain-on-failure',
     launchOptions,
   },

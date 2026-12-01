@@ -66,6 +66,14 @@ n01 連携のテストはすべてフィクスチャ (ATDO / TDO / TDA 形のシ
 予測モデルと限界は `docs/PREDICTION_MODEL.md`、対戦相手最適化は `docs/OPPONENT_OPTIMIZER.md`、
 投順モデルは `docs/THROW_ORDER_MODEL.md`、格上対策案は `docs/UNDERDOG_PLAN.md` を参照してください。
 
+### 更新履歴と版番号
+
+利用者向けの変更を main に入れる PR では、次をそろえる (単体テストで一致を検査する)。
+
+1. `package.json` の `version` を上げる (`npm version <新しい版> --no-git-tag-version` で `package-lock.json` も更新)。アプリ内表示とビルドの版番号 (`__APP_VERSION__`) はここから入る。
+2. `src/data/changelog.ts` の先頭に、その PR の項目を足す (`prs`・日本時間のマージ日・`version`・利用者向けの説明 2〜5 項目)。テスト・CI・文書だけの PR は `internal: true` にし、版番号はその時点のまま。
+3. 起動した版の利用者向け項目 (`internal` でないもの) は、更新後の初回に「今回のアップデート」として 1 回だけ表示される。版を上げずに項目だけ足すと、すでにその版を確認した利用者には案内されない。
+
 ---
 
 ## アーキテクチャ

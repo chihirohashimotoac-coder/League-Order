@@ -29,12 +29,13 @@ import {
 } from './state/orderSession';
 import { BACK_TARGETS, PAGE_TITLES, TAB_FOR_PAGE, TABS, type Page } from './navigation';
 import { onUpdateAvailable } from './pwa';
-import { ConfirmDialog, EmptyState, STATE_META, StatusBadge, useToast } from './components/ui';
+import { ConfirmDialog, EmptyState, STATE_META, StatusBadge, useOtherDialogOpen, useToast } from './components/ui';
 import { Icon } from './components/icons';
 import { Breadcrumbs, MenuButton, MenuDrawer, TeamSwitchButton } from './components/AppNav';
 import { TeamManager } from './components/TeamManager';
 import { KineticText } from './components/motion';
-import { ChangelogSheet } from './components/ChangelogSheet';
+import { ChangelogSheet, WhatsNewSheet } from './components/ChangelogSheet';
+import { markWhatsNewSeen, pendingWhatsNew, readSeenVersion } from './components/whatsNew';
 import { HomePage, type WorkingOrderSummary } from './pages/HomePage';
 import { PlayersPage } from './pages/PlayersPage';
 import { PairsPage } from './pages/PairsPage';
@@ -106,6 +107,15 @@ export function App(): React.JSX.Element {
   /** A format to open in the editor when FORMAT opens (the first-run "自分の構成を作る"). */
   const [formatToEdit, setFormatToEdit] = useState<string | null>(null);
   const [showChangelog, setShowChangelog] = useState(false);
+  /** 起動中の版の「今回のアップデート」(未確認のときだけ。閉じたら空)。 */
+  const [whatsNew, setWhatsNew] = useState(() => pendingWhatsNew(__APP_VERSION__, readSeenVersion()));
+  const otherDialogOpen = useOtherDialogOpen();
+  const closeWhatsNew = useCallback((thenHistory: boolean) => {
+    markWhatsNewSeen(__APP_VERSION__);
+    setWhatsNew([]);
+    // 案内を閉じてから、既存の更新履歴を開く (モーダルを重ねない)。
+    if (thenHistory) setShowChangelog(true);
+  }, []);
   /**
    * Set while ORDER SETUP is open for a new order from HOME's one button: the page then holds
    * conditions of its own (the next match, or a match set by hand) and leaves the working copy
@@ -628,6 +638,11 @@ export function App(): React.JSX.Element {
     toast.show(result.message, result.ok ? 'ok' : 'error');
   }, [record, store, toast]);
 
+  const whatsNewSheet =
+    whatsNew.length > 0 ? (
+      <WhatsNewSheet version={__APP_VERSION__} entries={whatsNew} onClose={() => closeWhatsNew(false)} onShowHistory={() => closeWhatsNew(true)} />
+    ) : null;
+
   if (!store.ready) {
     return (
       <div className="app">
@@ -700,6 +715,7 @@ export function App(): React.JSX.Element {
         </main>
         <TabBar active={TAB_FOR_PAGE[viewerPage] ?? viewerPage} onSelect={setPage} />
         {showChangelog ? <ChangelogSheet onClose={() => setShowChangelog(false)} /> : null}
+        {otherDialogOpen ? null : whatsNewSheet}
         {/* ハリマル (装飾。足場のある画面だけ・操作や読み上げには関与しない) */}
         <HarimaruLayer page={viewerPage} />
       </div>
@@ -924,6 +940,9 @@ export function App(): React.JSX.Element {
       {showChangelog ? <ChangelogSheet onClose={() => setShowChangelog(false)} /> : null}
 
       {teamManagerOpen ? <TeamManager hasUnsavedWork={unsaved} onClose={() => setTeamManagerOpen(false)} /> : null}
+
+      {/* ほかのダイアログ (どの画面のシートも) が開いている間は出さず、閉じてから案内する。 */}
+      {otherDialogOpen ? null : whatsNewSheet}
 
       {confirmDiscard ? (
         <ConfirmDialog

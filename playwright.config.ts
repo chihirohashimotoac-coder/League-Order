@@ -1,5 +1,6 @@
 import { existsSync } from 'node:fs';
 import { defineConfig, devices } from '@playwright/test';
+import { whatsNewSeenState } from './e2e/whatsNewSeen';
 
 /**
  * The container ships a pre-installed Chromium that may be a different build number to
@@ -31,6 +32,8 @@ export default defineConfig({
   reporter: process.env.CI ? [['list'], ['html', { open: 'never' }]] : [['list']],
   use: {
     baseURL: 'http://127.0.0.1:4173',
+    // 「今回のアップデート」は確認済みから始める (案内そのものは e2e/whatsNew.spec.ts)。
+    storageState: whatsNewSeenState('http://127.0.0.1:4173'),
     trace: 'retain-on-failure',
     launchOptions,
   },

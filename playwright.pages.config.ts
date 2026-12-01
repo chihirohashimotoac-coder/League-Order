@@ -1,4 +1,5 @@
 import { defineConfig, devices } from '@playwright/test';
+import { whatsNewSeenState } from './e2e/whatsNewSeen';
 
 /**
  * Smoke test of the PUBLISHED site (GitHub Pages) against the REAL n01 API, in a real
@@ -21,6 +22,8 @@ export default defineConfig({
   outputDir: 'smoke-results',
   use: {
     baseURL: PAGES_URL,
+    // 「今回のアップデート」は出さない。公開中の版はチェックアウトの版より新しいことがあるので、十分に新しい版を確認済みにする。
+    storageState: whatsNewSeenState(PAGES_URL, '9999.0.0'),
     trace: 'retain-on-failure',
     launchOptions: { args: ['--no-sandbox', '--disable-dev-shm-usage'] },
   },

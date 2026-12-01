@@ -2,14 +2,22 @@
 export interface ChangelogEntry {
   /** Stable key, e.g. "pr-17". */
   id: string;
-  /** Date of the change (YYYY-MM-DD, Japan time). */
+  /**
+   * main に入った PR の番号。統合ブランチ経由の変更は main に入った統合 PR の番号。
+   * 同じ変更を補った PR (更新履歴の追記など) があれば併記する。
+   */
+  prs: number[];
+  /** main へのマージ日 (YYYY-MM-DD、日本時間)。 */
   date: string;
   /** Short heading shown to users. */
   title: string;
   /** User-facing summary of what changed (2–5 items). */
   items: string[];
-  /** Semantic version, only for changes released under a version number. */
-  version?: string;
+  /**
+   * その時点のアプリの版番号 (マージ時の main の package.json)。同じ版で入った PR は同じ値。
+   * この版の利用者向けの項目 (internal でないもの) が、更新後の初回の「今回のアップデート」に出る。
+   */
+  version: string;
   /** True for changes that leave the app's behaviour as it was (tests, docs, tooling). */
   internal?: boolean;
 }
@@ -17,12 +25,236 @@ export interface ChangelogEntry {
 /**
  * App update history, newest first, one entry per merged pull request.
  *
- * Only changes released under a version number carry `version`; earlier ones are listed by
- * content alone. When adding a release: prepend an entry here and bump package.json.
+ * 利用者向けの変更を入れるとき: package.json の version を上げ、その版の項目を先頭に足す
+ * (手順は README の「更新履歴と版番号」)。
  */
 export const CHANGELOG: ChangelogEntry[] = [
   {
+    id: 'pr-74',
+    prs: [74],
+    version: '1.14.0',
+    date: '2026-12-02',
+    title: 'アップデート後の初回に「今回のアップデート」を案内',
+    items: [
+      '新しいバージョンに更新して最初に開いたとき、そのバージョンの主な変更を「今回のアップデート」でお知らせします。閉じると、同じバージョンでは再び表示しません',
+      '「今回のアップデート」の「更新履歴を見る」から、これまでの変更をすべて確認できます',
+      '更新履歴の各項目に、変更の番号（PR 番号）と、その時点のアプリのバージョンを表示します',
+      '11月17日以降の変更（ハリマル、表示テーマ、観戦・選手ページの改善など）を更新履歴に追加しました',
+    ],
+  },
+  {
+    id: 'pr-73',
+    prs: [73],
+    version: '1.13.0',
+    date: '2026-12-01',
+    title: '観戦 n01オンライン: Light League の対戦を表示し、「Light League」で絞り込み',
+    items: [
+      '「n01オンライン」の一覧に、公開配信中の Light League の対戦を通常の試合と同じ一覧で表示します。対戦ごとに 1 枚のカードで、両チーム名と進行中のゲーム名を表示します',
+      '検索欄のそばの「Light League」ボタンで、一覧と注目選手の欄を Light League の対戦だけに絞り込めます',
+      'セット戦は対戦ごとに 1 枚のカードにまとめ、更新が止まったまま残っている古い対戦は一覧に出しません',
+    ],
+  },
+  {
+    id: 'pr-72',
+    prs: [72],
+    version: '1.13.0',
+    date: '2026-12-01',
+    title: 'ハリマルの観戦の反応のテストを安定化',
+    internal: true,
+    items: [
+      'アプリの動作に変更はありません',
+      'ハリマルの観戦の反応を確かめる自動テストの乱数を固定し、結果が安定するようにしました',
+    ],
+  },
+  {
+    id: 'pr-71',
+    prs: [71],
+    version: '1.13.0',
+    date: '2026-12-01',
+    title: '本番公開の確認テストの修正',
+    internal: true,
+    items: [
+      'アプリの動作に変更はありません',
+      '相手のチーム詳細を閉じてからオーダー画面へ移るよう自動テストを直し、止まっていた本番公開を再開しました',
+    ],
+  },
+  {
+    id: 'pr-70',
+    prs: [70],
+    version: '1.13.0',
+    date: '2026-12-01',
+    title: '選手の成績・選手ページ・次戦の相手・公開リーグの分析をつなぐ',
+    items: [
+      'はじめての画面の先頭に「選手の成績を見る」を置き、リーグを選んで選手名を検索できます（チームの登録は不要）',
+      '選手カードから選手ページを開き、今季の成績・直近の出場・推移と履歴を確認できます。「自分として保存」・注目選手・リンクの共有にも対応しました',
+      '登録チームの次戦カードの「相手を見る」から、相手選手の調査と比較へ進めます。分析では、チームを登録していなくても公開リーグ・シーズン・チームを選べ、比較条件を保存できます',
+      '選手ページの Leg 勝率は 01 のゲームだけで数え、確定できないときは「—」と理由を表示します',
+    ],
+  },
+  {
+    id: 'pr-69',
+    prs: [69],
+    version: '1.13.0',
+    date: '2026-11-29',
+    title: 'ハリマル: PC での登場・段の移動とスクロール時の動きを自然に',
+    items: [
+      'PC の画面では、ハリマルが左右の端から現れ、見えているカードなどの足場を移りながら画面を歩きます',
+      '同じ段の間を短い間隔で行き来することを減らしました',
+      'スクロールしても足場に接地したまま追従し、動きを続けられないときは自然にフェードして消えます',
+    ],
+  },
+  {
+    id: 'pr-68',
+    prs: [68],
+    version: '1.13.0',
+    date: '2026-11-27',
+    title: '観戦: 開始前のゲームのオーダー表示と、ゲーム切り替えの 1 行表示',
+    items: [
+      'n01 でオーダーが確定・公開されているゲームは、開始前でも対戦する選手を確認できます（開始待ちのゲームは「VS」と表示）',
+      '対戦全体のオーダー一覧をその場で開閉でき、行を選ぶとそのゲームを開きます。これまでの「このあとの出場予定」はこの一覧にまとめました',
+      '本日の開始前の対戦カードも表示し、見ているゲームが始まると自動でライブ表示に切り替わります',
+      'ゲームの切り替えは、7 ゲームまでなら 1 行に均等に並べます',
+    ],
+  },
+  {
+    id: 'pr-67',
+    prs: [67],
+    version: '1.13.0',
+    date: '2026-11-27',
+    title: 'ハリマル: 画面の端からの登場と、カード・ボタンの上を使った移動',
+    items: [
+      'ハリマルが画面の左右の端から登場し、カード・ボタン・下部メニュー・固定の操作バーの上辺や側面を使って移動します',
+      '同じ文字を長く隠し続けないよう、しばらくすると文字を隠さない位置へ移ります',
+      '操作している間は眠らず、観戦のリアクションは画面に収まる位置で表示します',
+    ],
+  },
+  {
+    id: 'pr-66',
+    prs: [66],
+    version: '1.13.0',
+    date: '2026-11-26',
+    title: 'ハリマルの表示テストを安定化',
+    internal: true,
+    items: [
+      'アプリの動作に変更はありません',
+      'ホームにハリマルが 1 体だけ現れることを確かめる自動テストの乱数と時計を固定しました',
+    ],
+  },
+  {
+    id: 'pr-65',
+    prs: [65],
+    version: '1.13.0',
+    date: '2026-11-26',
+    title: 'ハリマルの横スクロール修正の記録を文書に追加',
+    internal: true,
+    items: [
+      'アプリの動作に変更はありません',
+      '横スクロールの修正（PR #64）と本番反映の記録を開発用の文書に追加しました',
+    ],
+  },
+  {
+    id: 'pr-64',
+    prs: [64],
+    version: '1.13.0',
+    date: '2026-11-26',
+    title: 'ハリマルが原因の横スクロールを修正',
+    items: [
+      '画面の幅を狭めた直後に、隠れているハリマルが右端からはみ出して横スクロールが出ることがある不具合を修正しました',
+      'ハリマルの動きと、ほかの画面の動作は変わりません',
+    ],
+  },
+  {
+    id: 'pr-63',
+    prs: [63],
+    version: '1.13.0',
+    date: '2026-11-25',
+    title: 'ハリマルの本番反映の記録を文書に追加',
+    internal: true,
+    items: [
+      'アプリの動作に変更はありません',
+      'ハリマルの本番反映と監査での修正の記録を開発用の文書に追加しました',
+    ],
+  },
+  {
+    id: 'pr-62',
+    prs: [62],
+    version: '1.13.0',
+    date: '2026-11-25',
+    title: 'ハリマルが登場',
+    items: [
+      'ホームなどの画面に小さなキャラクター「ハリマル」が現れ、待機・歩行・睡眠や気まぐれな動きをします。触れると反応します',
+      '観戦中は、試合の動き（180 など）に合わせてリアクションします。n01 への通信は増えません',
+      '設定の「ハリマル」で表示する・しないを切り替えられます（この端末だけに保存）。端末の「動きを減らす」設定がオンのときは表示しません',
+      'ハリマルは見た目だけの機能で、オーダーの生成・保存・n01 連携の動作は変わりません',
+    ],
+  },
+  {
+    id: 'pr-57',
+    prs: [57],
+    version: '1.13.0',
+    date: '2026-11-18',
+    title: '表示テーマを 3 種類から選べるように、デザインを仕上げ',
+    items: [
+      '設定の「表示テーマ」で、マッチシート（既定）・スタジアム（ダーク）・クリーン（白基調）を選べます。選んだテーマはこの端末にだけ保存します',
+      'ホームの数値の並び、検索欄の高さ、観戦のタブや順位表の文字の欠け・折り返しなど、見つけやすさ・読みやすさを整えました',
+      'PC の日程・結果では、1 節の対戦カードを 2 列に並べて表示します',
+    ],
+  },
+  {
+    id: 'pr-56',
+    prs: [56],
+    version: '1.13.0',
+    date: '2026-11-18',
+    title: '次戦のオーダー作成をオーダー設定画面にまとめる',
+    items: [
+      'ホームの「次戦のオーダーを作る」から、オーダー設定画面へ直接移ります。n01 の取得・参加者と詳細条件の編集・生成をその画面で行えます',
+      'n01 の取得状況（進み具合・前回のデータ・再試行）を画面上部に表示し、取得が終わるまでは生成しないようにしました',
+      '「別の試合を作る」では、次戦の相手データを使わずに手動で条件を設定できます',
+      '生成すると保存していない作業が失われるときは、これまでどおり確認します',
+    ],
+  },
+  {
+    id: 'pr-55',
+    prs: [55],
+    version: '1.13.0',
+    date: '2026-11-18',
+    title: '観戦: n01オンライン・n01トーナメント・n01リーグの 3 つの一覧',
+    items: [
+      '観戦の「いま n01 で進行中」を、n01 の公式メニューと同じ順の「n01オンライン」「n01トーナメント」「n01リーグ」の 3 つの一覧に置き換えました',
+      '一覧は続きを読み込め、読み込み済みの件数を表示します。取得の失敗・0 件・検索結果なしは、それぞれ分けて表示します',
+      '注目選手を登録しているときは「★ 注目選手の試合」から、注目選手が出場中の試合を開けます',
+      '以前の一覧の共有リンクも、これまでどおり開けます',
+    ],
+  },
+  {
+    id: 'pr-54',
+    prs: [54],
+    version: '1.13.0',
+    date: '2026-11-18',
+    title: '観戦: 01 の得点を 3 段階の色で表示し、終了した Leg・Set を読みやすく',
+    items: [
+      '01 のスコア表で、100〜139・140〜179・180 の得点を 3 段階の色で表示します',
+      '終了した Leg・Set のスコア表を、列ごとの背景と文字の大きさで読みやすくしました',
+      'Leg の選択に勝者名と本数を表示し、ブル決着・引き分け・勝者不明・未実施を区別します',
+      'ゲームの統計を「Leg 勝数と平均」「得点の内訳」「上がり・Best Leg・Break」に分けて表示します',
+    ],
+  },
+  {
+    id: 'pr-53',
+    prs: [53],
+    version: '1.13.0',
+    date: '2026-11-17',
+    title: '更新履歴に観戦機能の改善を追記',
+    internal: true,
+    items: [
+      'アプリの動作に変更はありません',
+      '更新履歴に、観戦画面の統一（PR #50）と画面の自動スリープ防止（PR #52）を追加しました',
+    ],
+  },
+  {
     id: 'pr-52',
+    prs: [52],
+    version: '1.13.0',
     date: '2026-11-17',
     title: '観戦中の画面の自動スリープを防止',
     items: [
@@ -34,6 +266,8 @@ export const CHANGELOG: ChangelogEntry[] = [
   },
   {
     id: 'pr-50',
+    prs: [50],
+    version: '1.13.0',
     date: '2026-11-17',
     title: '試合の観戦・結果画面を統一',
     items: [
@@ -44,6 +278,7 @@ export const CHANGELOG: ChangelogEntry[] = [
   },
   {
     id: 'v1.13.0',
+    prs: [47],
     version: '1.13.0',
     date: '2026-11-16',
     title: '分析: 欠損・誤集計の修正と、過去季の本人の成績を自動でまとめて表示',
@@ -56,6 +291,7 @@ export const CHANGELOG: ChangelogEntry[] = [
   },
   {
     id: 'v1.12.0',
+    prs: [41, 42],
     version: '1.12.0',
     date: '2026-11-15',
     title: '格上対策: 提案が出ないときの理由と、確認できる場所を結果画面で案内',
@@ -69,6 +305,8 @@ export const CHANGELOG: ChangelogEntry[] = [
   },
   {
     id: 'pr-40',
+    prs: [40],
+    version: '1.11.0',
     date: '2026-11-14',
     title: 'ライブ表の自動追従と、シーズン累計の保存を修正',
     items: [
@@ -79,6 +317,7 @@ export const CHANGELOG: ChangelogEntry[] = [
   },
   {
     id: 'v1.11.0',
+    prs: [37],
     version: '1.11.0',
     date: '2026-11-12',
     title: '観戦のスタッツ: n01 と同じ人数・同じ数値で表示し、全項目表示と列見出しでの並べ替えに対応',
@@ -92,6 +331,7 @@ export const CHANGELOG: ChangelogEntry[] = [
   },
   {
     id: 'v1.10.0',
+    prs: [36],
     version: '1.10.0',
     date: '2026-11-12',
     title: '観戦・分析・オーダー・共有の画面を見直し（スマホは最初の画面で判断、PC は一覧と詳細を並べて表示）',
@@ -105,8 +345,9 @@ export const CHANGELOG: ChangelogEntry[] = [
   },
   {
     id: 'v1.9.0',
+    prs: [35],
     version: '1.9.0',
-    date: '2026-11-10',
+    date: '2026-11-11',
     title: 'PC で 2 つの対戦を左右に並べて観戦',
     items: [
       '幅の広い画面（1200px 以上）では「2 カードを並べる」で、2 つの対戦を左右に並べて同時に観戦できます。どちらもスコア・残り点数・Leg が自動で更新されます',
@@ -116,8 +357,9 @@ export const CHANGELOG: ChangelogEntry[] = [
   },
   {
     id: 'v1.8.0',
+    prs: [34],
     version: '1.8.0',
-    date: '2026-11-10',
+    date: '2026-11-11',
     title: 'ライブ: 進行中の Leg と残り点数を最初の画面に／前の Leg・前のゲームへ 1 タップ／JDO の大会も表示',
     items: [
       'ライブを開いた最初の画面で、進行中のゲームと Leg（例「シングルス1・Leg 3 進行中」）と残り点数が見えるようにしました。対戦のゲームは「Team／D1／S1…」のタブで、勝敗・進行中（LIVE）・これからを一目で区別できます',
@@ -129,8 +371,9 @@ export const CHANGELOG: ChangelogEntry[] = [
   },
   {
     id: 'v1.7.0',
+    prs: [33],
     version: '1.7.0',
-    date: '2026-11-09',
+    date: '2026-11-10',
     title: 'チームを登録していなくても下部メニューを表示',
     items: [
       'チームを登録せずにリーグ・大会を観戦しているときも、「ホーム／観戦／分析／オーダー／その他」の下部メニューを表示します（登録後と同じ位置）',
@@ -140,8 +383,9 @@ export const CHANGELOG: ChangelogEntry[] = [
   },
   {
     id: 'v1.6.0',
+    prs: [32],
     version: '1.6.0',
-    date: '2026-11-09',
+    date: '2026-11-10',
     title: 'ライブのスコア表が最新に追従／PC で並べて表示／記録の欠けを正しく表示',
     items: [
       'ライブのスコア表は、最新の得点を見ている間だけ自動で最新行に追従します。上へスクロールして過去のラウンドを読んでいる間は動かさず、「最新へ」か一番下まで戻すと追従を再開します',
@@ -153,6 +397,7 @@ export const CHANGELOG: ChangelogEntry[] = [
   },
   {
     id: 'v1.5.0',
+    prs: [30, 31],
     version: '1.5.0',
     date: '2026-11-09',
     title: '観戦・分析を主要機能に: 下部メニューの変更と、更新・集計の正確さの改善',
@@ -166,6 +411,8 @@ export const CHANGELOG: ChangelogEntry[] = [
   },
   {
     id: 'pr-25',
+    prs: [25],
+    version: '1.4.0',
     date: '2026-10-19',
     title: 'リーグ規則（必須条件）を設定できるように',
     items: [
@@ -177,6 +424,8 @@ export const CHANGELOG: ChangelogEntry[] = [
   },
   {
     id: 'pr-24',
+    prs: [24],
+    version: '1.4.0',
     date: '2026-10-19',
     title: '生成中のチーム切替の不具合修正と、はじめての人向けの導線',
     items: [
@@ -189,6 +438,7 @@ export const CHANGELOG: ChangelogEntry[] = [
   },
   {
     id: 'v1.4.0',
+    prs: [23],
     version: '1.4.0',
     date: '2026-10-16',
     title: '操作性と見た目の改善（メニュー・パンくず・アニメーション）',
@@ -202,6 +452,7 @@ export const CHANGELOG: ChangelogEntry[] = [
   },
   {
     id: 'v1.3.0',
+    prs: [22],
     version: '1.3.0',
     date: '2026-10-13',
     title: 'データ分析: シーズン横断の合算とゲーム種別の切替',
@@ -215,6 +466,7 @@ export const CHANGELOG: ChangelogEntry[] = [
   },
   {
     id: 'v1.2.0',
+    prs: [21],
     version: '1.2.0',
     date: '2026-10-13',
     title: '更新履歴をホーム画面から開けるように',
@@ -226,6 +478,7 @@ export const CHANGELOG: ChangelogEntry[] = [
   },
   {
     id: 'pr-20',
+    prs: [20],
     version: '1.1.0',
     date: '2026-10-13',
     title: 'アプリバージョンと更新履歴の表示',
@@ -237,6 +490,8 @@ export const CHANGELOG: ChangelogEntry[] = [
   },
   {
     id: 'pr-19',
+    prs: [19],
+    version: '1.0.0',
     date: '2026-10-13',
     title: 'n01 の試合記録の取得を確認（ドキュメント更新）',
     internal: true,
@@ -247,6 +502,8 @@ export const CHANGELOG: ChangelogEntry[] = [
   },
   {
     id: 'pr-18',
+    prs: [18],
+    version: '1.0.0',
     date: '2026-10-13',
     title: '編集直後の文字の見づらさを修正',
     items: [
@@ -256,6 +513,8 @@ export const CHANGELOG: ChangelogEntry[] = [
   },
   {
     id: 'pr-17',
+    prs: [17],
+    version: '1.0.0',
     date: '2026-10-12',
     title: '投順の最適化と格上対策の1タップ提案',
     items: [
@@ -268,6 +527,8 @@ export const CHANGELOG: ChangelogEntry[] = [
   },
   {
     id: 'pr-16',
+    prs: [16],
+    version: '1.0.0',
     date: '2026-10-09',
     title: '公開サイト確認テストの修正',
     internal: true,
@@ -278,6 +539,8 @@ export const CHANGELOG: ChangelogEntry[] = [
   },
   {
     id: 'pr-15',
+    prs: [15],
+    version: '1.0.0',
     date: '2026-10-09',
     title: '公開サイトの確認テストを追加',
     internal: true,
@@ -288,6 +551,8 @@ export const CHANGELOG: ChangelogEntry[] = [
   },
   {
     id: 'pr-14',
+    prs: [14],
+    version: '1.0.0',
     date: '2026-10-09',
     title: 'データ分析の検証スクリプトを追加',
     internal: true,
@@ -298,6 +563,8 @@ export const CHANGELOG: ChangelogEntry[] = [
   },
   {
     id: 'pr-13',
+    prs: [13],
+    version: '1.0.0',
     date: '2026-10-09',
     title: '選手・チームのデータ分析画面',
     items: [
@@ -309,6 +576,8 @@ export const CHANGELOG: ChangelogEntry[] = [
   },
   {
     id: 'pr-7',
+    prs: [7],
+    version: '1.0.0',
     date: '2026-10-09',
     title: 'シーズンをまたぐ選手照合を厳格化',
     items: [
@@ -319,6 +588,8 @@ export const CHANGELOG: ChangelogEntry[] = [
   },
   {
     id: 'pr-6',
+    prs: [6],
+    version: '1.0.0',
     date: '2026-10-08',
     title: '出場の偏り・同じIDの別人・助っ人への対応',
     items: [
@@ -331,6 +602,8 @@ export const CHANGELOG: ChangelogEntry[] = [
   },
   {
     id: 'pr-5',
+    prs: [5],
+    version: '1.0.0',
     date: '2026-10-07',
     title: 'n01 連携と対戦相手を考慮したオーダー最適化',
     items: [
@@ -342,6 +615,8 @@ export const CHANGELOG: ChangelogEntry[] = [
   },
   {
     id: 'pr-4',
+    prs: [4],
+    version: '1.0.0',
     date: '2026-10-07',
     title: 'PPR・Soft / Steel・役割の分散・表示の見直し',
     items: [
@@ -354,6 +629,8 @@ export const CHANGELOG: ChangelogEntry[] = [
   },
   {
     id: 'pr-3',
+    prs: [3],
+    version: '1.0.0',
     date: '2026-10-06',
     title: 'Arena Scoreboard デザインへ全面刷新',
     items: [
@@ -366,6 +643,8 @@ export const CHANGELOG: ChangelogEntry[] = [
   },
   {
     id: 'pr-1',
+    prs: [1],
+    version: '1.0.0',
     date: '2026-10-06',
     title: '最終受入監査での不具合修正',
     items: [
@@ -378,4 +657,9 @@ export const CHANGELOG: ChangelogEntry[] = [
 ];
 
 /** The newest version number in the history. Must equal __APP_VERSION__. */
-export const CHANGELOG_LATEST_VERSION: string = CHANGELOG.find((entry) => entry.version !== undefined)?.version ?? '';
+export const CHANGELOG_LATEST_VERSION: string = CHANGELOG[0]?.version ?? '';
+
+/** その版の利用者向けの項目 (「今回のアップデート」に出すもの)。 */
+export function releaseNotes(version: string, log: readonly ChangelogEntry[] = CHANGELOG): ChangelogEntry[] {
+  return log.filter((entry) => entry.version === version && !entry.internal);
+}
