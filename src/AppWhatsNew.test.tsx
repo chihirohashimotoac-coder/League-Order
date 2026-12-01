@@ -193,4 +193,28 @@ describe('今回のアップデート', () => {
     other.unmount();
     expect(await dialog()).toBeInTheDocument();
   });
+
+  it('stepping aside never takes focus from the dialog that opened over it, even when its opener is still on the page', async () => {
+    await seed();
+    const opener = document.createElement('button');
+    opener.textContent = '開き元';
+    document.body.appendChild(opener);
+    opener.focus();
+    try {
+      renderApp();
+      await dialog();
+      const other = render(
+        <Sheet title="チーム詳細" onClose={() => undefined}>
+          <button type="button">詳細の操作</button>
+        </Sheet>,
+      );
+      expect(screen.queryByRole('dialog', { name: '今回のアップデート' })).toBeNull();
+      expect(screen.getByRole('dialog', { name: 'チーム詳細' })).toHaveFocus();
+      other.unmount();
+      expect(await dialog()).toHaveFocus();
+    } finally {
+      opener.remove();
+    }
+  });
 });
+

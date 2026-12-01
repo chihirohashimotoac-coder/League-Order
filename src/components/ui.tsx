@@ -488,15 +488,17 @@ export function Sheet({
     };
     document.addEventListener('keydown', onKey);
     document.addEventListener('focusin', onFocusIn);
-    ref.current?.focus();
+    // 譲る側は、同じ描画で開いたほかのシートからフォーカスを取らない (すぐ隠れるため)。
+    if (!(yieldToOthers && othersOpen)) ref.current?.focus();
     return () => {
       openSheets.splice(openSheets.indexOf(self), 1);
       yieldingSheets.delete(self);
       sheetsChanged();
       document.removeEventListener('keydown', onKey);
       document.removeEventListener('focusin', onFocusIn);
-      // Hand focus back to the control that opened the sheet, if it is still there.
-      if (opener && opener.isConnected) opener.focus({ preventScroll: true });
+      // Hand focus back to the control that opened the sheet, if it is still there. 譲る側が
+      // ほかのシートに場所を譲って隠れるときは、そのシートのフォーカスを奪わない。
+      if (opener && opener.isConnected && !(yieldToOthers && othersOpen)) opener.focus({ preventScroll: true });
     };
   }, []);
 
