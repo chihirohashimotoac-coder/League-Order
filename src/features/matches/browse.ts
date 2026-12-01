@@ -225,7 +225,7 @@ export const LIGHT_LEAGUE_LIST_PARAMS: Readonly<Record<string, string>> = {
  * 実データ (R7 百八王子 vs うまの助の一味、`scid_nAlqQIVB_1796036327620`) では全 11 ゲームが同じ `llgid`
  * を持っていた。タイトル (「【Light League】…」) では判断しない。
  */
-export const isLightLeagueRow = (row: GameRow): boolean => Boolean(row.llgid) && row.scid !== null;
+export const isLightLeagueRow = (row: GameRow): boolean => Boolean(row.llgid?.trim()) && Boolean(row.scid?.trim());
 
 export interface LightLeaguePage {
   items: GameRow[];
@@ -247,11 +247,11 @@ export interface LightLeaguePage {
 export const LIGHT_LEAGUE_STALE_MS = 60 * 60_000;
 
 /**
- * 最後に動いた時刻 (UNIX ミリ秒)。`updateTime` (ミリ秒) を使い、無い・ミリ秒と読めない (10^12 未満) ときは
- * `startTime` (秒) で代える。どちらも無ければ `null` (公開ライブと確かめられない)。
+ * 最後に動いた時刻 (UNIX ミリ秒)。`updateTime` (ミリ秒) を使い、無い・ミリ秒と読めない (10^12 以上 10^13 未満
+ * でない) ときは `startTime` (秒) で代える。どちらも無ければ `null` (公開ライブと確かめられない)。
  */
 export function lastActivity(row: GameRow): number | null {
-  if (row.updateTime !== null && row.updateTime >= 1e12) return row.updateTime;
+  if (row.updateTime !== null && row.updateTime >= 1e12 && row.updateTime < 1e13) return row.updateTime;
   if (row.startTime !== null && row.startTime > 0 && row.startTime < 1e11) return row.startTime * 1000;
   return null;
 }

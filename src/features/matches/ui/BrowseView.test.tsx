@@ -8,6 +8,7 @@ import type { MatchesApiFactory } from '../environment';
 import type { BrowseCategory } from '../browse';
 import { AppStoreProvider, useAppStore } from '../../../state/appStore';
 import { BrowseView, resetBrowseMemory } from './BrowseView';
+import { WatchShown } from './useScreenWake';
 import { BROWSE_NOW_MS, LIGHT_A_ID, LIGHT_B_ID, LIGHT_C_ID, LIGHT_LONG_ID, LIGHT_STALE_ID, ONLINE_MID, browseReply, lightMid } from '../../../test/n01/browse';
 
 /**
@@ -357,5 +358,64 @@ describe('BrowseView', () => {
     expect(starred()).toEqual(['followed:llgid:LLfresh']);
     fireEvent.click(screen.getAllByTestId('browse-online')[0]);
     expect(props.onGame).toHaveBeenCalledWith('LgtFresh_1', 'Fresh Flights vs Busy Bulls');
+  });
+
+  it('オンライン: 観戦を開いている間 (一覧は隠れたまま残る) に止まった Light League は、表示に戻った時点で判定し直して出さない', async () => {
+    vi.useFakeTimers({ toFake: ['Date'] });
+    vi.setSystemTime(BROWSE_NOW_MS);
+    const player = (name: string) => ({ name, winLegs: 0 });
+    const base = Math.floor(BROWSE_NOW_MS / 1000);
+    const relay = [
+      { mid: 'LgtHide_1', scid: 'scid_hide', llgid: 'LLhide', relayMode: 1, currentSet: 1, match_type: '01', title: '【Light League】R8 Hide A vs Hide B ダブルス1', startTime: base - 600, endMatch: 0, updateTime: BROWSE_NOW_MS - 59 * 60_000, statsData: [player('Hide A'), player('Hide B')] },
+      { mid: 'LgtKeep_1', scid: 'scid_keep', llgid: 'LLkeep', relayMode: 1, currentSet: 1, match_type: '01', title: '【Light League】R8 Keep A vs Keep B ダブルス1', startTime: base - 700, endMatch: 0, updateTime: BROWSE_NOW_MS - 10 * 60_000, statsData: [player('Keep A'), player('Keep B')] },
+    ];
+    // 通常の試合は 0 件 (Light League のカードだけでも「表示できる試合はありません」と言わない)。
+    const transport: AnalyticsTransport = { request: async (operation, params) => (params.relayMode === '1' ? { result: 0, list: relay } : params.relayMode__exists === '0' ? { result: 0, list: [] } : browseReply(operation, params)) };
+    const api = new MatchesApi({ transport, governor: new RequestGovernor(100_000), pollPerMinute: 100_000 });
+    const props = { factory: () => api, backLabel: '戻る', onBack: vi.fn(), onCategory: vi.fn(), onTournament: vi.fn(), onLeague: vi.fn(), onGame: vi.fn() };
+    const page = (shown: boolean) => (
+      <AppStoreProvider>
+        <Followed names={['Hide A']}>
+          <WatchShown shown={shown}>
+            <BrowseView category="online" {...props} />
+          </WatchShown>
+        </Followed>
+      </AppStoreProvider>
+    );
+    const { rerender } = render(page(true));
+    await flush();
+    const keys = (): (string | null)[] => screen.queryAllByTestId('browse-online').map((row) => row.getAttribute('data-browse-key'));
+    expect(keys()).toEqual(['llgid:LLhide', 'llgid:LLkeep']);
+    expect(screen.queryByTestId('browse-empty')).toBeNull();
+    expect(screen.getAllByTestId('followed-row')).toHaveLength(1);
+    fireEvent.click(screen.getAllByTestId('browse-online')[0]);
+    expect(props.onGame).toHaveBeenCalledWith('LgtHide_1', 'Hide A vs Hide B');
+    // 観戦を開く (一覧は隠れるだけ)。2 分後に戻ると、最終更新から 61 分の行は出さない。読み直しはしない。
+    rerender(page(false));
+    vi.setSystemTime(BROWSE_NOW_MS + 2 * 60_000);
+    rerender(page(true));
+    expect(keys()).toEqual(['llgid:LLkeep']);
+    expect(screen.queryByTestId('followed-now')).toBeNull();
+    vi.useRealTimers();
+  });
+
+  it('オンライン: 更新の途中で離れたら、前の Light League の結果は戻さず読み直す', async () => {
+    const { pending, factory } = manual({ lightLeague: 2 });
+    const first = view(factory, 'online');
+    await flush();
+    pending.forEach((entry) => entry.resolve());
+    await flush();
+    const relayReads = () => pending.filter((entry) => entry.params.relayMode === '1').length;
+    expect(relayReads()).toBe(1);
+    fireEvent.click(screen.getByRole('button', { name: '最新の一覧を取得' }));
+    await flush();
+    // 通常の一覧だけ届いたところで、別のカテゴリへ移る (中継の読み直しは中止される)。
+    pending.filter((entry) => entry.params.relayMode__exists === '0').at(-1)!.resolve();
+    await flush();
+    expect(relayReads()).toBe(2);
+    first.unmount();
+    view(factory, 'online');
+    await flush();
+    expect(relayReads()).toBe(3);
   });
 });

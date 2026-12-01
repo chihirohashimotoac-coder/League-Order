@@ -178,6 +178,9 @@ describe('オンラインのカード (Light League・セット戦)', () => {
       ['z1', 'z1', false, ''],
     ]);
     expect(rows.map(isLightLeagueRow)).toEqual([true, true, true, false, false]);
+    // 空白だけの llgid・scid は ID が無いものとして扱う。
+    const blank = parseGameRows({ result: 0, list: [{ mid: 'b1', scid: 's', llgid: ' ', title: 't', statsData: sides }, { mid: 'b2', scid: ' ', llgid: 'L', title: 't', statsData: sides }] }).games;
+    expect(blank.map(isLightLeagueRow)).toEqual([false, false]);
   });
 
   it('通常の一覧に続きがある間は、読み込んだ範囲より前に始まった Light League を足さない。同じ mid は二重にしない', () => {
@@ -224,6 +227,9 @@ describe('オンラインのカード (Light League・セット戦)', () => {
     expect(lastActivity(at({}))).toBeNull();
     expect(isLiveLightLeague(at({ startTime: now }), now)).toBe(false);
     expect(isLiveLightLeague(at({ startTime: -1, updateTime: -1 }), now)).toBe(false);
+    // 日時として読めない updateTime (10^13 以上) は使わず、startTime で代える。
+    expect(isLiveLightLeague(at({ startTime: (now - 2 * hour) / 1000, updateTime: 1e20 }), now)).toBe(false);
+    expect(lastActivity(at({ startTime: now / 1000, updateTime: 1e20 }))).toBe(now);
     // 端末の時計より先の時刻は、時計のずれとして新しいものとみなす。
     expect(isLiveLightLeague(at({ updateTime: now + 10 * hour }), now)).toBe(true);
     // 終了の印 (endMatch・endSchedule) のある行は、新しくても出さない。

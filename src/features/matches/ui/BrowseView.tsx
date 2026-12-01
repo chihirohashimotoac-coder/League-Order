@@ -1,4 +1,4 @@
-import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { useContext, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { onTabListKeyDown } from '../../../components/ui';
 import { Icon } from '../../../components/icons';
 import { describeN01Error } from '../../../integrations/n01/client';
@@ -8,6 +8,7 @@ import type { BrowseCategory, BrowsePage, LeagueItem, LightLeaguePage, OnlineCar
 import { BROWSE_CATEGORIES, LEAGUE_PAGE, N01_ONLINE_LOBBY_URL, ONLINE_PAGE, TOURNAMENT_PAGE, TOURNAMENT_STATUS_LABEL, appendPage, browseLabel, isLiveLightLeague, mayHaveMore, mergeLightLeague, onlineCards } from '../browse';
 import type { GameRow } from '../parse';
 import { formatClock, useFollowed } from './useMatchContext';
+import { WatchShownContext } from './useScreenWake';
 
 /**
  * n01 公式メニューの 3 つの一覧 (n01オンライン → n01トーナメント → n01リーグ)。冒頭に「戻る」「カテゴリ」
@@ -505,6 +506,8 @@ function OnlineList({ api, current, onGame }: { api: MatchesApi; current: string
     relayAbort.current?.abort();
     const abort = new AbortController();
     relayAbort.current = abort;
+    // 読み直しを始めたら、前の結果は戻さない (途中で離れたとき、新しい通常の一覧と古い中継を組み合わせない)。
+    lightMemory = null;
     setRelay({ status: 'loading' });
     api.browseLightLeague(abort.signal).then(
       (page) => {
@@ -527,10 +530,13 @@ function OnlineList({ api, current, onGame }: { api: MatchesApi; current: string
     list.reload();
     readRelay();
   };
-  // 組み直すたびに (続きを読んだときも) その時点の時刻で判定し直す: 取得時は新しくても、範囲に入るまでに止まった行は出さない。
+  // 観戦を開いている間、一覧は隠れたまま残る (WatchPage): 表示に戻ったときも組み直す。
+  const visible = useContext(WatchShownContext);
+  // 組み直すたびに (続きを読んだとき・表示に戻ったときも) その時点の時刻で判定し直す: 取得時は新しくても、その後に止まった行は出さない。
   const rows = useMemo(
     () => (relay.status === 'ready' ? mergeLightLeague(state.items, relay.items.filter((row) => isLiveLightLeague(row, Date.now())), state.more) : state.items),
-    [state.items, state.more, relay],
+    // `visible` は組み直すきっかけ (表示に戻った時刻で判定するため)。
+    [state.items, state.more, relay, visible],
   );
   const cards = useMemo(() => onlineCards(rows), [rows]);
   const needle = list.draft.trim().toLowerCase();
@@ -595,8 +601,9 @@ function OnlineList({ api, current, onGame }: { api: MatchesApi; current: string
           <OnlineRow key={card.key} card={card} current={current === card.row.mid} onOpen={() => open(card)} />
         ))}
       </ul>
-      {light && relay.status !== 'ready' && shown.length === 0 ? null : (
-        <Empty state={state} noun={light ? 'Light League の試合' : '試合'} filtered={(needle || light) && cards.length > 0 && shown.length === 0 ? list.draft.trim() : light && cards.length === 0 ? '' : undefined} />
+      {/* 空の表示は、実際に出すカードが無いときだけ (通常の試合が 0 件でも Light League のカードがあれば出さない)。 */}
+      {shown.length > 0 || (light && relay.status !== 'ready') ? null : (
+        <Empty state={state} noun={light ? 'Light League の試合' : '試合'} filtered={(needle || light) && cards.length > 0 ? list.draft.trim() : light ? '' : undefined} />
       )}
       <Notes state={state} />
       <Footer state={state} noun="試合" pageSize={ONLINE_PAGE} onMore={list.more} onRetry={reload} />
