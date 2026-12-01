@@ -1,6 +1,7 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { cleanup, fireEvent, render, screen } from '@testing-library/react';
 import { CHANGELOG, CHANGELOG_LATEST_VERSION } from '../data/changelog';
+import { compareVersions } from '../components/whatsNew';
 
 afterEach(cleanup);
 
@@ -50,9 +51,20 @@ describe('changelog data', () => {
     }
   });
 
-  it('versions are not repeated and carry no link or PR URL anywhere', () => {
-    const versions = CHANGELOG.flatMap((entry) => (entry.version ? [entry.version] : []));
-    expect(new Set(versions).size).toBe(versions.length);
+  it('every entry names its PRs and a version, and versions never go up going back in time', () => {
+    const prs = CHANGELOG.flatMap((entry) => entry.prs);
+    for (const entry of CHANGELOG) {
+      expect(entry.prs.length).toBeGreaterThan(0);
+      expect(entry.version).toMatch(/^\d+\.\d+\.\d+$/);
+    }
+    // 1 PR は 1 項目にだけ載る。
+    expect(new Set(prs).size).toBe(prs.length);
+    for (let i = 1; i < CHANGELOG.length; i++) {
+      expect(compareVersions(CHANGELOG[i - 1].version, CHANGELOG[i].version)).toBeGreaterThanOrEqual(0);
+    }
+  });
+
+  it('carries no link or PR URL anywhere', () => {
     expect(JSON.stringify(CHANGELOG)).not.toMatch(/https?:\/\//);
   });
 });
@@ -92,8 +104,10 @@ describe('SettingsPage: changelog sheet', () => {
     fireEvent.click(screen.getByRole('button', { name: '更新履歴を見る' }));
     const dialog = screen.getByRole('dialog', { name: '更新履歴' });
     for (const entry of CHANGELOG) {
-      expect(dialog.querySelector(`[data-entry="${entry.id}"]`)).toBeTruthy();
-      if (entry.version) expect(dialog.querySelector(`[data-version="${entry.version}"]`)).toBeTruthy();
+      const article = dialog.querySelector(`[data-entry="${entry.id}"]`);
+      expect(article).toBeTruthy();
+      expect(article?.querySelector(`[data-version="${entry.version}"]`)?.textContent).toBe(`v${entry.version}`);
+      expect(article?.querySelector('[data-pr]')?.textContent).toBe(`PR ${entry.prs.map((pr) => `#${pr}`).join('・')}`);
     }
   });
 

@@ -1,0 +1,69 @@
+import { CHANGELOG, releaseNotes, type ChangelogEntry } from '../data/changelog';
+
+/**
+ * 「今回のアップデート」を確認済みの版 (この端末の localStorage)。
+ *
+ * - 起動中の版に利用者向けの項目があり、確認済みの版がそれより古い (または記録がない) ときだけ案内する。
+ * - 旧版へ戻した (確認済みの版のほうが新しい) ときは案内しない。複数の版を飛ばしたときは起動した版だけ。
+ * - 保存できない環境でもアプリは動き、同じ起動中は `dismissedThisRun` で 2 回目を開かない。
+ */
+export const WHATS_NEW_STORAGE_KEY = 'league-order:whats-new-seen';
+
+let dismissedThisRun = false;
+
+function safeStorage(): Storage | null {
+  try {
+    return typeof window === 'undefined' ? null : window.localStorage;
+  } catch {
+    return null;
+  }
+}
+
+/** "1.13.0" → [1, 13, 0]。数字 3 つでなければ null。 */
+function parseVersion(value: string): number[] | null {
+  const match = /^(\d+)\.(\d+)\.(\d+)$/.exec(value);
+  return match ? match.slice(1).map(Number) : null;
+}
+
+/** a < b なら負、同じなら 0、a > b なら正。読めない版は最も古いものとして扱う。 */
+export function compareVersions(a: string, b: string): number {
+  const pa = parseVersion(a);
+  const pb = parseVersion(b);
+  if (!pa || !pb) return (pa ? 1 : 0) - (pb ? 1 : 0);
+  for (let i = 0; i < 3; i++) if (pa[i] !== pb[i]) return pa[i] - pb[i];
+  return 0;
+}
+
+export function readSeenVersion(storage: Pick<Storage, 'getItem'> | null = safeStorage()): string | null {
+  try {
+    return storage?.getItem(WHATS_NEW_STORAGE_KEY) ?? null;
+  } catch {
+    return null;
+  }
+}
+
+/** 案内する項目 (なければ空)。 */
+export function pendingWhatsNew(
+  version: string,
+  seen: string | null,
+  log: readonly ChangelogEntry[] = CHANGELOG,
+): ChangelogEntry[] {
+  if (dismissedThisRun) return [];
+  if (seen !== null && compareVersions(seen, version) >= 0) return [];
+  return releaseNotes(version, log);
+}
+
+/** その版を確認済みにする。保存できなくても、この起動中は再表示しない。 */
+export function markWhatsNewSeen(version: string, storage: Pick<Storage, 'setItem'> | null = safeStorage()): void {
+  dismissedThisRun = true;
+  try {
+    storage?.setItem(WHATS_NEW_STORAGE_KEY, version);
+  } catch {
+    // 保存できない環境 (プライベートモードなど): 次の起動でもう一度案内する。
+  }
+}
+
+/** テスト用: 起動中の記録を消す。 */
+export function resetWhatsNewForTest(): void {
+  dismissedThisRun = false;
+}
