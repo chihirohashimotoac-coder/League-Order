@@ -1,10 +1,10 @@
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { MatchesApi } from './api';
 import type { AnalyticsOperation, AnalyticsTransport } from '../analytics/api/readApi';
 import { RequestGovernor } from './governor';
-import { LIGHT_LEAGUE_LIST_PARAMS, ONLINE_LIST_PARAMS, appendPage, isLightLeagueRow, isStandaloneRow, mayHaveMore, mergeLightLeague, onlineCards, parseLeaguePage, parseLightLeaguePage, parseOnlinePage, parseTournamentPage } from './browse';
+import { LIGHT_LEAGUE_LIST_PARAMS, LIGHT_LEAGUE_STALE_MS, ONLINE_LIST_PARAMS, appendPage, isLightLeagueRow, isLiveLightLeague, isStandaloneRow, lastActivity, mayHaveMore, mergeLightLeague, onlineCards, parseLeaguePage, parseLightLeaguePage, parseOnlinePage, parseTournamentPage } from './browse';
 import { parseGameRows } from './parse';
-import { LIGHT_A_ID, LIGHT_B_ID, LIGHT_C_ID, ONLINE_MID, RELAY_LOOKALIKE_MID, browseLeagueRows, browseOnlineRows, browseReply, browseTournamentRows, lightMid } from '../../test/n01/browse';
+import { BROWSE_NOW_MS, LIGHT_A_ID, LIGHT_B_ID, LIGHT_C_ID, LIGHT_LONG_ID, LIGHT_LONG_MID, LIGHT_STALE_ID, LIGHT_STALE_MID, ONLINE_MID, RELAY_LOOKALIKE_MID, browseLeagueRows, browseOnlineRows, browseReply, browseTournamentRows, lightMid } from '../../test/n01/browse';
 
 /**
  * 観戦の「n01オンライン・n01トーナメント・n01リーグ」: 取得条件 (公式の初期表示と同じ対象・順)、
@@ -118,12 +118,14 @@ describe('ページの結合', () => {
 
 describe('オンラインのカード (Light League・セット戦)', () => {
   const online = () => parseOnlinePage(browseReply('match/list', { ...ONLINE_LIST_PARAMS })).items;
-  const relay = (game?: number) => parseLightLeaguePage(browseReply('match/list', { ...LIGHT_LEAGUE_LIST_PARAMS }, { lightLeague: game }));
+  const relay = (game?: number) => parseLightLeaguePage(browseReply('match/list', { ...LIGHT_LEAGUE_LIST_PARAMS }, { lightLeague: game }), BROWSE_NOW_MS);
   const cardsOf = (game?: number) => onlineCards(mergeLightLeague(online(), relay(game).items, false));
 
   it('取得条件: 進行中・中継・大会なしを開始の新しい順に 100 件、1 ページだけ。llgid・currentSet を読む', async () => {
     const { api, calls } = apiOf((operation, params) => browseReply(operation, params, { lightLeague: 2 }));
-    const page = await api.browseLightLeague();
+    vi.useFakeTimers({ toFake: ['Date'] });
+    vi.setSystemTime(BROWSE_NOW_MS);
+    const page = await api.browseLightLeague().finally(() => vi.useRealTimers());
     expect(calls[0].params).toMatchObject({ live: '1', endMatch: '0', relayMode: '1', tdid__exists: '0', sort: 'startTime', order: 'desc', count: '100' });
     expect(calls[0].params.fields.split(',')).toEqual(expect.arrayContaining(['scid', 'relayMode', 'currentSet', 'llgid', 'title']));
     expect(calls[0].params).not.toHaveProperty('skip');
@@ -131,11 +133,14 @@ describe('オンラインのカード (Light League・セット戦)', () => {
     // llgid の無い中継 (タイトルだけ Light League のものを含む) は除く。
     expect(page.items.map((row) => row.mid)).not.toContain(RELAY_LOOKALIKE_MID);
     expect(page.items.every((row) => row.llgid && row.scid)).toBe(true);
+    // 更新の止まった行は、取得した時点で除く (結合・集約より前)。
+    expect(page.items.map((row) => row.mid)).not.toContain(LIGHT_STALE_MID);
+    expect(page.items.map((row) => row.mid)).toContain(LIGHT_LONG_MID);
   });
 
   it('同じ llgid は最初の位置の 1 枚にまとめ、currentSet の最も進んだゲームを出す。通常の試合との相対順は開始の新しい順', () => {
     const cards = cardsOf(2);
-    expect(cards.map((card) => card.key)).toEqual([ONLINE_MID, `llgid:${LIGHT_A_ID}`, 'Onl1Demo_1799999900000', `llgid:${LIGHT_B_ID}`, 'Onl2Demo_1799999600000', 'Onl3Demo_1799999500000', `llgid:${LIGHT_C_ID}`]);
+    expect(cards.map((card) => card.key)).toEqual([ONLINE_MID, `llgid:${LIGHT_A_ID}`, 'Onl1Demo_1799999900000', `llgid:${LIGHT_B_ID}`, 'Onl2Demo_1799999600000', 'Onl3Demo_1799999500000', `llgid:${LIGHT_C_ID}`, `llgid:${LIGHT_LONG_ID}`]);
     expect(cards[1]).toMatchObject({ lightLeague: true, gameName: 'ダブルス2' });
     expect(cards[1].row.mid).toBe(lightMid('A', 2));
     expect(cards[0]).toMatchObject({ lightLeague: false, gameName: '' });
@@ -152,7 +157,7 @@ describe('オンラインのカード (Light League・セット戦)', () => {
     expect(a).toHaveLength(1);
     expect(a[0]).toMatchObject({ gameName: 'ダブルス3' });
     expect(a[0].row.mid).toBe(lightMid('A', 3));
-    expect(cards).toHaveLength(7);
+    expect(cards).toHaveLength(8);
   });
 
   it('Light League は llgid と scid の両方がある行だけ。タイトルの接頭辞では決めない。終了した行は進行中として出さない', () => {
@@ -188,5 +193,41 @@ describe('オンラインのカード (Light League・セット戦)', () => {
     const list = Array.from({ length: 100 }, (_, index) => ({ mid: `r${index}`, relayMode: 1, scid: '', startTime: 1_000 + index, statsData: [{ name: 'A' }, { name: 'B' }] }));
     expect(parseLightLeaguePage({ result: 0, list })).toMatchObject({ full: true, oldest: 1_000, items: [] });
     expect(() => parseLightLeaguePage({ result: -54, error: 'slow' })).toThrow();
+  });
+
+  it('実例 (11/26 R3 第 1 ゲーム、endMatch=0 のまま開始時刻から更新なし) は、通常の一覧を最後まで読んでも、取得し直しても出さない', () => {
+    const normal = online();
+    // 通常の一覧を最後まで読んだ (続きなし) = 開始時刻の範囲の制限が無くなった状態。
+    for (const now of [BROWSE_NOW_MS, BROWSE_NOW_MS + 60_000]) {
+      const light = parseLightLeaguePage(browseReply('match/list', { ...LIGHT_LEAGUE_LIST_PARAMS }, { lightLeague: 2 }), now).items;
+      const merged = onlineCards(mergeLightLeague(normal, light, false));
+      expect(merged.map((card) => card.key)).not.toContain(`llgid:${LIGHT_STALE_ID}`);
+      expect(merged.map((card) => card.key)).toContain(`llgid:${LIGHT_LONG_ID}`);
+    }
+  });
+
+  it('鮮度: updateTime (ミリ秒) を優先し、無い・ミリ秒と読めないときは startTime (秒)。どちらも無ければ出さない。終了の印のある行は出さない', () => {
+    const now = BROWSE_NOW_MS;
+    const at = (fields: Record<string, unknown>) =>
+      parseGameRows({ result: 0, list: [{ mid: 'm', scid: 's', llgid: 'L', title: 't', statsData: [{ name: 'A' }, { name: 'B' }], ...fields }] }).games[0];
+    const hour = LIGHT_LEAGUE_STALE_MS;
+    // 5 時間前に始まっても、更新が新しければ出す。開始が新しくても、更新が古ければ出さない。
+    expect(isLiveLightLeague(at({ startTime: (now - 5 * hour) / 1000, updateTime: now - 30_000 }), now)).toBe(true);
+    expect(isLiveLightLeague(at({ startTime: now / 1000 - 60, updateTime: now - hour - 1 }), now)).toBe(false);
+    expect(isLiveLightLeague(at({ updateTime: now - hour }), now)).toBe(true);
+    // updateTime が無い・0・秒の値 (10^12 未満)・数でない: startTime で代える。
+    for (const updateTime of [undefined, 0, now / 1000, 'x', null]) {
+      expect(isLiveLightLeague(at({ startTime: now / 1000 - 60, updateTime }), now)).toBe(true);
+      expect(isLiveLightLeague(at({ startTime: (now - 2 * hour) / 1000, updateTime }), now)).toBe(false);
+    }
+    // どちらも無い・不正 (startTime がミリ秒の値など): 公開ライブと確かめられない。
+    expect(lastActivity(at({}))).toBeNull();
+    expect(isLiveLightLeague(at({ startTime: now }), now)).toBe(false);
+    expect(isLiveLightLeague(at({ startTime: -1, updateTime: -1 }), now)).toBe(false);
+    // 端末の時計より先の時刻は、時計のずれとして新しいものとみなす。
+    expect(isLiveLightLeague(at({ updateTime: now + 10 * hour }), now)).toBe(true);
+    // 終了の印 (endMatch・endSchedule) のある行は、新しくても出さない。
+    expect(isLiveLightLeague(at({ updateTime: now, endMatch: 1 }), now)).toBe(false);
+    expect(isLiveLightLeague(at({ updateTime: now, endSchedule: 1 }), now)).toBe(false);
   });
 });

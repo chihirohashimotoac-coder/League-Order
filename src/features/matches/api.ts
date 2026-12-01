@@ -501,7 +501,7 @@ export class MatchesApi {
   /** Light League の公開中継 (進行中・大会なし) 1 ページ、開始の新しい順。`llgid` を持つ行だけを返す。 */
   browseLightLeague(signal?: AbortSignal): Promise<LightLeaguePage> {
     const params = { ...LIGHT_LEAGUE_LIST_PARAMS, fields: `${GAME_FIELDS},relayMode,currentSet,llgid` };
-    return this.read('match/list', this.fresh('match/list', params, signal), parseLightLeaguePage);
+    return this.read('match/list', this.fresh('match/list', params, signal), (raw) => parseLightLeaguePage(raw, this.now()));
   }
 
   /** One game's row (names, legs) by its id. */

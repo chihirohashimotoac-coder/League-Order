@@ -8,7 +8,7 @@ import type { MatchesApiFactory } from '../environment';
 import type { BrowseCategory } from '../browse';
 import { AppStoreProvider, useAppStore } from '../../../state/appStore';
 import { BrowseView, resetBrowseMemory } from './BrowseView';
-import { LIGHT_A_ID, LIGHT_B_ID, LIGHT_C_ID, ONLINE_MID, browseReply, lightMid } from '../../../test/n01/browse';
+import { BROWSE_NOW_MS, LIGHT_A_ID, LIGHT_B_ID, LIGHT_C_ID, LIGHT_LONG_ID, LIGHT_STALE_ID, ONLINE_MID, browseReply, lightMid } from '../../../test/n01/browse';
 
 /**
  * 一覧の非同期の競合: 後から送った検索・カテゴリ切替の応答を、先に送った古い応答で上書きしない。
@@ -16,6 +16,9 @@ import { LIGHT_A_ID, LIGHT_B_ID, LIGHT_C_ID, ONLINE_MID, browseReply, lightMid }
  */
 
 afterEach(() => {
+  vi.useRealTimers();
+  vi.unstubAllGlobals();
+  vi.restoreAllMocks();
   cleanup();
   resetBrowseMemory();
 });
@@ -195,8 +198,10 @@ describe('BrowseView', () => {
   });
 
   it('オンライン: 「Light League」は押すたびに絞り込みを切り替え、残ったカードの順を保ち、検索とは AND。注目選手の欄にも効く', async () => {
+    vi.useFakeTimers({ toFake: ['Date'] });
+    vi.setSystemTime(BROWSE_NOW_MS);
     const { pending, factory } = manual({ lightLeague: 2 });
-    const { props } = view(factory, 'online', vi.fn(), ['Alpha Darts', 'LL']);
+    const { props, unmount } = view(factory, 'online', vi.fn(), ['Alpha Darts', 'LL', 'Thancoeur&Sammystone', 'Golf Club']);
     await flush();
     const relay = pending.find((entry) => entry.params.relayMode === '1')!;
     expect(relay.params).toMatchObject({ live: '1', endMatch: '0', tdid__exists: '0' });
@@ -208,8 +213,10 @@ describe('BrowseView', () => {
     const toggle = screen.getByRole('button', { name: 'Light League' });
     expect(toggle.getAttribute('aria-pressed')).toBe('false');
     // OFF: 通常の試合と Light League (中継) が開始の新しい順で混在し、同じ対戦は 1 枚。llgid の無い中継は出さない。
-    expect(keys()).toEqual([ONLINE_MID, `llgid:${LIGHT_A_ID}`, 'Onl1Demo_1799999900000', `llgid:${LIGHT_B_ID}`, 'Onl2Demo_1799999600000', 'Onl3Demo_1799999500000', `llgid:${LIGHT_C_ID}`]);
-    expect(starred()).toEqual([`followed:${ONLINE_MID}`, `followed:llgid:${LIGHT_A_ID}`, `followed:llgid:${LIGHT_C_ID}`]);
+    // 更新の止まった Light League (11/26 の実例を模した行) は、一覧にも注目選手の欄にも出さない。
+    expect(keys()).toEqual([ONLINE_MID, `llgid:${LIGHT_A_ID}`, 'Onl1Demo_1799999900000', `llgid:${LIGHT_B_ID}`, 'Onl2Demo_1799999600000', 'Onl3Demo_1799999500000', `llgid:${LIGHT_C_ID}`, `llgid:${LIGHT_LONG_ID}`]);
+    expect(starred()).toEqual([`followed:${ONLINE_MID}`, `followed:llgid:${LIGHT_A_ID}`, `followed:llgid:${LIGHT_C_ID}`, `followed:llgid:${LIGHT_LONG_ID}`]);
+    expect(keys()).not.toContain(`llgid:${LIGHT_STALE_ID}`);
     const a = screen.getAllByTestId('browse-online')[1];
     expect(a.textContent).toContain('Alpha Darts');
     expect(a.textContent).toContain('Bravo Arrows');
@@ -219,8 +226,8 @@ describe('BrowseView', () => {
 
     fireEvent.click(toggle);
     expect(toggle.getAttribute('aria-pressed')).toBe('true');
-    expect(keys()).toEqual([`llgid:${LIGHT_A_ID}`, `llgid:${LIGHT_B_ID}`, `llgid:${LIGHT_C_ID}`]);
-    expect(starred()).toEqual([`followed:llgid:${LIGHT_A_ID}`, `followed:llgid:${LIGHT_C_ID}`]);
+    expect(keys()).toEqual([`llgid:${LIGHT_A_ID}`, `llgid:${LIGHT_B_ID}`, `llgid:${LIGHT_C_ID}`, `llgid:${LIGHT_LONG_ID}`]);
+    expect(starred()).toEqual([`followed:llgid:${LIGHT_A_ID}`, `followed:llgid:${LIGHT_C_ID}`, `followed:llgid:${LIGHT_LONG_ID}`]);
     const box = screen.getByRole('searchbox', { name: '選手名で絞り込み (読み込んだ範囲)' });
     fireEvent.change(box, { target: { value: 'delta' } });
     expect(keys()).toEqual([`llgid:${LIGHT_B_ID}`]);
@@ -238,6 +245,20 @@ describe('BrowseView', () => {
     // カードを押すと、いま進行中のゲームの mid で既存の観戦を開く。
     fireEvent.click(screen.getAllByTestId('browse-online')[0]);
     expect(props.onGame).toHaveBeenCalledWith(lightMid('A', 2), 'Alpha Darts vs Bravo Arrows');
+    // 観戦から戻る: 読み直さずに戻すが、その間に更新の止まった行は判定し直して出さない。
+    unmount();
+    // jsdom に無い、復元 (スクロール位置・フォーカス) で使う API。
+    vi.stubGlobal('CSS', { escape: (value: string) => value });
+    vi.spyOn(window, 'scrollTo').mockImplementation(() => undefined);
+    vi.setSystemTime(BROWSE_NOW_MS + 61 * 60_000);
+    view(factory, 'online', vi.fn(), ['Alpha Darts']);
+    await flush();
+    const sent = pending.length;
+    expect(screen.getByRole('button', { name: 'Light League' }).getAttribute('aria-pressed')).toBe('true');
+    expect(keys()).toEqual([]);
+    expect(screen.getByTestId('browse-empty').textContent).toBe('Light League の試合は、読み込んだ範囲にありません。');
+    expect(pending).toHaveLength(sent);
+    vi.useRealTimers();
   });
 
   it('オンライン: Light League の中継が無ければ ON で「該当なし」、取得できなければ「該当なし」と言わずに失敗を伝え、通常の一覧は使える', async () => {

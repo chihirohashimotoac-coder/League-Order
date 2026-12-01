@@ -237,10 +237,39 @@ export interface LightLeaguePage {
   oldest: number | null;
 }
 
-export function parseLightLeaguePage(raw: unknown): LightLeaguePage {
+/**
+ * Light League の行を一覧に出せる最終更新からの時間。n01 は終わらなかったゲームを `endMatch=0` のまま
+ * 進行中の一覧に残す (2026-12-01 確認: 11/26 の R3「Thancoeur&Sammystone vs BarreL」第 1 ゲームが、公式では
+ * 5–8 で終了済みなのに、開始時刻のまま更新されずに残っていた。同じ `scid` の終了した行も無い)。
+ * 進行中のゲームは投げるたびに `updateTime` が進み、ゲームの間は進行中の行が無いので、1 時間更新の無い
+ * 行は公開ライブとして扱わない。一覧に出すかだけの判断で、試合の状態は変えない。
+ */
+export const LIGHT_LEAGUE_STALE_MS = 60 * 60_000;
+
+/**
+ * 最後に動いた時刻 (UNIX ミリ秒)。`updateTime` (ミリ秒) を使い、無い・ミリ秒と読めない (10^12 未満) ときは
+ * `startTime` (秒) で代える。どちらも無ければ `null` (公開ライブと確かめられない)。
+ */
+export function lastActivity(row: GameRow): number | null {
+  if (row.updateTime !== null && row.updateTime >= 1e12) return row.updateTime;
+  if (row.startTime !== null && row.startTime > 0 && row.startTime < 1e11) return row.startTime * 1000;
+  return null;
+}
+
+/**
+ * 一覧に出せる Light League の行: 終了の印 (`endMatch`・`endSchedule`) が無く、最後に動いてから
+ * LIGHT_LEAGUE_STALE_MS 以内。端末の時計より先の時刻は、時計のずれとして新しいものとみなす (隠さない)。
+ */
+export function isLiveLightLeague(row: GameRow, now: number): boolean {
+  if (row.finished || row.cardFinished) return false;
+  const last = lastActivity(row);
+  return last !== null && now - last <= LIGHT_LEAGUE_STALE_MS;
+}
+
+export function parseLightLeaguePage(raw: unknown, now = Date.now()): LightLeaguePage {
   const list = listOf('match/list', raw);
   const relays = list.filter((row) => isRec(row) && 'relayMode' in row && ['tdid', 'lgid', 'tmid', 'schid'].every((field) => !row[field]));
-  const items = parseGameRows({ result: 0, list: relays }).games.filter(isLightLeagueRow);
+  const items = parseGameRows({ result: 0, list: relays }).games.filter((row) => isLightLeagueRow(row) && isLiveLightLeague(row, now));
   const starts = list.map((row) => (isRec(row) ? num(row.startTime) : null)).filter((value): value is number => value !== null && value > 0);
   return { items, rows: list.length, full: mayHaveMore(list.length, ONLINE_PAGE), oldest: starts.length ? Math.min(...starts) : null };
 }

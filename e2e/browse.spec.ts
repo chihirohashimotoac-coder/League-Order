@@ -4,7 +4,7 @@ import { serveBrowse, serveFollowedNow } from './browseWorld';
 import type { BrowseControl } from './browseWorld';
 import { serveNowCompetition } from './setMatchWorld';
 import { expectNoAxeViolations } from './axe';
-import { BROWSE_ATDO, BROWSE_JDO_EVENT, FOLLOWED_LEAGUE_MID, FOLLOWED_NAME, FOLLOWED_SINGLE_MID, FOLLOWED_TOURNAMENT_MID, LIGHT_A_ID, LIGHT_B_ID, LIGHT_C_ID, ONLINE_MID, browseLeagueRows, browseTournamentRows, lightMid } from '../src/test/n01/browse';
+import { BROWSE_ATDO, BROWSE_JDO_EVENT, FOLLOWED_LEAGUE_MID, FOLLOWED_NAME, FOLLOWED_SINGLE_MID, FOLLOWED_TOURNAMENT_MID, BROWSE_NOW_MS, LIGHT_A_ID, LIGHT_B_ID, LIGHT_C_ID, LIGHT_LONG_ID, ONLINE_MID, browseLeagueRows, browseTournamentRows, lightMid } from '../src/test/n01/browse';
 import { JDO_EVENT } from './liveNight';
 import { TDID } from '../src/features/matches/testFixtures';
 
@@ -197,16 +197,20 @@ test('n01オンライン: 公式ロビーへのリンクと、大会・リーグ
 });
 
 test('n01オンライン: 「Light League」で対戦ごとのカードだけに絞り、順は保つ。ゲームが替わっても 1 枚のまま。PC・スマホで検索欄のそば', async ({ page }) => {
+  // Light League の鮮度判定はいまの時刻を使う: フィクスチャの「いま」に固定する。
+  await page.clock.setFixedTime(BROWSE_NOW_MS);
   const control = await start(page, { log: [], lightLeague: 2 });
   await entries(page).getByRole('button', { name: 'n01オンライン' }).click();
-  const all = [ONLINE_MID, `llgid:${LIGHT_A_ID}`, 'Onl1Demo_1799999900000', `llgid:${LIGHT_B_ID}`, 'Onl2Demo_1799999600000', 'Onl3Demo_1799999500000', `llgid:${LIGHT_C_ID}`];
-  await expect(page.getByTestId('browse-online')).toHaveCount(7);
+  const all = [ONLINE_MID, `llgid:${LIGHT_A_ID}`, 'Onl1Demo_1799999900000', `llgid:${LIGHT_B_ID}`, 'Onl2Demo_1799999600000', 'Onl3Demo_1799999500000', `llgid:${LIGHT_C_ID}`, `llgid:${LIGHT_LONG_ID}`];
+  await expect(page.getByTestId('browse-online')).toHaveCount(8);
   expect(await keys(page)).toEqual(all);
   // Light League は中継 (relayMode=1) を別に 1 ページだけ読み、llgid のある行だけを載せる。
   const relay = new URLSearchParams(control.log.find((entry) => entry.includes('relayMode=1'))!.split('?')[1]);
   expect(Object.fromEntries(relay)).toMatchObject({ live: '1', endMatch: '0', relayMode: '1', tdid__exists: '0', sort: 'startTime', order: 'desc', count: '100' });
   expect(relay.get('fields')).toContain('llgid');
   await expect(page.getByTestId('browse-list')).not.toContainText('Echo');
+  // 11/26 の実例を模した、endMatch=0 のまま更新の止まった行は出さない。
+  await expect(page.getByTestId('browse-list')).not.toContainText('Thancoeur');
   const toggle = page.getByRole('button', { name: 'Light League', exact: true });
   const filter = page.getByRole('searchbox', { name: '選手名で絞り込み (読み込んだ範囲)' });
   await expect(toggle).toHaveAttribute('aria-pressed', 'false');
@@ -227,7 +231,7 @@ test('n01オンライン: 「Light League」で対戦ごとのカードだけに
   await toggle.focus();
   await page.keyboard.press('Space');
   await expect(toggle).toHaveAttribute('aria-pressed', 'true');
-  expect(await keys(page)).toEqual([`llgid:${LIGHT_A_ID}`, `llgid:${LIGHT_B_ID}`, `llgid:${LIGHT_C_ID}`]);
+  expect(await keys(page)).toEqual([`llgid:${LIGHT_A_ID}`, `llgid:${LIGHT_B_ID}`, `llgid:${LIGHT_C_ID}`, `llgid:${LIGHT_LONG_ID}`]);
   const a = page.getByTestId('browse-online').first();
   await expect(a).toContainText('Alpha Darts');
   await expect(a).toContainText('Bravo Arrows');
@@ -249,7 +253,7 @@ test('n01オンライン: 「Light League」で対戦ごとのカードだけに
   control.lightLeague = 3;
   await page.getByRole('button', { name: '最新の一覧を取得' }).click();
   await expect(page.getByTestId('browse-online').first().getByTestId('online-game')).toContainText('ダブルス3');
-  expect(await keys(page)).toEqual([`llgid:${LIGHT_A_ID}`, `llgid:${LIGHT_B_ID}`, `llgid:${LIGHT_C_ID}`]);
+  expect(await keys(page)).toEqual([`llgid:${LIGHT_A_ID}`, `llgid:${LIGHT_B_ID}`, `llgid:${LIGHT_C_ID}`, `llgid:${LIGHT_LONG_ID}`]);
 
   // 押すと既存の観戦画面 (進行中のゲーム)。戻ると絞り込みとフォーカスが戻る。
   // この架空の対戦の詳細は用意していない (他の試合の応答が混ざらないよう、該当なしで答える)。

@@ -14,6 +14,8 @@ export const BROWSE_JDO_EVENT = 't_Jdo0_0001';
 export const BROWSE_JDO_LEAGUE = 'lg_Jdo0_0001';
 export const BROWSE_ATDO = 'lg_l3hI_3397';
 const NOW_MS = 1_800_000_000_000;
+/** 一覧のフィクスチャの「いま」(UNIX ミリ秒)。Light League の鮮度判定のテストは時計をここに固定する。 */
+export const BROWSE_NOW_MS = NOW_MS;
 
 const T_TITLES = [
   'Sample Open メンズシングルス',
@@ -97,12 +99,22 @@ export const LIGHT_A_SCID = 'scid_LgtA0001_1799999000000';
 export const LIGHT_B_SCID = 'scid_LgtB0002_1799999000000';
 export const LIGHT_C_SCID = 'scid_LgtC0003_1799999000000';
 /** 実データと同じ形 (base64 の JSON) の架空の `llgid`。 */
-const llgidOf = (home: number, away: number): string => btoa(JSON.stringify({ sid: 7, tidH: home, tidA: away, round: 6 }));
+const llgidOfRound = (home: number, away: number, round: number): string => btoa(JSON.stringify({ sid: 7, tidH: home, tidA: away, round }));
+const llgidOf = (home: number, away: number): string => llgidOfRound(home, away, 6);
 export const LIGHT_A_ID = llgidOf(9001, 9002);
 export const LIGHT_B_ID = llgidOf(9003, 9004);
 export const LIGHT_C_ID = llgidOf(9005, 9006);
 const LIGHT_GAMES = ['シングルス1', 'ダブルス1', 'ダブルス2', 'ダブルス3'] as const;
 export const lightMid = (match: 'A' | 'B' | 'C', game: number): string => `Lgt${match}G${game}_${1_799_999_000_000 + game}`;
+/**
+ * 2026-12-01 の実例を模した放置行: 11/26 の R3 第 1 ゲームが、公式では終了済みなのに n01 に `endMatch=0` のまま、
+ * 開始時刻から更新されずに残っていた。ここでは「いま」の 5 日前に始まり、そのまま止まっている。
+ */
+export const LIGHT_STALE_MID = 'LgtStale_1799568000000';
+export const LIGHT_STALE_ID = llgidOfRound(9007, 9008, 3);
+/** 5 時間前に始まり、最後の更新は 30 秒前 (長く続いている進行中の対戦)。 */
+export const LIGHT_LONG_MID = 'LgtLong_1799982000000';
+export const LIGHT_LONG_ID = llgidOfRound(9009, 9010, 6);
 /** タイトルは Light League でも `llgid` の無い中継 (Light League として扱わない)。 */
 export const RELAY_LOOKALIKE_MID = 'RlyLook_1799999300000';
 
@@ -142,6 +154,32 @@ export function relayRows(light?: number): Record<string, unknown>[] {
     row('B', LIGHT_B_ID, LIGHT_B_SCID, 1, ['Charlie Club', 'Delta Flights'], base - 200),
     ...(light === 2 ? [row('A', LIGHT_A_ID, LIGHT_A_SCID, 1, ab, base - 400)] : []),
     row('C', LIGHT_C_ID, LIGHT_C_SCID, 0, ab, base - 600),
+    {
+      mid: LIGHT_STALE_MID,
+      scid: 'scid_LgtStale_1799568000001',
+      llgid: LIGHT_STALE_ID,
+      relayMode: 1,
+      currentSet: 0,
+      match_type: '01',
+      title: '【Light League】R3 Thancoeur&Sammystone vs BarreL シングルス1',
+      startTime: 1_799_568_000,
+      endMatch: 0,
+      updateTime: 1_799_568_000_000,
+      statsData: [side('Thancoeur&Sammystone', 0), side('バレル', 0)],
+    },
+    {
+      mid: LIGHT_LONG_MID,
+      scid: 'scid_LgtLong_1799982000000',
+      llgid: LIGHT_LONG_ID,
+      relayMode: 1,
+      currentSet: 9,
+      match_type: '01',
+      title: '【Light League】R6 Golf Club vs Hotel Darts ダブルス4',
+      startTime: 1_799_982_000,
+      endMatch: 0,
+      updateTime: NOW_MS - 30_000,
+      statsData: [side('Golf Club', 1), side('Hotel Darts', 1)],
+    },
   ].sort((x, y) => Number(y.startTime) - Number(x.startTime));
 }
 

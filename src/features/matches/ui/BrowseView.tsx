@@ -5,7 +5,7 @@ import { describeN01Error } from '../../../integrations/n01/client';
 import type { MatchesApi } from '../api';
 import type { MatchesApiFactory } from '../environment';
 import type { BrowseCategory, BrowsePage, LeagueItem, LightLeaguePage, OnlineCard, TournamentItem } from '../browse';
-import { BROWSE_CATEGORIES, LEAGUE_PAGE, N01_ONLINE_LOBBY_URL, ONLINE_PAGE, TOURNAMENT_PAGE, TOURNAMENT_STATUS_LABEL, appendPage, browseLabel, mayHaveMore, mergeLightLeague, onlineCards } from '../browse';
+import { BROWSE_CATEGORIES, LEAGUE_PAGE, N01_ONLINE_LOBBY_URL, ONLINE_PAGE, TOURNAMENT_PAGE, TOURNAMENT_STATUS_LABEL, appendPage, browseLabel, isLiveLightLeague, mayHaveMore, mergeLightLeague, onlineCards } from '../browse';
 import type { GameRow } from '../parse';
 import { formatClock, useFollowed } from './useMatchContext';
 
@@ -494,7 +494,10 @@ function OnlineList({ api, current, onGame }: { api: MatchesApi; current: string
   const [light, setLight] = useState(lightOnly);
   const { state } = list;
   // 通常の一覧を戻した・使い回したときは、一緒に残した Light League も使う。それ以外は読み直す。
-  const [relay, setRelay] = useState<LightState>(() => (state.status === 'ready' && lightMemory ? lightMemory : { status: 'loading' }));
+  // 戻したときも、その間に更新の止まった行は出さない (結合・集約の前に判定し直す)。
+  const [relay, setRelay] = useState<LightState>(() =>
+    state.status === 'ready' && lightMemory ? (lightMemory.status === 'ready' ? { ...lightMemory, items: lightMemory.items.filter((row) => isLiveLightLeague(row, Date.now())) } : lightMemory) : { status: 'loading' },
+  );
   const relaySequence = useRef(0);
   const relayAbort = useRef<AbortController | null>(null);
   const readRelay = (): void => {
