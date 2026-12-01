@@ -203,20 +203,71 @@ export function appendPage<T>(held: readonly T[], next: readonly T[], id: (item:
 export const mayHaveMore = (rows: number, pageSize: number): boolean => rows >= pageSize;
 
 /**
- * Light League の試合。2026-11-16 の実データ (公開 Read API) では、どのゲームもタイトルが
- * 「【Light League】R6 <チーム> vs <チーム> <ゲーム名>」で、同じ対戦のゲームは同じ `scid` を持っていた。
- * リーグ・対戦の ID は無いため、識別はこの接頭辞と `scid` の両方がある行に限る (結合は `scid` だけで行う)。
- * 注意: 同じ実データの Light League は `relayMode` 1 (n01 Live) で、オンラインの取得条件
- * (`relayMode__exists=0`) と `isStandaloneRow` で除かれる。現行の一覧には届かない。
+ * Light League の公開中継 (進行中・大会なし)。Light League の試合は n01 Live の中継 (`relayMode` 1) で、
+ * 通常の取得条件 (`relayMode__exists=0`) では届かないため、別に 1 ページだけ読む (2026-12-01 確認)。
+ * - `llgid` は `fields` で返せるが、条件 (`llgid__exists` など) はサーバーで無視される。
+ * - `title__regex` は進行中の一覧では時間切れ (-54) になる。
+ * - 進行中の中継には大会の試合が多い (100 件中 95 件) ため、`tdid__exists=0` で除く。
+ * 受信後に `llgid` と `scid` を持つ中継の行だけを残す (isLightLeagueRow)。
  */
-const LIGHT_LEAGUE_TITLE = /^【Light League】/u;
-export const isLightLeagueRow = (row: GameRow): boolean => row.scid !== null && LIGHT_LEAGUE_TITLE.test(row.title.trim());
+export const LIGHT_LEAGUE_LIST_PARAMS: Readonly<Record<string, string>> = {
+  live: '1',
+  endMatch: '0',
+  relayMode: '1',
+  tdid__exists: '0',
+  sort: 'startTime',
+  order: 'desc',
+  count: String(ONLINE_PAGE),
+};
 
-/** オンラインの一覧の 1 枚。セット戦 (`scid`) は対戦ごとに 1 枚。 */
+/**
+ * Light League の対戦の行: `llgid` (Light League が n01 に渡す対戦の ID) と `scid` を持つ。2026-11-30 の
+ * 実データ (R7 百八王子 vs うまの助の一味、`scid_nAlqQIVB_1796036327620`) では全 11 ゲームが同じ `llgid`
+ * を持っていた。タイトル (「【Light League】…」) では判断しない。
+ */
+export const isLightLeagueRow = (row: GameRow): boolean => Boolean(row.llgid) && row.scid !== null;
+
+export interface LightLeaguePage {
+  items: GameRow[];
+  /** n01 が返した中継の行数。 */
+  rows: number;
+  /** 1 ページを満たした: `oldest` より前に始まった中継は読んでいない。 */
+  full: boolean;
+  /** 読んだ中継のうち最も古い開始 (UNIX 秒)。 */
+  oldest: number | null;
+}
+
+export function parseLightLeaguePage(raw: unknown): LightLeaguePage {
+  const list = listOf('match/list', raw);
+  const relays = list.filter((row) => isRec(row) && 'relayMode' in row && ['tdid', 'lgid', 'tmid', 'schid'].every((field) => !row[field]));
+  const items = parseGameRows({ result: 0, list: relays }).games.filter(isLightLeagueRow);
+  const starts = list.map((row) => (isRec(row) ? num(row.startTime) : null)).filter((value): value is number => value !== null && value > 0);
+  return { items, rows: list.length, full: mayHaveMore(list.length, ONLINE_PAGE), oldest: starts.length ? Math.min(...starts) : null };
+}
+
+/**
+ * 通常の一覧 (開始の新しい順) に Light League の行を開始時刻の順で差し込む。通常の一覧に続きがある間は、
+ * 読み込んだ最も古い開始より前の Light League は足さない (続きを読んだときにその位置に出る)。
+ */
+export function mergeLightLeague(normal: readonly GameRow[], light: readonly GameRow[], normalHasMore: boolean): GameRow[] {
+  const start = (row: GameRow): number => row.startTime ?? 0;
+  const held = new Set(normal.map((row) => row.mid));
+  const floor = normalHasMore && normal.length ? Math.min(...normal.map(start)) : -Infinity;
+  const extra = light.filter((row) => !held.has(row.mid) && start(row) >= floor).sort((a, b) => start(b) - start(a));
+  const merged: GameRow[] = [];
+  let next = 0;
+  for (const row of normal) {
+    while (next < extra.length && start(extra[next]) > start(row)) merged.push(extra[next++]);
+    merged.push(row);
+  }
+  return [...merged, ...extra.slice(next)];
+}
+
+/** オンラインの一覧の 1 枚。Light League とセット戦は対戦ごとに 1 枚。 */
 export interface OnlineCard {
-  /** `scid:<scid>`、セット戦でなければ `mid`。ゲームが切り替わっても変わらない。 */
+  /** `llgid:<llgid>`・`scid:<scid>`、どちらも無ければ `mid`。ゲームが切り替わっても変わらない。 */
   key: string;
-  /** 表示する行 (同じ対戦のうち最も進んだゲーム)。開くのもこの `mid`。 */
+  /** 表示する行 (同じ対戦のうち最も進んだ進行中のゲーム)。開くのもこの `mid`。 */
   row: GameRow;
   lightLeague: boolean;
   /** 進行中のゲーム名 (「ダブルス2」)。タイトルから読めなければ `''`。 */
@@ -229,22 +280,26 @@ function laterGame(a: GameRow, b: GameRow): boolean {
   return (a.startTime ?? 0) > (b.startTime ?? 0);
 }
 
-const cardOf = (row: GameRow): OnlineCard => ({ key: row.scid ? `scid:${row.scid}` : row.mid, row, lightLeague: isLightLeagueRow(row), gameName: row.scid ? setNameAtEnd(row.title) : '' });
+const groupOf = (row: GameRow): string | null => (isLightLeagueRow(row) ? `llgid:${row.llgid}` : row.scid ? `scid:${row.scid}` : null);
+const cardOf = (row: GameRow): OnlineCard => ({ key: groupOf(row) ?? row.mid, row, lightLeague: isLightLeagueRow(row), gameName: row.scid ? setNameAtEnd(row.title) : '' });
 
 /**
- * 読み込んだ行を一覧のカードにする。n01 の並びを保ち、同じ `scid` の行は最初の位置の 1 枚にまとめて、
- * 表示は最も進んだゲームにする (公式の Live 一覧も `scid` ごとに 1 枚)。名前が同じでも `scid` が違えば別の対戦。
+ * 読み込んだ行を一覧のカードにする。並びを保ち、同じ対戦 (Light League は `llgid`、他のセット戦は `scid`)
+ * の行は最初の位置の 1 枚にまとめて、表示は最も進んだゲームにする (公式の Live 一覧も `scid` ごとに 1 枚)。
+ * 終了した行は使わない (進行中と表示しない)。名前が同じでも ID が違えば別の対戦。
  */
 export function onlineCards(rows: readonly GameRow[]): OnlineCard[] {
   const cards: OnlineCard[] = [];
   const at = new Map<string, number>();
   for (const row of rows) {
-    const index = row.scid ? at.get(row.scid) : undefined;
+    if (row.finished) continue;
+    const group = groupOf(row);
+    const index = group ? at.get(group) : undefined;
     if (index !== undefined) {
       if (laterGame(row, cards[index].row)) cards[index] = cardOf(row);
       continue;
     }
-    if (row.scid) at.set(row.scid, cards.length);
+    if (group) at.set(group, cards.length);
     cards.push(cardOf(row));
   }
   return cards;

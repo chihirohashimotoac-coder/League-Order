@@ -4,8 +4,8 @@ import { Icon } from '../../../components/icons';
 import { describeN01Error } from '../../../integrations/n01/client';
 import type { MatchesApi } from '../api';
 import type { MatchesApiFactory } from '../environment';
-import type { BrowseCategory, BrowsePage, LeagueItem, OnlineCard, TournamentItem } from '../browse';
-import { BROWSE_CATEGORIES, LEAGUE_PAGE, N01_ONLINE_LOBBY_URL, ONLINE_PAGE, TOURNAMENT_PAGE, TOURNAMENT_STATUS_LABEL, appendPage, browseLabel, mayHaveMore, onlineCards } from '../browse';
+import type { BrowseCategory, BrowsePage, LeagueItem, LightLeaguePage, OnlineCard, TournamentItem } from '../browse';
+import { BROWSE_CATEGORIES, LEAGUE_PAGE, N01_ONLINE_LOBBY_URL, ONLINE_PAGE, TOURNAMENT_PAGE, TOURNAMENT_STATUS_LABEL, appendPage, browseLabel, mayHaveMore, mergeLightLeague, onlineCards } from '../browse';
 import type { GameRow } from '../parse';
 import { formatClock, useFollowed } from './useMatchContext';
 
@@ -51,6 +51,11 @@ const memory = new Map<BrowseCategory, Saved>();
 let returning: BrowseCategory | null = null;
 /** n01オンラインの「Light League」の絞り込み (戻ったときも保つ。一覧を開き直すと OFF)。 */
 let lightOnly = false;
+
+/** Light League の中継の読み込み (通常の一覧とは別に 1 ページだけ)。 */
+type LightState = { status: 'loading' } | { status: 'error'; error: string } | ({ status: 'ready' } & LightLeaguePage);
+/** 試合を開いて戻ったとき、通常の一覧と一緒に戻す。 */
+let lightMemory: LightState | null = null;
 /** 一覧を最初から表示しなおすまでの時間 (カテゴリ切替で前の一覧を使う上限)。 */
 const REUSE_MS = 10 * 60_000;
 
@@ -58,7 +63,10 @@ const REUSE_MS = 10 * 60_000;
 export function startBrowse(category: BrowseCategory): void {
   memory.delete(category);
   if (returning === category) returning = null;
-  if (category === 'online') lightOnly = false;
+  if (category === 'online') {
+    lightOnly = false;
+    lightMemory = null;
+  }
 }
 
 /** テスト用: 記憶をすべて消す。 */
@@ -66,6 +74,7 @@ export function resetBrowseMemory(): void {
   memory.clear();
   returning = null;
   lightOnly = false;
+  lightMemory = null;
 }
 
 const initial = <T,>(query: string): ListState<T> => ({ status: 'loading', items: [], query, fetchedAt: null, skip: 0, more: false, loadingMore: false, error: null, excluded: 0, unreadable: 0 });
@@ -448,6 +457,35 @@ function OnlineRow({ card, current, onOpen, testId = 'browse-online' }: { card: 
   );
 }
 
+/** Light League の中継: 読み込み中・取得できなかった・確認した範囲が限られる、を「該当なし」と分けて示す。 */
+function RelayNotes({ relay, reached, onRetry }: { relay: LightState; reached: number | null; onRetry: () => void }): React.JSX.Element | null {
+  if (relay.status === 'loading') {
+    return (
+      <p className="muted small-text" role="status" data-testid="light-league-status">
+        Light League の中継を読み込み中…
+      </p>
+    );
+  }
+  if (relay.status === 'error') {
+    return (
+      <div className="notice danger browse-error" role="alert" data-testid="light-league-error">
+        <Icon name="alert" size={18} />
+        <span className="grow small-text">Light League の中継を取得できませんでした (通常の試合は表示しています): {relay.error}</span>
+        <button type="button" className="btn small" onClick={onRetry}>
+          再試行
+        </button>
+      </div>
+    );
+  }
+  // 中継の 1 ページが、通常の一覧の読み込んだ範囲 (`reached` 以降、null = 最後まで) を覆っていれば言わない。
+  if (!relay.full || relay.oldest === null || (reached !== null && relay.oldest <= reached)) return null;
+  return (
+    <p className="muted small-text" data-testid="light-league-range">
+      Light League の中継は、開始 {formatClock(relay.oldest * 1000)} 以降のものだけを確認しています。
+    </p>
+  );
+}
+
 function OnlineList({ api, current, onGame }: { api: MatchesApi; current: string | null; onGame: (mid: string, title: string) => void }): React.JSX.Element {
   const list = useBrowseList<GameRow>('online', (options) => api.browseOnline(options), (row) => row.mid, ONLINE_PAGE);
   const ref = useRef<HTMLUListElement>(null);
@@ -455,11 +493,43 @@ function OnlineList({ api, current, onGame }: { api: MatchesApi; current: string
   const followed = useFollowed();
   const [light, setLight] = useState(lightOnly);
   const { state } = list;
-  const cards = useMemo(() => onlineCards(state.items), [state.items]);
+  // 通常の一覧を戻した・使い回したときは、一緒に残した Light League も使う。それ以外は読み直す。
+  const [relay, setRelay] = useState<LightState>(() => (state.status === 'ready' && lightMemory ? lightMemory : { status: 'loading' }));
+  const relaySequence = useRef(0);
+  const relayAbort = useRef<AbortController | null>(null);
+  const readRelay = (): void => {
+    const ticket = ++relaySequence.current;
+    relayAbort.current?.abort();
+    const abort = new AbortController();
+    relayAbort.current = abort;
+    setRelay({ status: 'loading' });
+    api.browseLightLeague(abort.signal).then(
+      (page) => {
+        if (ticket === relaySequence.current) setRelay({ status: 'ready', ...page });
+      },
+      (reason: unknown) => {
+        if (ticket === relaySequence.current) setRelay({ status: 'error', error: describeN01Error(reason) });
+      },
+    );
+  };
+  useEffect(() => {
+    if (relay.status === 'loading') readRelay();
+    return () => relayAbort.current?.abort();
+    // 最初の 1 回だけ (以降は更新・再試行の操作で読む)。
+  }, []);
+  useEffect(() => {
+    if (relay.status !== 'loading') lightMemory = relay;
+  }, [relay]);
+  const reload = (): void => {
+    list.reload();
+    readRelay();
+  };
+  const rows = useMemo(() => (relay.status === 'ready' ? mergeLightLeague(state.items, relay.items, state.more) : state.items), [state.items, state.more, relay]);
+  const cards = useMemo(() => onlineCards(rows), [rows]);
   const needle = list.draft.trim().toLowerCase();
-  // 絞り込みは n01 の並びから抜き出すだけ (残ったカードの順は変えない)。
+  // 絞り込みは並びから抜き出すだけ (残ったカードの順は変えない)。注目選手の欄にも同じ条件を使う。
   const shown = cards.filter((card) => (!light || card.lightLeague) && (!needle || sideNames(card.row).some((name) => name.toLowerCase().includes(needle))));
-  const starred = cards.map((card) => ({ card, names: sideNames(card.row).filter((name) => followed.names.has(name)) })).filter((entry) => entry.names.length > 0);
+  const starred = (light ? shown : cards).map((card) => ({ card, names: sideNames(card.row).filter((name) => followed.names.has(name)) })).filter((entry) => entry.names.length > 0);
   const open = (card: OnlineCard): void => {
     list.remember(card.key);
     onGame(card.row.mid, vsTitle(card.row));
@@ -494,7 +564,8 @@ function OnlineList({ api, current, onGame }: { api: MatchesApi; current: string
           Light League
         </button>
       </div>
-      <Meta state={state} noun="試合" order="開始の新しい順 (大会・リーグ・中継を除く)" onReload={list.reload} />
+      <Meta state={state} noun="試合" order="開始の新しい順 (大会・リーグ・中継を除く。Light League の中継は含む)" onReload={reload} />
+      <RelayNotes relay={relay} reached={state.more && state.items.length ? Math.min(...state.items.map((row) => row.startTime ?? 0)) : null} onRetry={readRelay} />
       {starred.length ? (
         <section className="followed-now" aria-label="注目選手" data-testid="followed-now">
           <h3 className="section-mini">
@@ -517,9 +588,11 @@ function OnlineList({ api, current, onGame }: { api: MatchesApi; current: string
           <OnlineRow key={card.key} card={card} current={current === card.row.mid} onOpen={() => open(card)} />
         ))}
       </ul>
-      <Empty state={state} noun={light ? 'Light League の試合' : '試合'} filtered={(needle || light) && state.items.length > 0 && shown.length === 0 ? list.draft.trim() : undefined} />
+      {light && relay.status !== 'ready' && shown.length === 0 ? null : (
+        <Empty state={state} noun={light ? 'Light League の試合' : '試合'} filtered={(needle || light) && cards.length > 0 && shown.length === 0 ? list.draft.trim() : light && cards.length === 0 ? '' : undefined} />
+      )}
       <Notes state={state} />
-      <Footer state={state} noun="試合" pageSize={ONLINE_PAGE} onMore={list.more} onRetry={list.reload} />
+      <Footer state={state} noun="試合" pageSize={ONLINE_PAGE} onMore={list.more} onRetry={reload} />
     </>
   );
 }

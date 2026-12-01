@@ -92,28 +92,37 @@ export function browseOnlineRows(): Record<string, unknown>[] {
   ];
 }
 
-/** Light League の対戦 (架空)。A と C は表示名が同じで `scid` が違う別の対戦。 */
+/** Light League の対戦 (架空)。A と C は表示名が同じで `llgid`・`scid` が違う別の対戦。 */
 export const LIGHT_A_SCID = 'scid_LgtA0001_1799999000000';
 export const LIGHT_B_SCID = 'scid_LgtB0002_1799999000000';
 export const LIGHT_C_SCID = 'scid_LgtC0003_1799999000000';
+/** 実データと同じ形 (base64 の JSON) の架空の `llgid`。 */
+const llgidOf = (home: number, away: number): string => btoa(JSON.stringify({ sid: 7, tidH: home, tidA: away, round: 6 }));
+export const LIGHT_A_ID = llgidOf(9001, 9002);
+export const LIGHT_B_ID = llgidOf(9003, 9004);
+export const LIGHT_C_ID = llgidOf(9005, 9006);
 const LIGHT_GAMES = ['シングルス1', 'ダブルス1', 'ダブルス2', 'ダブルス3'] as const;
 export const lightMid = (match: 'A' | 'B' | 'C', game: number): string => `Lgt${match}G${game}_${1_799_999_000_000 + game}`;
+/** タイトルは Light League でも `llgid` の無い中継 (Light League として扱わない)。 */
+export const RELAY_LOOKALIKE_MID = 'RlyLook_1799999300000';
 
 /**
- * Light League の進行中のゲームの行 (架空。オンラインの一覧と単体テストの表示ロジック用)。形は 2026-11-16 の
- * 実データ (タイトル「【Light League】R<n> <チーム> vs <チーム> <ゲーム名>」、同じ対戦は同じ `scid`) に合わせる
- * (一覧の取得項目に `currentSet` は無いので持たせない)。ただし実データの Light League は `relayMode` 1 を持ち、
- * オンラインの取得条件で除かれる。ここでは一覧の表示を確かめるため `relayMode` を持たせない (実データとは異なる)。
+ * 進行中の中継 (`match/list` live=1・endMatch=0・relayMode=1・tdid__exists=0) の応答。形は 2026-11-30 の
+ * 実データ (Light League R7: 全ゲームが `relayMode` 1・同じ `llgid`・同じ `scid`・`currentSet` 0〜10、
+ * タイトル「【Light League】R<n> <チーム> vs <チーム> <ゲーム名>」) に合わせた架空の行。
  *
- * - A: `game` が進行中 (既定 2 = ダブルス2)。`game` が 2 のときだけ、一つ前のゲームの行も終了前のまま残っている
- *   (一覧の遅れ)。次のゲームは開始が新しいので、n01 の並び (開始の新しい順) では先頭に来る。
- * - B: 別の対戦。C: A と同じチーム名の別の対戦 (`scid` が違う)。
+ * - `light` が `undefined`: Light League の無い中継だけ (他の中継と、`llgid` の無いタイトルだけの中継)。
+ * - `light` = 対戦 A の進行中のゲーム (2 = ダブルス2)。2 のときだけ、一つ前のゲームの行も終了前のまま残っている
+ *   (一覧の遅れ)。次のゲームは開始が新しい。B は別の対戦、C は A と同じチーム名の別の対戦。
  */
-export function lightLeagueRows(game = 2): Record<string, unknown>[] {
+export function relayRows(light?: number): Record<string, unknown>[] {
   const base = 1_799_999_990;
-  const row = (match: 'A' | 'B' | 'C', scid: string, at: number, teams: [string, string], startTime: number): Record<string, unknown> => ({
+  const row = (match: 'A' | 'B' | 'C', llgid: string, scid: string, at: number, teams: [string, string], startTime: number): Record<string, unknown> => ({
     mid: lightMid(match, at),
     scid,
+    llgid,
+    relayMode: 1,
+    currentSet: at,
     match_type: '01',
     title: `【Light League】R6 ${teams[0]} vs ${teams[1]} ${LIGHT_GAMES[at]}`,
     startTime,
@@ -122,22 +131,26 @@ export function lightLeagueRows(game = 2): Record<string, unknown>[] {
     statsData: [{ ...side(teams[0], 1), winSets: at }, { ...side(teams[1], 0), winSets: 0 }],
   });
   const ab: [string, string] = ['Alpha Darts', 'Bravo Arrows'];
-  return [
-    row('A', LIGHT_A_SCID, game, ab, game === 2 ? base - 50 : base + 5),
-    row('B', LIGHT_B_SCID, 1, ['Charlie Club', 'Delta Flights'], base - 200),
-    ...(game === 2 ? [row('A', LIGHT_A_SCID, 1, ab, base - 400)] : []),
-    row('C', LIGHT_C_SCID, 0, ab, base - 600),
+  const others: Record<string, unknown>[] = [
+    { mid: 'RlyOther_1799999950000', relayMode: 1, scid: '', title: '', match_type: '01', startTime: base - 40, endMatch: 0, updateTime: NOW_MS - 5_000, statsData: [side('Relay Left', 0), side('Relay Right', 1)] },
+    { mid: RELAY_LOOKALIKE_MID, relayMode: 1, scid: 'scid_Look_1799999300000', title: '【Light League】R6 Echo vs Foxtrot ダブルス1', match_type: '01', startTime: base - 300, endMatch: 0, updateTime: NOW_MS - 5_000, statsData: [side('Echo', 0), side('Foxtrot', 0)] },
   ];
+  if (light === undefined) return others;
+  return [
+    ...others,
+    row('A', LIGHT_A_ID, LIGHT_A_SCID, light, ab, light === 2 ? base - 50 : base + 5),
+    row('B', LIGHT_B_ID, LIGHT_B_SCID, 1, ['Charlie Club', 'Delta Flights'], base - 200),
+    ...(light === 2 ? [row('A', LIGHT_A_ID, LIGHT_A_SCID, 1, ab, base - 400)] : []),
+    row('C', LIGHT_C_ID, LIGHT_C_SCID, 0, ab, base - 600),
+  ].sort((x, y) => Number(y.startTime) - Number(x.startTime));
 }
 
 export interface BrowseReplyOptions {
   /** このカテゴリの読み込みを失敗させる (n01 がエラーを返す)。 */
-  fail?: Partial<Record<'online' | 'tournament' | 'league', boolean>>;
-  /** オンラインの一覧に Light League の行 (lightLeagueRows) を混ぜる。値は対戦 A の進行中のゲーム。プレビューでは使わない。 */
+  fail?: Partial<Record<'online' | 'tournament' | 'league' | 'light', boolean>>;
+  /** 進行中の中継に Light League の対戦を混ぜる (relayRows)。値は対戦 A の進行中のゲーム。プレビューでは使わない。 */
   lightLeague?: number;
 }
-
-const byStartDesc = (rows: Record<string, unknown>[]): Record<string, unknown>[] => [...rows].sort((a, b) => Number(b.startTime) - Number(a.startTime));
 
 const page = <T,>(rows: T[], params: Record<string, string>): T[] => {
   const skip = Number(params.skip ?? 0);
@@ -168,8 +181,11 @@ export function browseReply(operation: string, params: Record<string, string>, o
   }
   if (operation === 'match/list' && params.live === '1' && params.tdid__exists === '0' && params.relayMode__exists === '0') {
     if (options.fail?.online) return { result: -54, error: 'query too slow' };
-    const rows = options.lightLeague === undefined ? browseOnlineRows() : byStartDesc([...browseOnlineRows(), ...lightLeagueRows(options.lightLeague)]);
-    return { result: 0, list: page(rows, params) };
+    return { result: 0, list: page(browseOnlineRows(), params) };
+  }
+  if (operation === 'match/list' && params.live === '1' && params.relayMode === '1' && params.tdid__exists === '0') {
+    if (options.fail?.light) return { result: -54, error: 'query too slow' };
+    return { result: 0, list: page(relayRows(options.lightLeague), params) };
   }
   // The online game, read by its id (archive first: not there until it ends; then the live list).
   if (operation === 'match/list' && params.mid === ONLINE_MID) return { result: 0, list: params.live === '1' ? [browseOnlineRows()[0]] : [] };

@@ -1,13 +1,14 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
+import { useEffect } from 'react';
 import { act, cleanup, fireEvent, render, screen } from '@testing-library/react';
 import { MatchesApi } from '../api';
 import type { AnalyticsTransport } from '../../analytics/api/readApi';
 import { RequestGovernor } from '../governor';
 import type { MatchesApiFactory } from '../environment';
 import type { BrowseCategory } from '../browse';
-import { AppStoreProvider } from '../../../state/appStore';
+import { AppStoreProvider, useAppStore } from '../../../state/appStore';
 import { BrowseView, resetBrowseMemory } from './BrowseView';
-import { LIGHT_A_SCID, LIGHT_B_SCID, LIGHT_C_SCID, ONLINE_MID, browseReply, lightMid } from '../../../test/n01/browse';
+import { LIGHT_A_ID, LIGHT_B_ID, LIGHT_C_ID, ONLINE_MID, browseReply, lightMid } from '../../../test/n01/browse';
 
 /**
  * 一覧の非同期の競合: 後から送った検索・カテゴリ切替の応答を、先に送った古い応答で上書きしない。
@@ -47,11 +48,22 @@ const flush = async (): Promise<void> => {
   });
 };
 
-function view(factory: MatchesApiFactory, category: BrowseCategory, onCategory = vi.fn()) {
+/** 注目選手を登録してから中身を描く (ストアの読み込みを待つ)。 */
+function Followed({ names, children }: { names: string[]; children: React.ReactNode }): React.JSX.Element | null {
+  const store = useAppStore();
+  useEffect(() => {
+    if (store.ready && names.length && (store.settings.followed?.length ?? 0) !== names.length) store.updateSettings({ followed: names.map((name) => ({ name, team: null })) });
+  }, [store, names]);
+  return store.ready ? <>{children}</> : null;
+}
+
+function view(factory: MatchesApiFactory, category: BrowseCategory, onCategory = vi.fn(), followed: string[] = []) {
   const props = { factory, backLabel: '戻る', onBack: vi.fn(), onCategory, onTournament: vi.fn(), onLeague: vi.fn(), onGame: vi.fn() };
   const result = render(
     <AppStoreProvider>
-      <BrowseView category={category} {...props} />
+      <Followed names={followed}>
+        <BrowseView category={category} {...props} />
+      </Followed>
     </AppStoreProvider>,
   );
   return {
@@ -60,7 +72,9 @@ function view(factory: MatchesApiFactory, category: BrowseCategory, onCategory =
     show: (next: BrowseCategory) =>
       result.rerender(
         <AppStoreProvider>
-          <BrowseView category={next} {...props} />
+          <Followed names={followed}>
+            <BrowseView category={next} {...props} />
+          </Followed>
         </AppStoreProvider>,
       ),
   };
@@ -180,17 +194,22 @@ describe('BrowseView', () => {
     expect(screen.getByTestId('official-lobby').getAttribute('href')).toBe('https://n01darts.com/n01/online/');
   });
 
-  it('オンライン: 「Light League」は押すたびに絞り込みを切り替え、残ったカードの順を保ち、検索とは AND', async () => {
+  it('オンライン: 「Light League」は押すたびに絞り込みを切り替え、残ったカードの順を保ち、検索とは AND。注目選手の欄にも効く', async () => {
     const { pending, factory } = manual({ lightLeague: 2 });
-    const { props } = view(factory, 'online');
+    const { props } = view(factory, 'online', vi.fn(), ['Alpha Darts', 'LL']);
     await flush();
-    pending[0].resolve();
+    const relay = pending.find((entry) => entry.params.relayMode === '1')!;
+    expect(relay.params).toMatchObject({ live: '1', endMatch: '0', tdid__exists: '0' });
+    pending.find((entry) => entry.params.relayMode__exists === '0')!.resolve();
+    relay.resolve();
     await flush();
     const keys = (): (string | null)[] => screen.queryAllByTestId('browse-online').map((row) => row.getAttribute('data-browse-key'));
+    const starred = (): string[] => screen.queryAllByTestId('followed-row').map((row) => row.getAttribute('data-browse-key') ?? '');
     const toggle = screen.getByRole('button', { name: 'Light League' });
     expect(toggle.getAttribute('aria-pressed')).toBe('false');
-    // OFF: 通常の試合と Light League が n01 の並びで混在し、同じ対戦は 1 枚。
-    expect(keys()).toEqual([ONLINE_MID, `scid:${LIGHT_A_SCID}`, 'Onl1Demo_1799999900000', `scid:${LIGHT_B_SCID}`, 'Onl2Demo_1799999600000', 'Onl3Demo_1799999500000', `scid:${LIGHT_C_SCID}`]);
+    // OFF: 通常の試合と Light League (中継) が開始の新しい順で混在し、同じ対戦は 1 枚。llgid の無い中継は出さない。
+    expect(keys()).toEqual([ONLINE_MID, `llgid:${LIGHT_A_ID}`, 'Onl1Demo_1799999900000', `llgid:${LIGHT_B_ID}`, 'Onl2Demo_1799999600000', 'Onl3Demo_1799999500000', `llgid:${LIGHT_C_ID}`]);
+    expect(starred()).toEqual([`followed:${ONLINE_MID}`, `followed:llgid:${LIGHT_A_ID}`, `followed:llgid:${LIGHT_C_ID}`]);
     const a = screen.getAllByTestId('browse-online')[1];
     expect(a.textContent).toContain('Alpha Darts');
     expect(a.textContent).toContain('Bravo Arrows');
@@ -200,10 +219,12 @@ describe('BrowseView', () => {
 
     fireEvent.click(toggle);
     expect(toggle.getAttribute('aria-pressed')).toBe('true');
-    expect(keys()).toEqual([`scid:${LIGHT_A_SCID}`, `scid:${LIGHT_B_SCID}`, `scid:${LIGHT_C_SCID}`]);
+    expect(keys()).toEqual([`llgid:${LIGHT_A_ID}`, `llgid:${LIGHT_B_ID}`, `llgid:${LIGHT_C_ID}`]);
+    expect(starred()).toEqual([`followed:llgid:${LIGHT_A_ID}`, `followed:llgid:${LIGHT_C_ID}`]);
     const box = screen.getByRole('searchbox', { name: '選手名で絞り込み (読み込んだ範囲)' });
-    fireEvent.change(box, { target: { value: 'alpha' } });
-    expect(keys()).toEqual([`scid:${LIGHT_A_SCID}`, `scid:${LIGHT_C_SCID}`]);
+    fireEvent.change(box, { target: { value: 'delta' } });
+    expect(keys()).toEqual([`llgid:${LIGHT_B_ID}`]);
+    expect(screen.queryByTestId('followed-now')).toBeNull();
     fireEvent.change(box, { target: { value: 'Чернышов' } });
     expect(keys()).toEqual([]);
     expect(screen.getByTestId('browse-empty').textContent).toBe('「Чернышов」に一致するLight League の試合は、読み込んだ範囲にありません。');
@@ -219,14 +240,34 @@ describe('BrowseView', () => {
     expect(props.onGame).toHaveBeenCalledWith(lightMid('A', 2), 'Alpha Darts vs Bravo Arrows');
   });
 
-  it('オンライン: Light League の試合が読み込んだ範囲に無ければ、ON で空と伝える', async () => {
+  it('オンライン: Light League の中継が無ければ ON で「該当なし」、取得できなければ「該当なし」と言わずに失敗を伝え、通常の一覧は使える', async () => {
     const { pending, factory } = manual();
     view(factory, 'online');
     await flush();
-    pending[0].resolve();
+    pending.find((entry) => entry.params.relayMode__exists === '0')!.resolve();
+    pending.find((entry) => entry.params.relayMode === '1')!.fail();
     await flush();
+    expect(screen.getAllByTestId('browse-online')).toHaveLength(4);
+    expect(screen.getByTestId('light-league-error').textContent).toContain('Light League の中継を取得できませんでした');
     fireEvent.click(screen.getByRole('button', { name: 'Light League' }));
     expect(screen.queryAllByTestId('browse-online')).toHaveLength(0);
+    expect(screen.queryByTestId('browse-empty')).toBeNull();
+    // 再試行: Light League の中継だけを読み直す (今度は無い)。
+    fireEvent.click(screen.getByTestId('light-league-error').querySelector('button')!);
+    await flush();
+    pending.filter((entry) => entry.params.relayMode === '1').at(-1)!.resolve();
+    await flush();
+    expect(screen.queryByTestId('light-league-error')).toBeNull();
     expect(screen.getByTestId('browse-empty').textContent).toBe('Light League の試合は、読み込んだ範囲にありません。');
+  });
+
+  it('オンライン: 中継の 1 ページが通常の一覧の範囲を覆いきれないときは、Light League を確認した範囲を伝える', async () => {
+    const full = Array.from({ length: 100 }, (_, index) => ({ mid: `Rly${index}`, relayMode: 1, scid: '', match_type: '01', startTime: 1_799_999_990 - index, endMatch: 0, statsData: [{ name: 'L' }, { name: 'R' }] }));
+    const transport: AnalyticsTransport = { request: async (operation, params) => (params.relayMode === '1' ? { result: 0, list: full } : browseReply(operation, params)) };
+    const api = new MatchesApi({ transport, governor: new RequestGovernor(100_000), pollPerMinute: 100_000 });
+    view(() => api, 'online');
+    await flush();
+    expect(screen.getAllByTestId('browse-online')).toHaveLength(4);
+    expect(screen.getByTestId('light-league-range').textContent).toContain('以降のものだけを確認しています');
   });
 });
