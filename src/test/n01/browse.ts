@@ -14,6 +14,8 @@ export const BROWSE_JDO_EVENT = 't_Jdo0_0001';
 export const BROWSE_JDO_LEAGUE = 'lg_Jdo0_0001';
 export const BROWSE_ATDO = 'lg_l3hI_3397';
 const NOW_MS = 1_800_000_000_000;
+/** 一覧のフィクスチャの「いま」(UNIX ミリ秒)。Light League の鮮度判定のテストは時計をここに固定する。 */
+export const BROWSE_NOW_MS = NOW_MS;
 
 const T_TITLES = [
   'Sample Open メンズシングルス',
@@ -92,9 +94,100 @@ export function browseOnlineRows(): Record<string, unknown>[] {
   ];
 }
 
+/** Light League の対戦 (架空)。A と C は表示名が同じで `llgid`・`scid` が違う別の対戦。 */
+export const LIGHT_A_SCID = 'scid_LgtA0001_1799999000000';
+export const LIGHT_B_SCID = 'scid_LgtB0002_1799999000000';
+export const LIGHT_C_SCID = 'scid_LgtC0003_1799999000000';
+/** 実データと同じ形 (base64 の JSON) の架空の `llgid`。 */
+const llgidOfRound = (home: number, away: number, round: number): string => btoa(JSON.stringify({ sid: 7, tidH: home, tidA: away, round }));
+const llgidOf = (home: number, away: number): string => llgidOfRound(home, away, 6);
+export const LIGHT_A_ID = llgidOf(9001, 9002);
+export const LIGHT_B_ID = llgidOf(9003, 9004);
+export const LIGHT_C_ID = llgidOf(9005, 9006);
+const LIGHT_GAMES = ['シングルス1', 'ダブルス1', 'ダブルス2', 'ダブルス3'] as const;
+export const lightMid = (match: 'A' | 'B' | 'C', game: number): string => `Lgt${match}G${game}_${1_799_999_000_000 + game}`;
+/**
+ * 2026-12-01 の実例を模した放置行: 11/26 の R3 第 1 ゲームが、公式では終了済みなのに n01 に `endMatch=0` のまま、
+ * 開始時刻から更新されずに残っていた。ここでは「いま」の 5 日前に始まり、そのまま止まっている。
+ */
+export const LIGHT_STALE_MID = 'LgtStale_1799568000000';
+export const LIGHT_STALE_ID = llgidOfRound(9007, 9008, 3);
+/** 5 時間前に始まり、最後の更新は 30 秒前 (長く続いている進行中の対戦)。 */
+export const LIGHT_LONG_MID = 'LgtLong_1799982000000';
+export const LIGHT_LONG_ID = llgidOfRound(9009, 9010, 6);
+/** タイトルは Light League でも `llgid` の無い中継 (Light League として扱わない)。 */
+export const RELAY_LOOKALIKE_MID = 'RlyLook_1799999300000';
+
+/**
+ * 進行中の中継 (`match/list` live=1・endMatch=0・relayMode=1・tdid__exists=0) の応答。形は 2026-11-30 の
+ * 実データ (Light League R7: 全ゲームが `relayMode` 1・同じ `llgid`・同じ `scid`・`currentSet` 0〜10、
+ * タイトル「【Light League】R<n> <チーム> vs <チーム> <ゲーム名>」) に合わせた架空の行。
+ *
+ * - `light` が `undefined`: Light League の無い中継だけ (他の中継と、`llgid` の無いタイトルだけの中継)。
+ * - `light` = 対戦 A の進行中のゲーム (2 = ダブルス2)。2 のときだけ、一つ前のゲームの行も終了前のまま残っている
+ *   (一覧の遅れ)。次のゲームは開始が新しい。B は別の対戦、C は A と同じチーム名の別の対戦。
+ */
+export function relayRows(light?: number): Record<string, unknown>[] {
+  const base = 1_799_999_990;
+  const row = (match: 'A' | 'B' | 'C', llgid: string, scid: string, at: number, teams: [string, string], startTime: number): Record<string, unknown> => ({
+    mid: lightMid(match, at),
+    scid,
+    llgid,
+    relayMode: 1,
+    currentSet: at,
+    match_type: '01',
+    title: `【Light League】R6 ${teams[0]} vs ${teams[1]} ${LIGHT_GAMES[at]}`,
+    startTime,
+    endMatch: 0,
+    updateTime: NOW_MS - 4_000,
+    statsData: [{ ...side(teams[0], 1), winSets: at }, { ...side(teams[1], 0), winSets: 0 }],
+  });
+  const ab: [string, string] = ['Alpha Darts', 'Bravo Arrows'];
+  const others: Record<string, unknown>[] = [
+    { mid: 'RlyOther_1799999950000', relayMode: 1, scid: '', title: '', match_type: '01', startTime: base - 40, endMatch: 0, updateTime: NOW_MS - 5_000, statsData: [side('Relay Left', 0), side('Relay Right', 1)] },
+    { mid: RELAY_LOOKALIKE_MID, relayMode: 1, scid: 'scid_Look_1799999300000', title: '【Light League】R6 Echo vs Foxtrot ダブルス1', match_type: '01', startTime: base - 300, endMatch: 0, updateTime: NOW_MS - 5_000, statsData: [side('Echo', 0), side('Foxtrot', 0)] },
+  ];
+  if (light === undefined) return others;
+  return [
+    ...others,
+    row('A', LIGHT_A_ID, LIGHT_A_SCID, light, ab, light === 2 ? base - 50 : base + 5),
+    row('B', LIGHT_B_ID, LIGHT_B_SCID, 1, ['Charlie Club', 'Delta Flights'], base - 200),
+    ...(light === 2 ? [row('A', LIGHT_A_ID, LIGHT_A_SCID, 1, ab, base - 400)] : []),
+    row('C', LIGHT_C_ID, LIGHT_C_SCID, 0, ab, base - 600),
+    {
+      mid: LIGHT_STALE_MID,
+      scid: 'scid_LgtStale_1799568000001',
+      llgid: LIGHT_STALE_ID,
+      relayMode: 1,
+      currentSet: 0,
+      match_type: '01',
+      title: '【Light League】R3 Thancoeur&Sammystone vs BarreL シングルス1',
+      startTime: 1_799_568_000,
+      endMatch: 0,
+      updateTime: 1_799_568_000_000,
+      statsData: [side('Thancoeur&Sammystone', 0), side('バレル', 0)],
+    },
+    {
+      mid: LIGHT_LONG_MID,
+      scid: 'scid_LgtLong_1799982000000',
+      llgid: LIGHT_LONG_ID,
+      relayMode: 1,
+      currentSet: 9,
+      match_type: '01',
+      title: '【Light League】R6 Golf Club vs Hotel Darts ダブルス4',
+      startTime: 1_799_982_000,
+      endMatch: 0,
+      updateTime: NOW_MS - 30_000,
+      statsData: [side('Golf Club', 1), side('Hotel Darts', 1)],
+    },
+  ].sort((x, y) => Number(y.startTime) - Number(x.startTime));
+}
+
 export interface BrowseReplyOptions {
   /** このカテゴリの読み込みを失敗させる (n01 がエラーを返す)。 */
-  fail?: Partial<Record<'online' | 'tournament' | 'league', boolean>>;
+  fail?: Partial<Record<'online' | 'tournament' | 'league' | 'light', boolean>>;
+  /** 進行中の中継に Light League の対戦を混ぜる (relayRows)。値は対戦 A の進行中のゲーム。プレビューでは使わない。 */
+  lightLeague?: number;
 }
 
 const page = <T,>(rows: T[], params: Record<string, string>): T[] => {
@@ -127,6 +220,10 @@ export function browseReply(operation: string, params: Record<string, string>, o
   if (operation === 'match/list' && params.live === '1' && params.tdid__exists === '0' && params.relayMode__exists === '0') {
     if (options.fail?.online) return { result: -54, error: 'query too slow' };
     return { result: 0, list: page(browseOnlineRows(), params) };
+  }
+  if (operation === 'match/list' && params.live === '1' && params.relayMode === '1' && params.tdid__exists === '0') {
+    if (options.fail?.light) return { result: -54, error: 'query too slow' };
+    return { result: 0, list: page(relayRows(options.lightLeague), params) };
   }
   // The online game, read by its id (archive first: not there until it ends; then the live list).
   if (operation === 'match/list' && params.mid === ONLINE_MID) return { result: 0, list: params.live === '1' ? [browseOnlineRows()[0]] : [] };

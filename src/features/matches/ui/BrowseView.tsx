@@ -1,13 +1,14 @@
-import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { useContext, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { onTabListKeyDown } from '../../../components/ui';
 import { Icon } from '../../../components/icons';
 import { describeN01Error } from '../../../integrations/n01/client';
 import type { MatchesApi } from '../api';
 import type { MatchesApiFactory } from '../environment';
-import type { BrowseCategory, BrowsePage, LeagueItem, TournamentItem } from '../browse';
-import { BROWSE_CATEGORIES, LEAGUE_PAGE, N01_ONLINE_LOBBY_URL, ONLINE_PAGE, TOURNAMENT_PAGE, TOURNAMENT_STATUS_LABEL, appendPage, browseLabel, mayHaveMore } from '../browse';
+import type { BrowseCategory, BrowsePage, LeagueItem, LightLeaguePage, OnlineCard, TournamentItem } from '../browse';
+import { BROWSE_CATEGORIES, LEAGUE_PAGE, N01_ONLINE_LOBBY_URL, ONLINE_PAGE, TOURNAMENT_PAGE, TOURNAMENT_STATUS_LABEL, appendPage, browseLabel, isLiveLightLeague, mayHaveMore, mergeLightLeague, onlineCards } from '../browse';
 import type { GameRow } from '../parse';
 import { formatClock, useFollowed } from './useMatchContext';
+import { WatchShownContext } from './useScreenWake';
 
 /**
  * n01 公式メニューの 3 つの一覧 (n01オンライン → n01トーナメント → n01リーグ)。冒頭に「戻る」「カテゴリ」
@@ -49,6 +50,13 @@ interface Saved {
 const memory = new Map<BrowseCategory, Saved>();
 /** 一覧から大会・リーグ・試合を開いた: 次にこのカテゴリを表示するときは、離れたときの状態に戻す。 */
 let returning: BrowseCategory | null = null;
+/** n01オンラインの「Light League」の絞り込み (戻ったときも保つ。一覧を開き直すと OFF)。 */
+let lightOnly = false;
+
+/** Light League の中継の読み込み (通常の一覧とは別に 1 ページだけ)。 */
+type LightState = { status: 'loading' } | { status: 'error'; error: string } | ({ status: 'ready' } & LightLeaguePage);
+/** 試合を開いて戻ったとき、通常の一覧と一緒に戻す。 */
+let lightMemory: LightState | null = null;
 /** 一覧を最初から表示しなおすまでの時間 (カテゴリ切替で前の一覧を使う上限)。 */
 const REUSE_MS = 10 * 60_000;
 
@@ -56,12 +64,18 @@ const REUSE_MS = 10 * 60_000;
 export function startBrowse(category: BrowseCategory): void {
   memory.delete(category);
   if (returning === category) returning = null;
+  if (category === 'online') {
+    lightOnly = false;
+    lightMemory = null;
+  }
 }
 
 /** テスト用: 記憶をすべて消す。 */
 export function resetBrowseMemory(): void {
   memory.clear();
   returning = null;
+  lightOnly = false;
+  lightMemory = null;
 }
 
 const initial = <T,>(query: string): ListState<T> => ({ status: 'loading', items: [], query, fetchedAt: null, skip: 0, more: false, loadingMore: false, error: null, excluded: 0, unreadable: 0 });
@@ -179,8 +193,9 @@ function useRestore(restore: React.MutableRefObject<{ scrollY: number; focusKey:
 
 const formatDateTime = (sec: number): string => formatClock(sec * 1000);
 
-function Meta({ state, noun, order, onReload }: { state: ListState<unknown>; noun: string; order: string; onReload: () => void }): React.JSX.Element {
-  const count = state.status === 'ready' ? `読み込み済み ${state.items.length} ${noun === '試合' ? '試合' : '件'}${state.more ? ' ・ 続きあり' : ''}` : state.status === 'loading' ? '読み込み中…' : '取得できませんでした';
+/** `loaded`: 数える件数 (省略時は読み込んだ行。オンラインは Light League を含めて結合・集約したカードの数)。 */
+function Meta({ state, noun, order, onReload, loaded = state.items.length }: { state: ListState<unknown>; noun: string; order: string; onReload: () => void; loaded?: number }): React.JSX.Element {
+  const count = state.status === 'ready' ? `読み込み済み ${loaded} ${noun === '試合' ? '試合' : '件'}${state.more ? ' ・ 続きあり' : ''}` : state.status === 'loading' ? '読み込み中…' : '取得できませんでした';
   return (
     <div className="browse-meta small-text" data-testid="browse-meta">
       <span className="browse-meta-text">
@@ -259,7 +274,8 @@ function Empty({ state, noun, filtered }: { state: ListState<unknown>; noun: str
   if (filtered !== undefined) {
     return (
       <p className="small-text browse-empty" data-testid="browse-empty">
-        「{filtered}」に一致する{noun}は、読み込んだ範囲にありません。
+        {filtered ? `「${filtered}」に一致する` : ''}
+        {noun}は、読み込んだ範囲にありません。
       </p>
     );
   }
@@ -406,10 +422,11 @@ function LeagueList({ api, current, onOpen }: { api: MatchesApi; current: string
 const vsTitle = (row: GameRow): string => `${row.sides[0].name} vs ${row.sides[1].name}`;
 const sideNames = (row: GameRow): string[] => [...new Set(row.sides.flatMap((side) => [side.name, ...side.members.map((member) => member.name)]).map((name) => name.trim()))];
 
-function OnlineRow({ row, current, onOpen, testId = 'browse-online' }: { row: GameRow; current: boolean; onOpen: () => void; testId?: string }): React.JSX.Element {
+function OnlineRow({ card, current, onOpen, testId = 'browse-online' }: { card: OnlineCard; current: boolean; onOpen: () => void; testId?: string }): React.JSX.Element {
+  const { row } = card;
   return (
     <N01Row
-      id={row.mid}
+      id={card.key}
       current={current}
       testId={testId}
       onOpen={onOpen}
@@ -429,9 +446,45 @@ function OnlineRow({ row, current, onOpen, testId = 'browse-online' }: { row: Ga
         </>
       }
     >
+      {card.lightLeague ? <span className="tag browse-light" data-testid="light-league-tag">Light League</span> : null}
+      {card.gameName ? (
+        <span className="browse-game" data-testid="online-game">
+          {card.gameName}
+          {' ・ '}
+        </span>
+      ) : null}
       <span>{row.startTime ? `開始 ${formatClock(row.startTime * 1000)}` : '開始時刻 未取得'}</span>
       <span className="muted"> ・ {row.updateTime ? `最終更新 ${formatClock(row.updateTime)}` : '更新時刻 未取得'}</span>
     </N01Row>
+  );
+}
+
+/** Light League の中継: 読み込み中・取得できなかった・確認した範囲が限られる、を「該当なし」と分けて示す。 */
+function RelayNotes({ relay, reached, onRetry }: { relay: LightState; reached: number | null; onRetry: () => void }): React.JSX.Element | null {
+  if (relay.status === 'loading') {
+    return (
+      <p className="muted small-text" role="status" data-testid="light-league-status">
+        Light League の中継を読み込み中…
+      </p>
+    );
+  }
+  if (relay.status === 'error') {
+    return (
+      <div className="notice danger browse-error" role="alert" data-testid="light-league-error">
+        <Icon name="alert" size={18} />
+        <span className="grow small-text">Light League の中継を取得できませんでした (通常の試合は表示しています): {relay.error}</span>
+        <button type="button" className="btn small" onClick={onRetry}>
+          再試行
+        </button>
+      </div>
+    );
+  }
+  // 中継の 1 ページが、通常の一覧の読み込んだ範囲 (`reached` 以降、null = 最後まで) を覆っていれば言わない。
+  if (!relay.full || relay.oldest === null || (reached !== null && relay.oldest <= reached)) return null;
+  return (
+    <p className="muted small-text" data-testid="light-league-range">
+      Light League の中継は、開始 {formatClock(relay.oldest * 1000)} 以降のものだけを確認しています。
+    </p>
   );
 }
 
@@ -440,13 +493,64 @@ function OnlineList({ api, current, onGame }: { api: MatchesApi; current: string
   const ref = useRef<HTMLUListElement>(null);
   useRestore(list.restore, ref);
   const followed = useFollowed();
+  const [light, setLight] = useState(lightOnly);
   const { state } = list;
+  // 通常の一覧を戻した・使い回したときは、一緒に残した Light League も使う。それ以外は読み直す。
+  // 戻したときも、その間に更新の止まった行は出さない (結合・集約の前に判定し直す)。
+  const [relay, setRelay] = useState<LightState>(() =>
+    state.status === 'ready' && lightMemory ? (lightMemory.status === 'ready' ? { ...lightMemory, items: lightMemory.items.filter((row) => isLiveLightLeague(row, Date.now())) } : lightMemory) : { status: 'loading' },
+  );
+  const relaySequence = useRef(0);
+  const relayAbort = useRef<AbortController | null>(null);
+  const readRelay = (): void => {
+    const ticket = ++relaySequence.current;
+    relayAbort.current?.abort();
+    const abort = new AbortController();
+    relayAbort.current = abort;
+    // 読み直しを始めたら、前の結果は戻さない (途中で離れたとき、新しい通常の一覧と古い中継を組み合わせない)。
+    lightMemory = null;
+    setRelay({ status: 'loading' });
+    api.browseLightLeague(abort.signal).then(
+      (page) => {
+        if (ticket === relaySequence.current) setRelay({ status: 'ready', ...page });
+      },
+      (reason: unknown) => {
+        if (ticket === relaySequence.current) setRelay({ status: 'error', error: describeN01Error(reason) });
+      },
+    );
+  };
+  useEffect(() => {
+    if (relay.status === 'loading') readRelay();
+    return () => relayAbort.current?.abort();
+    // 最初の 1 回だけ (以降は更新・再試行の操作で読む)。
+  }, []);
+  useEffect(() => {
+    if (relay.status !== 'loading') lightMemory = relay;
+  }, [relay]);
+  const reload = (): void => {
+    list.reload();
+    readRelay();
+  };
+  // 観戦を開いている間、一覧は隠れたまま残る (WatchPage): 表示に戻ったときも組み直す。
+  const visible = useContext(WatchShownContext);
+  // 組み直すたびに (続きを読んだとき・表示に戻ったときも) その時点の時刻で判定し直す: 取得時は新しくても、その後に止まった行は出さない。
+  const rows = useMemo(
+    () => (relay.status === 'ready' ? mergeLightLeague(state.items, relay.items.filter((row) => isLiveLightLeague(row, Date.now())), state.more) : state.items),
+    // `visible` は組み直すきっかけ (表示に戻った時刻で判定するため)。
+    [state.items, state.more, relay, visible],
+  );
+  const cards = useMemo(() => onlineCards(rows), [rows]);
   const needle = list.draft.trim().toLowerCase();
-  const shown = needle ? state.items.filter((row) => sideNames(row).some((name) => name.toLowerCase().includes(needle))) : state.items;
-  const starred = state.items.map((row) => ({ row, names: sideNames(row).filter((name) => followed.names.has(name)) })).filter((entry) => entry.names.length > 0);
-  const open = (row: GameRow): void => {
-    list.remember(row.mid);
-    onGame(row.mid, vsTitle(row));
+  // 絞り込みは並びから抜き出すだけ (残ったカードの順は変えない)。注目選手の欄にも同じ条件を使う。
+  const shown = cards.filter((card) => (!light || card.lightLeague) && (!needle || sideNames(card.row).some((name) => name.toLowerCase().includes(needle))));
+  const starred = (light ? shown : cards).map((card) => ({ card, names: sideNames(card.row).filter((name) => followed.names.has(name)) })).filter((entry) => entry.names.length > 0);
+  const open = (card: OnlineCard): void => {
+    list.remember(card.key);
+    onGame(card.row.mid, vsTitle(card.row));
+  };
+  const toggleLight = (): void => {
+    lightOnly = !light;
+    setLight(lightOnly);
   };
   return (
     <>
@@ -458,28 +562,34 @@ function OnlineList({ api, current, onGame }: { api: MatchesApi; current: string
         <span className="muted small-text">待機中・ゲーム中・中継中の公式の並びは公式ロビーで確認できます。</span>
       </div>
       <h3 className="section-mini browse-subhead">観戦できる公開試合</h3>
-      <input
-        type="search"
-        className="browse-filter"
-        value={list.draft}
-        onChange={(event) => list.setDraft(event.target.value)}
-        placeholder="選手名で絞り込み (読み込んだ範囲)"
-        aria-label="選手名で絞り込み (読み込んだ範囲)"
-        enterKeyHint="search"
-        autoComplete="off"
-        data-testid="browse-search"
-      />
-      <Meta state={state} noun="試合" order="開始の新しい順 (大会・リーグ・中継を除く)" onReload={list.reload} />
+      <div className="browse-filter-row">
+        <input
+          type="search"
+          className="browse-filter"
+          value={list.draft}
+          onChange={(event) => list.setDraft(event.target.value)}
+          placeholder="選手名で絞り込み (読み込んだ範囲)"
+          aria-label="選手名で絞り込み (読み込んだ範囲)"
+          enterKeyHint="search"
+          autoComplete="off"
+          data-testid="browse-search"
+        />
+        <button type="button" className="browse-light-toggle" aria-pressed={light} onClick={toggleLight} data-testid="light-league-filter">
+          Light League
+        </button>
+      </div>
+      <Meta state={state} noun="試合" order="開始の新しい順 (大会・リーグ・中継を除く。Light League の中継は含む)" onReload={reload} loaded={cards.length} />
+      <RelayNotes relay={relay} reached={state.more && state.items.length ? Math.min(...state.items.map((row) => row.startTime ?? 0)) : null} onRetry={readRelay} />
       {starred.length ? (
         <section className="followed-now" aria-label="注目選手" data-testid="followed-now">
           <h3 className="section-mini">
             <span aria-hidden="true">★</span> 注目選手が出場中
           </h3>
           <ul className="n01-list">
-            {starred.map(({ row, names }) => (
-              <N01Row key={row.mid} id={`followed:${row.mid}`} current={false} testId="followed-row" onOpen={() => open(row)} title={names.join('・')} aside={<span className="tag browse-state state-live">進行中</span>}>
+            {starred.map(({ card, names }) => (
+              <N01Row key={card.key} id={`followed:${card.key}`} current={false} testId="followed-row" onOpen={() => open(card)} title={names.join('・')} aside={<span className="tag browse-state state-live">進行中</span>}>
                 <span>
-                  {row.sides[0].name} {row.sides[0].legsWon ?? 0} - {row.sides[1].legsWon ?? 0} {row.sides[1].name}
+                  {card.row.sides[0].name} {card.row.sides[0].legsWon ?? 0} - {card.row.sides[1].legsWon ?? 0} {card.row.sides[1].name}
                 </span>
               </N01Row>
             ))}
@@ -488,13 +598,16 @@ function OnlineList({ api, current, onGame }: { api: MatchesApi; current: string
         </section>
       ) : null}
       <ul className="n01-list" ref={ref} data-testid="browse-list">
-        {shown.map((row) => (
-          <OnlineRow key={row.mid} row={row} current={current === row.mid} onOpen={() => open(row)} />
+        {shown.map((card) => (
+          <OnlineRow key={card.key} card={card} current={current === card.row.mid} onOpen={() => open(card)} />
         ))}
       </ul>
-      <Empty state={state} noun="試合" filtered={needle && state.items.length > 0 && shown.length === 0 ? list.draft.trim() : undefined} />
+      {/* 空の表示は、実際に出すカードが無く、Light League も確かめ終えたときだけ (読み込み中・失敗は RelayNotes が伝える)。 */}
+      {shown.length > 0 || relay.status !== 'ready' ? null : (
+        <Empty state={state} noun={light ? 'Light League の試合' : '試合'} filtered={(needle || light) && cards.length > 0 ? list.draft.trim() : light ? '' : undefined} />
+      )}
       <Notes state={state} />
-      <Footer state={state} noun="試合" pageSize={ONLINE_PAGE} onMore={list.more} onRetry={list.reload} />
+      <Footer state={state} noun="試合" pageSize={ONLINE_PAGE} onMore={list.more} onRetry={reload} />
     </>
   );
 }

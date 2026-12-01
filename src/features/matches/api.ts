@@ -16,8 +16,8 @@ import { RequestGovernor, sharedGovernor } from './governor';
 import type { LiveTarget } from './livePoller';
 import type { CompetitionDoc, CompetitionSummary, StandingGroup } from './competition';
 import { parseAllStandings, parseCompetition, parseCompetitionList } from './competition';
-import type { BrowsePage, LeagueItem, OnlinePage, TournamentItem } from './browse';
-import { LEAGUE_LIST_PARAMS, ONLINE_LIST_PARAMS, TOURNAMENT_LIST_PARAMS, parseLeaguePage, parseOnlinePage, parseTournamentPage } from './browse';
+import type { BrowsePage, LeagueItem, LightLeaguePage, OnlinePage, TournamentItem } from './browse';
+import { LEAGUE_LIST_PARAMS, LIGHT_LEAGUE_LIST_PARAMS, ONLINE_LIST_PARAMS, TOURNAMENT_LIST_PARAMS, parseLeaguePage, parseLightLeaguePage, parseOnlinePage, parseTournamentPage } from './browse';
 
 /**
  * Read adapter of MATCH RESULTS and LIVE MATCH.
@@ -496,6 +496,12 @@ export class MatchesApi {
   browseOnline(options: { skip?: number; signal?: AbortSignal } = {}): Promise<OnlinePage> {
     const params = withPaging({ ...ONLINE_LIST_PARAMS, fields: `${GAME_FIELDS},relayMode` }, options);
     return this.read('match/list', this.fresh('match/list', params, options.signal), parseOnlinePage);
+  }
+
+  /** Light League の公開中継 (進行中・大会なし) 1 ページ、開始の新しい順。`llgid` を持つ行だけを返す。 */
+  browseLightLeague(signal?: AbortSignal): Promise<LightLeaguePage> {
+    const params = { ...LIGHT_LEAGUE_LIST_PARAMS, fields: `${GAME_FIELDS},relayMode,currentSet,llgid` };
+    return this.read('match/list', this.fresh('match/list', params, signal), (raw) => parseLightLeaguePage(raw, this.now()));
   }
 
   /** One game's row (names, legs) by its id. */

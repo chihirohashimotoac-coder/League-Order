@@ -292,6 +292,8 @@ export interface GameRow {
    * row was read without it. Orders the sets of one match; never a count of sets won.
    */
   currentSet?: number | null;
+  /** Light League の対戦の ID (中継の `llgid`)。読んだ行に無ければ `undefined`。 */
+  llgid?: string | null;
   sides: [GameSide, GameSide];
 }
 
@@ -346,6 +348,7 @@ export function parseGameRows(raw: unknown): { games: GameRow[]; rows: number; u
       finished: num(row.endMatch) === 1,
       cardFinished: num(row.endSchedule) === 1,
       ...(row.currentSet !== undefined ? { currentSet: num(row.currentSet) } : {}),
+      ...(row.llgid !== undefined ? { llgid: str(row.llgid) } : {}),
       sides: sides as [GameSide, GameSide],
     });
   }
