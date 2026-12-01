@@ -390,6 +390,8 @@ describe('BrowseView', () => {
     const keys = (): (string | null)[] => screen.queryAllByTestId('browse-online').map((row) => row.getAttribute('data-browse-key'));
     expect(keys()).toEqual(['llgid:LLhide', 'llgid:LLkeep']);
     expect(screen.queryByTestId('browse-empty')).toBeNull();
+    // 件数は、Light League を含めて結合・集約したカードの数。
+    expect(screen.getByTestId('browse-count').textContent).toBe('読み込み済み 2 試合');
     expect(screen.getAllByTestId('followed-row')).toHaveLength(1);
     fireEvent.click(screen.getAllByTestId('browse-online')[0]);
     expect(props.onGame).toHaveBeenCalledWith('LgtHide_1', 'Hide A vs Hide B');

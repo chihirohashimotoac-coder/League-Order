@@ -193,8 +193,9 @@ function useRestore(restore: React.MutableRefObject<{ scrollY: number; focusKey:
 
 const formatDateTime = (sec: number): string => formatClock(sec * 1000);
 
-function Meta({ state, noun, order, onReload }: { state: ListState<unknown>; noun: string; order: string; onReload: () => void }): React.JSX.Element {
-  const count = state.status === 'ready' ? `読み込み済み ${state.items.length} ${noun === '試合' ? '試合' : '件'}${state.more ? ' ・ 続きあり' : ''}` : state.status === 'loading' ? '読み込み中…' : '取得できませんでした';
+/** `loaded`: 数える件数 (省略時は読み込んだ行。オンラインは Light League を含めて結合・集約したカードの数)。 */
+function Meta({ state, noun, order, onReload, loaded = state.items.length }: { state: ListState<unknown>; noun: string; order: string; onReload: () => void; loaded?: number }): React.JSX.Element {
+  const count = state.status === 'ready' ? `読み込み済み ${loaded} ${noun === '試合' ? '試合' : '件'}${state.more ? ' ・ 続きあり' : ''}` : state.status === 'loading' ? '読み込み中…' : '取得できませんでした';
   return (
     <div className="browse-meta small-text" data-testid="browse-meta">
       <span className="browse-meta-text">
@@ -577,7 +578,7 @@ function OnlineList({ api, current, onGame }: { api: MatchesApi; current: string
           Light League
         </button>
       </div>
-      <Meta state={state} noun="試合" order="開始の新しい順 (大会・リーグ・中継を除く。Light League の中継は含む)" onReload={reload} />
+      <Meta state={state} noun="試合" order="開始の新しい順 (大会・リーグ・中継を除く。Light League の中継は含む)" onReload={reload} loaded={cards.length} />
       <RelayNotes relay={relay} reached={state.more && state.items.length ? Math.min(...state.items.map((row) => row.startTime ?? 0)) : null} onRetry={readRelay} />
       {starred.length ? (
         <section className="followed-now" aria-label="注目選手" data-testid="followed-now">
