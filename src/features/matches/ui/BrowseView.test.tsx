@@ -291,4 +291,71 @@ describe('BrowseView', () => {
     expect(screen.getAllByTestId('browse-online')).toHaveLength(4);
     expect(screen.getByTestId('light-league-range').textContent).toContain('以降のものだけを確認しています');
   });
+
+  it('オンライン: 続きを読んで組み直すときも、その時点の時刻で Light League を判定し直す (取得時 59 分 → 61 分で範囲に入った行は出さない)', async () => {
+    vi.useFakeTimers({ toFake: ['Date'] });
+    const t0 = BROWSE_NOW_MS;
+    vi.setSystemTime(t0);
+    const base = Math.floor(t0 / 1000) - 60;
+    const player = (name: string) => ({ name, winLegs: 0 });
+    // 通常の一覧: 1 ページ目 100 件 (10 秒おき)、2 ページ目 20 件 (その続き)。
+    const normal = Array.from({ length: 120 }, (_, index) => ({ mid: `Nrm${index}`, match_type: '01', startTime: base - index * 10, endMatch: 0, updateTime: t0 - 5_000, statsData: [player(`N${index} 左`), player(`N${index} 右`)] }));
+    const light = (mid: string, llgid: string, teams: [string, string], startTime: number, updateTime: number) => ({
+      mid,
+      scid: `scid_${mid}`,
+      llgid,
+      relayMode: 1,
+      currentSet: 2,
+      match_type: '01',
+      title: `【Light League】R8 ${teams[0]} vs ${teams[1]} ダブルス2`,
+      startTime,
+      endMatch: 0,
+      updateTime,
+      statsData: [player(teams[0]), player(teams[1])],
+    });
+    // どちらも開始は 1 ページ目の最後 (base - 990) より前、2 ページ目の範囲 (base - 1000 〜 base - 1190) の中。
+    const relay = [
+      light('LgtAging_1', 'LLaging', ['Aging Arrows', 'Quiet Club'], base - 1_045, t0 - 59 * 60_000),
+      light('LgtFresh_1', 'LLfresh', ['Fresh Flights', 'Busy Bulls'], base - 1_105, t0 - 30 * 60_000),
+    ];
+    const transport: AnalyticsTransport = {
+      request: async (operation, params) => {
+        if (params.relayMode === '1') return { result: 0, list: relay };
+        if (params.relayMode__exists === '0') {
+          const skip = Number(params.skip ?? 0);
+          return { result: 0, list: normal.slice(skip, skip + Number(params.count)) };
+        }
+        return browseReply(operation, params);
+      },
+    };
+    const api = new MatchesApi({ transport, governor: new RequestGovernor(100_000), pollPerMinute: 100_000 });
+    const { props } = view(() => api, 'online', vi.fn(), ['Aging Arrows', 'Fresh Flights', 'N5 左']);
+    await flush();
+    const keys = (): (string | null)[] => screen.queryAllByTestId('browse-online').map((row) => row.getAttribute('data-browse-key'));
+    const starred = (): string[] => screen.queryAllByTestId('followed-row').map((row) => row.getAttribute('data-browse-key') ?? '');
+    // 取得時: 2 行とも新しい (59 分・30 分) が、開始が 1 ページ目の範囲より前なので、まだ出ない。
+    expect(keys()).toHaveLength(100);
+    expect(keys()).not.toContain('llgid:LLaging');
+    expect(keys()).not.toContain('llgid:LLfresh');
+    expect(starred()).toEqual(['followed:Nrm5']);
+
+    // 一覧を開いたまま 2 分進む (最終更新から 61 分と 32 分)。続きを読むと、2 行とも開始時刻の範囲に入る。
+    vi.setSystemTime(t0 + 2 * 60_000);
+    fireEvent.click(screen.getByTestId('browse-more'));
+    await flush();
+    const after = keys();
+    expect(after).toHaveLength(121);
+    // 通常の試合は n01 の並びのまま後ろに足し、更新の新しい Light League は開始時刻の位置に入る。
+    expect(after.filter((key) => key?.startsWith('Nrm'))).toEqual(normal.map((row) => row.mid));
+    expect(after.indexOf('llgid:LLfresh')).toBe(after.indexOf('Nrm110') + 1);
+    // 61 分止まっている行は、一覧本体にも注目選手の欄にも出ない。
+    expect(after).not.toContain('llgid:LLaging');
+    expect(starred()).toEqual(['followed:Nrm5', 'followed:llgid:LLfresh']);
+    // 絞り込みでも同じ。カードから既存の観戦を開ける。
+    fireEvent.click(screen.getByRole('button', { name: 'Light League' }));
+    expect(keys()).toEqual(['llgid:LLfresh']);
+    expect(starred()).toEqual(['followed:llgid:LLfresh']);
+    fireEvent.click(screen.getAllByTestId('browse-online')[0]);
+    expect(props.onGame).toHaveBeenCalledWith('LgtFresh_1', 'Fresh Flights vs Busy Bulls');
+  });
 });

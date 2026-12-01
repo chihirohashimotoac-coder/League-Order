@@ -527,7 +527,11 @@ function OnlineList({ api, current, onGame }: { api: MatchesApi; current: string
     list.reload();
     readRelay();
   };
-  const rows = useMemo(() => (relay.status === 'ready' ? mergeLightLeague(state.items, relay.items, state.more) : state.items), [state.items, state.more, relay]);
+  // 組み直すたびに (続きを読んだときも) その時点の時刻で判定し直す: 取得時は新しくても、範囲に入るまでに止まった行は出さない。
+  const rows = useMemo(
+    () => (relay.status === 'ready' ? mergeLightLeague(state.items, relay.items.filter((row) => isLiveLightLeague(row, Date.now())), state.more) : state.items),
+    [state.items, state.more, relay],
+  );
   const cards = useMemo(() => onlineCards(rows), [rows]);
   const needle = list.draft.trim().toLowerCase();
   // 絞り込みは並びから抜き出すだけ (残ったカードの順は変えない)。注目選手の欄にも同じ条件を使う。
