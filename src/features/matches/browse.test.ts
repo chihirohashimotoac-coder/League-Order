@@ -2,8 +2,9 @@ import { describe, expect, it } from 'vitest';
 import { MatchesApi } from './api';
 import type { AnalyticsOperation, AnalyticsTransport } from '../analytics/api/readApi';
 import { RequestGovernor } from './governor';
-import { appendPage, isStandaloneRow, mayHaveMore, parseLeaguePage, parseOnlinePage, parseTournamentPage } from './browse';
-import { browseLeagueRows, browseOnlineRows, browseReply, browseTournamentRows } from '../../test/n01/browse';
+import { ONLINE_LIST_PARAMS, appendPage, isLightLeagueRow, isStandaloneRow, mayHaveMore, onlineCards, parseLeaguePage, parseOnlinePage, parseTournamentPage } from './browse';
+import { parseGameRows } from './parse';
+import { LIGHT_A_SCID, LIGHT_B_SCID, LIGHT_C_SCID, ONLINE_MID, browseLeagueRows, browseOnlineRows, browseReply, browseTournamentRows, lightMid } from '../../test/n01/browse';
 
 /**
  * 観戦の「n01オンライン・n01トーナメント・n01リーグ」: 取得条件 (公式の初期表示と同じ対象・順)、
@@ -112,5 +113,53 @@ describe('ページの結合', () => {
     expect(mayHaveMore(30, 30)).toBe(true);
     expect(mayHaveMore(16, 30)).toBe(false);
     expect(mayHaveMore(0, 30)).toBe(false);
+  });
+});
+
+describe('オンラインのカード (Light League・セット戦)', () => {
+  const cardsOf = (game?: number) => onlineCards(parseOnlinePage(browseReply('match/list', { ...ONLINE_LIST_PARAMS }, { lightLeague: game })).items);
+
+  it('同じ scid は最初の位置の 1 枚にまとめ、最も新しく始まったゲームを出す。他のカードの相対順は n01 のまま', () => {
+    const cards = cardsOf(2);
+    expect(cards.map((card) => card.key)).toEqual([ONLINE_MID, `scid:${LIGHT_A_SCID}`, 'Onl1Demo_1799999900000', `scid:${LIGHT_B_SCID}`, 'Onl2Demo_1799999600000', 'Onl3Demo_1799999500000', `scid:${LIGHT_C_SCID}`]);
+    const a = cards[1];
+    expect(a).toMatchObject({ lightLeague: true, gameName: 'ダブルス2' });
+    expect(a.row.mid).toBe(lightMid('A', 2));
+    expect(cards.filter((card) => card.lightLeague).map((card) => card.key)).toEqual([`scid:${LIGHT_A_SCID}`, `scid:${LIGHT_B_SCID}`, `scid:${LIGHT_C_SCID}`]);
+    // 単独の試合は Light League ではなく、ゲーム名も無い。
+    expect(cards[0]).toMatchObject({ lightLeague: false, gameName: '' });
+  });
+
+  it('表示名が同じでも scid が違えば別のカード', () => {
+    const cards = cardsOf(2).filter((card) => card.row.sides[0].name === 'Alpha Darts');
+    expect(cards.map((card) => card.key)).toEqual([`scid:${LIGHT_A_SCID}`, `scid:${LIGHT_C_SCID}`]);
+  });
+
+  it('ゲームが切り替わってもカードは同じキーの 1 枚で、ゲーム名と開く mid が変わる', () => {
+    const cards = cardsOf(3);
+    const a = cards.filter((card) => card.key === `scid:${LIGHT_A_SCID}`);
+    expect(a).toHaveLength(1);
+    expect(a[0].gameName).toBe('ダブルス3');
+    expect(a[0].row.mid).toBe(lightMid('A', 3));
+    expect(cards).toHaveLength(7);
+  });
+
+  it('currentSet があればそれで新しいゲームを選ぶ。【Light League】の接頭辞が無い、または scid が無い行は Light League にしない', () => {
+    const rows = parseGameRows({
+      result: 0,
+      list: [
+        { mid: 'x1', scid: 's1', currentSet: 1, title: '【Light League】R1 A vs B ダブルス1', startTime: 20, statsData: [{ name: 'A' }, { name: 'B' }] },
+        { mid: 'x2', scid: 's1', currentSet: 2, title: '【Light League】R1 A vs B ダブルス2', startTime: 10, statsData: [{ name: 'A' }, { name: 'B' }] },
+        { mid: 'y1', scid: 's2', title: '【デモリーグ】R1 C vs D シングルス1', startTime: 5, statsData: [{ name: 'C' }, { name: 'D' }] },
+        { mid: 'z1', title: '【Light League】R1 E vs F', startTime: 1, statsData: [{ name: 'E' }, { name: 'F' }] },
+      ],
+    }).games;
+    const cards = onlineCards(rows);
+    expect(cards.map((card) => [card.key, card.row.mid, card.lightLeague, card.gameName])).toEqual([
+      ['scid:s1', 'x2', true, 'ダブルス2'],
+      ['scid:s2', 'y1', false, 'シングルス1'],
+      ['z1', 'z1', false, ''],
+    ]);
+    expect(isLightLeagueRow(rows[3])).toBe(false);
   });
 });

@@ -7,7 +7,7 @@ import type { MatchesApiFactory } from '../environment';
 import type { BrowseCategory } from '../browse';
 import { AppStoreProvider } from '../../../state/appStore';
 import { BrowseView, resetBrowseMemory } from './BrowseView';
-import { browseReply } from '../../../test/n01/browse';
+import { LIGHT_A_SCID, LIGHT_B_SCID, LIGHT_C_SCID, ONLINE_MID, browseReply, lightMid } from '../../../test/n01/browse';
 
 /**
  * 一覧の非同期の競合: 後から送った検索・カテゴリ切替の応答を、先に送った古い応答で上書きしない。
@@ -27,13 +27,13 @@ interface Pending {
 }
 
 /** 応答を手で返す n01: 送られた順に `pending` に並ぶ。 */
-function manual(options: { ignoreAbort?: boolean } = {}) {
+function manual(options: { ignoreAbort?: boolean; lightLeague?: number } = {}) {
   const pending: Pending[] = [];
   const transport: AnalyticsTransport = {
     request: (operation, params, signal) =>
       new Promise((resolve, reject) => {
         if (!options.ignoreAbort) signal.addEventListener('abort', () => reject(new DOMException('aborted', 'AbortError')));
-        pending.push({ operation, params, resolve: () => resolve(browseReply(operation, params)), fail: () => resolve({ result: -54, error: 'slow' }) });
+        pending.push({ operation, params, resolve: () => resolve(browseReply(operation, params, { lightLeague: options.lightLeague })), fail: () => resolve({ result: -54, error: 'slow' }) });
       }),
   };
   const api = new MatchesApi({ transport, governor: new RequestGovernor(100_000), pollPerMinute: 100_000 });
@@ -178,5 +178,55 @@ describe('BrowseView', () => {
     expect(screen.getByTestId('browse-count').textContent).toBe('読み込み済み 4 試合');
     expect(screen.getByTestId('browse-notes').textContent).toContain('2 行は掲載していません');
     expect(screen.getByTestId('official-lobby').getAttribute('href')).toBe('https://n01darts.com/n01/online/');
+  });
+
+  it('オンライン: 「Light League」は押すたびに絞り込みを切り替え、残ったカードの順を保ち、検索とは AND', async () => {
+    const { pending, factory } = manual({ lightLeague: 2 });
+    const { props } = view(factory, 'online');
+    await flush();
+    pending[0].resolve();
+    await flush();
+    const keys = (): (string | null)[] => screen.queryAllByTestId('browse-online').map((row) => row.getAttribute('data-browse-key'));
+    const toggle = screen.getByRole('button', { name: 'Light League' });
+    expect(toggle.getAttribute('aria-pressed')).toBe('false');
+    // OFF: 通常の試合と Light League が n01 の並びで混在し、同じ対戦は 1 枚。
+    expect(keys()).toEqual([ONLINE_MID, `scid:${LIGHT_A_SCID}`, 'Onl1Demo_1799999900000', `scid:${LIGHT_B_SCID}`, 'Onl2Demo_1799999600000', 'Onl3Demo_1799999500000', `scid:${LIGHT_C_SCID}`]);
+    const a = screen.getAllByTestId('browse-online')[1];
+    expect(a.textContent).toContain('Alpha Darts');
+    expect(a.textContent).toContain('Bravo Arrows');
+    expect(a.querySelector('[data-testid="online-game"]')!.textContent).toContain('ダブルス2');
+    expect(a.querySelector('[data-testid="light-league-tag"]')).not.toBeNull();
+    expect(screen.getAllByTestId('browse-online')[0].querySelector('[data-testid="light-league-tag"]')).toBeNull();
+
+    fireEvent.click(toggle);
+    expect(toggle.getAttribute('aria-pressed')).toBe('true');
+    expect(keys()).toEqual([`scid:${LIGHT_A_SCID}`, `scid:${LIGHT_B_SCID}`, `scid:${LIGHT_C_SCID}`]);
+    const box = screen.getByRole('searchbox', { name: '選手名で絞り込み (読み込んだ範囲)' });
+    fireEvent.change(box, { target: { value: 'alpha' } });
+    expect(keys()).toEqual([`scid:${LIGHT_A_SCID}`, `scid:${LIGHT_C_SCID}`]);
+    fireEvent.change(box, { target: { value: 'Чернышов' } });
+    expect(keys()).toEqual([]);
+    expect(screen.getByTestId('browse-empty').textContent).toBe('「Чернышов」に一致するLight League の試合は、読み込んだ範囲にありません。');
+    // 再度押すと通常の一覧へ。検索語は保つ。
+    fireEvent.click(toggle);
+    expect(toggle.getAttribute('aria-pressed')).toBe('false');
+    expect((box as HTMLInputElement).value).toBe('Чернышов');
+    expect(keys()).toEqual(['Onl1Demo_1799999900000']);
+    fireEvent.change(box, { target: { value: '' } });
+    fireEvent.click(toggle);
+    // カードを押すと、いま進行中のゲームの mid で既存の観戦を開く。
+    fireEvent.click(screen.getAllByTestId('browse-online')[0]);
+    expect(props.onGame).toHaveBeenCalledWith(lightMid('A', 2), 'Alpha Darts vs Bravo Arrows');
+  });
+
+  it('オンライン: Light League の試合が読み込んだ範囲に無ければ、ON で空と伝える', async () => {
+    const { pending, factory } = manual();
+    view(factory, 'online');
+    await flush();
+    pending[0].resolve();
+    await flush();
+    fireEvent.click(screen.getByRole('button', { name: 'Light League' }));
+    expect(screen.queryAllByTestId('browse-online')).toHaveLength(0);
+    expect(screen.getByTestId('browse-empty').textContent).toBe('Light League の試合は、読み込んだ範囲にありません。');
   });
 });

@@ -4,7 +4,7 @@ import { serveBrowse, serveFollowedNow } from './browseWorld';
 import type { BrowseControl } from './browseWorld';
 import { serveNowCompetition } from './setMatchWorld';
 import { expectNoAxeViolations } from './axe';
-import { BROWSE_ATDO, BROWSE_JDO_EVENT, FOLLOWED_LEAGUE_MID, FOLLOWED_NAME, FOLLOWED_SINGLE_MID, FOLLOWED_TOURNAMENT_MID, ONLINE_MID, browseLeagueRows, browseTournamentRows } from '../src/test/n01/browse';
+import { BROWSE_ATDO, BROWSE_JDO_EVENT, FOLLOWED_LEAGUE_MID, FOLLOWED_NAME, FOLLOWED_SINGLE_MID, FOLLOWED_TOURNAMENT_MID, LIGHT_A_SCID, LIGHT_B_SCID, LIGHT_C_SCID, ONLINE_MID, browseLeagueRows, browseTournamentRows, lightMid } from '../src/test/n01/browse';
 import { JDO_EVENT } from './liveNight';
 import { TDID } from '../src/features/matches/testFixtures';
 
@@ -194,6 +194,69 @@ test('n01オンライン: 公式ロビーへのリンクと、大会・リーグ
   await page.getByTestId('set-page-back').click();
   await expect(page.getByTestId('browse-view')).toBeVisible();
   await expect(rows.first()).toBeFocused();
+});
+
+test('n01オンライン: 「Light League」で対戦ごとのカードだけに絞り、順は保つ。ゲームが替わっても 1 枚のまま。PC・スマホで検索欄のそば', async ({ page }) => {
+  const control = await start(page, { log: [], lightLeague: 2 });
+  await entries(page).getByRole('button', { name: 'n01オンライン' }).click();
+  const all = [ONLINE_MID, `scid:${LIGHT_A_SCID}`, 'Onl1Demo_1799999900000', `scid:${LIGHT_B_SCID}`, 'Onl2Demo_1799999600000', 'Onl3Demo_1799999500000', `scid:${LIGHT_C_SCID}`];
+  await expect(page.getByTestId('browse-online')).toHaveCount(7);
+  expect(await keys(page)).toEqual(all);
+  const toggle = page.getByRole('button', { name: 'Light League', exact: true });
+  const filter = page.getByRole('searchbox', { name: '選手名で絞り込み (読み込んだ範囲)' });
+  await expect(toggle).toHaveAttribute('aria-pressed', 'false');
+
+  // 検索欄のそば (同じ行、狭ければ直下)、押せる高さ、横にはみ出さない。
+  const field = (await filter.boundingBox())!;
+  const button = (await toggle.boundingBox())!;
+  const width = page.viewportSize()!.width;
+  expect(button.height).toBeGreaterThanOrEqual(44);
+  expect(button.x + button.width).toBeLessThanOrEqual(width + 1);
+  const sameRow = Math.abs(button.y + button.height / 2 - (field.y + field.height / 2)) < 4;
+  const below = button.y >= field.y + field.height - 1 && button.y - (field.y + field.height) < 16;
+  expect(sameRow || below).toBe(true);
+  if (width >= 900) expect(sameRow).toBe(true);
+  await noSidewaysScroll(page);
+
+  // キーボードで切り替え、支援技術から状態を読める。
+  await toggle.focus();
+  await page.keyboard.press('Space');
+  await expect(toggle).toHaveAttribute('aria-pressed', 'true');
+  expect(await keys(page)).toEqual([`scid:${LIGHT_A_SCID}`, `scid:${LIGHT_B_SCID}`, `scid:${LIGHT_C_SCID}`]);
+  const a = page.getByTestId('browse-online').first();
+  await expect(a).toContainText('Alpha Darts');
+  await expect(a).toContainText('Bravo Arrows');
+  await expect(a.getByTestId('online-game')).toContainText('ダブルス2');
+  await filter.fill('delta');
+  expect(await keys(page)).toEqual([`scid:${LIGHT_B_SCID}`]);
+  await filter.fill('Чернышов');
+  await expect(page.getByTestId('browse-empty')).toHaveText('「Чернышов」に一致するLight League の試合は、読み込んだ範囲にありません。');
+  await page.keyboard.press('Tab');
+  await expect(toggle).toBeFocused();
+  await page.keyboard.press('Enter');
+  await expect(toggle).toHaveAttribute('aria-pressed', 'false');
+  await expect(filter).toHaveValue('Чернышов');
+  expect(await keys(page)).toEqual(['Onl1Demo_1799999900000']);
+  await filter.fill('');
+  await toggle.click();
+
+  // 次のゲームが始まった: 更新しても同じ対戦は 1 枚で、ゲーム名が替わる。
+  control.lightLeague = 3;
+  await page.getByRole('button', { name: '最新の一覧を取得' }).click();
+  await expect(page.getByTestId('browse-online').first().getByTestId('online-game')).toContainText('ダブルス3');
+  expect(await keys(page)).toEqual([`scid:${LIGHT_A_SCID}`, `scid:${LIGHT_B_SCID}`, `scid:${LIGHT_C_SCID}`]);
+
+  // 押すと既存の観戦画面 (進行中のゲーム)。戻ると絞り込みとフォーカスが戻る。
+  // この架空の対戦の詳細は用意していない (他の試合の応答が混ざらないよう、該当なしで答える)。
+  await page.route(/\/api\/v1\/match\/(?:live|list|throws)\?.*Lgt/u, (route) => route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ result: -1, error: 'not found' }), headers: { 'access-control-allow-origin': '*' } }));
+  await page.getByTestId('browse-online').first().click();
+  await expect(page.getByTestId('set-page')).toBeVisible();
+  expect(page.url()).toContain('b=online');
+  expect(page.url()).toContain(`m=${lightMid('A', 3)}`);
+  await page.getByTestId('set-page-back').click();
+  await expect(page.getByTestId('browse-view')).toBeVisible();
+  await expect(toggle).toHaveAttribute('aria-pressed', 'true');
+  await expect(page.getByTestId('browse-online').first()).toBeFocused();
 });
 
 test('取得失敗は 0 件と区別し、同じ画面で再試行できる。カテゴリはキーボードで切り替えられる', async ({ page }) => {

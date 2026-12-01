@@ -4,8 +4,8 @@ import { Icon } from '../../../components/icons';
 import { describeN01Error } from '../../../integrations/n01/client';
 import type { MatchesApi } from '../api';
 import type { MatchesApiFactory } from '../environment';
-import type { BrowseCategory, BrowsePage, LeagueItem, TournamentItem } from '../browse';
-import { BROWSE_CATEGORIES, LEAGUE_PAGE, N01_ONLINE_LOBBY_URL, ONLINE_PAGE, TOURNAMENT_PAGE, TOURNAMENT_STATUS_LABEL, appendPage, browseLabel, mayHaveMore } from '../browse';
+import type { BrowseCategory, BrowsePage, LeagueItem, OnlineCard, TournamentItem } from '../browse';
+import { BROWSE_CATEGORIES, LEAGUE_PAGE, N01_ONLINE_LOBBY_URL, ONLINE_PAGE, TOURNAMENT_PAGE, TOURNAMENT_STATUS_LABEL, appendPage, browseLabel, mayHaveMore, onlineCards } from '../browse';
 import type { GameRow } from '../parse';
 import { formatClock, useFollowed } from './useMatchContext';
 
@@ -49,6 +49,8 @@ interface Saved {
 const memory = new Map<BrowseCategory, Saved>();
 /** 一覧から大会・リーグ・試合を開いた: 次にこのカテゴリを表示するときは、離れたときの状態に戻す。 */
 let returning: BrowseCategory | null = null;
+/** n01オンラインの「Light League」の絞り込み (戻ったときも保つ。一覧を開き直すと OFF)。 */
+let lightOnly = false;
 /** 一覧を最初から表示しなおすまでの時間 (カテゴリ切替で前の一覧を使う上限)。 */
 const REUSE_MS = 10 * 60_000;
 
@@ -56,12 +58,14 @@ const REUSE_MS = 10 * 60_000;
 export function startBrowse(category: BrowseCategory): void {
   memory.delete(category);
   if (returning === category) returning = null;
+  if (category === 'online') lightOnly = false;
 }
 
 /** テスト用: 記憶をすべて消す。 */
 export function resetBrowseMemory(): void {
   memory.clear();
   returning = null;
+  lightOnly = false;
 }
 
 const initial = <T,>(query: string): ListState<T> => ({ status: 'loading', items: [], query, fetchedAt: null, skip: 0, more: false, loadingMore: false, error: null, excluded: 0, unreadable: 0 });
@@ -259,7 +263,8 @@ function Empty({ state, noun, filtered }: { state: ListState<unknown>; noun: str
   if (filtered !== undefined) {
     return (
       <p className="small-text browse-empty" data-testid="browse-empty">
-        「{filtered}」に一致する{noun}は、読み込んだ範囲にありません。
+        {filtered ? `「${filtered}」に一致する` : ''}
+        {noun}は、読み込んだ範囲にありません。
       </p>
     );
   }
@@ -406,10 +411,11 @@ function LeagueList({ api, current, onOpen }: { api: MatchesApi; current: string
 const vsTitle = (row: GameRow): string => `${row.sides[0].name} vs ${row.sides[1].name}`;
 const sideNames = (row: GameRow): string[] => [...new Set(row.sides.flatMap((side) => [side.name, ...side.members.map((member) => member.name)]).map((name) => name.trim()))];
 
-function OnlineRow({ row, current, onOpen, testId = 'browse-online' }: { row: GameRow; current: boolean; onOpen: () => void; testId?: string }): React.JSX.Element {
+function OnlineRow({ card, current, onOpen, testId = 'browse-online' }: { card: OnlineCard; current: boolean; onOpen: () => void; testId?: string }): React.JSX.Element {
+  const { row } = card;
   return (
     <N01Row
-      id={row.mid}
+      id={card.key}
       current={current}
       testId={testId}
       onOpen={onOpen}
@@ -429,6 +435,13 @@ function OnlineRow({ row, current, onOpen, testId = 'browse-online' }: { row: Ga
         </>
       }
     >
+      {card.lightLeague ? <span className="tag browse-light" data-testid="light-league-tag">Light League</span> : null}
+      {card.gameName ? (
+        <span className="browse-game" data-testid="online-game">
+          {card.gameName}
+          {' ・ '}
+        </span>
+      ) : null}
       <span>{row.startTime ? `開始 ${formatClock(row.startTime * 1000)}` : '開始時刻 未取得'}</span>
       <span className="muted"> ・ {row.updateTime ? `最終更新 ${formatClock(row.updateTime)}` : '更新時刻 未取得'}</span>
     </N01Row>
@@ -440,13 +453,20 @@ function OnlineList({ api, current, onGame }: { api: MatchesApi; current: string
   const ref = useRef<HTMLUListElement>(null);
   useRestore(list.restore, ref);
   const followed = useFollowed();
+  const [light, setLight] = useState(lightOnly);
   const { state } = list;
+  const cards = useMemo(() => onlineCards(state.items), [state.items]);
   const needle = list.draft.trim().toLowerCase();
-  const shown = needle ? state.items.filter((row) => sideNames(row).some((name) => name.toLowerCase().includes(needle))) : state.items;
-  const starred = state.items.map((row) => ({ row, names: sideNames(row).filter((name) => followed.names.has(name)) })).filter((entry) => entry.names.length > 0);
-  const open = (row: GameRow): void => {
-    list.remember(row.mid);
-    onGame(row.mid, vsTitle(row));
+  // 絞り込みは n01 の並びから抜き出すだけ (残ったカードの順は変えない)。
+  const shown = cards.filter((card) => (!light || card.lightLeague) && (!needle || sideNames(card.row).some((name) => name.toLowerCase().includes(needle))));
+  const starred = cards.map((card) => ({ card, names: sideNames(card.row).filter((name) => followed.names.has(name)) })).filter((entry) => entry.names.length > 0);
+  const open = (card: OnlineCard): void => {
+    list.remember(card.key);
+    onGame(card.row.mid, vsTitle(card.row));
+  };
+  const toggleLight = (): void => {
+    lightOnly = !light;
+    setLight(lightOnly);
   };
   return (
     <>
@@ -458,17 +478,22 @@ function OnlineList({ api, current, onGame }: { api: MatchesApi; current: string
         <span className="muted small-text">待機中・ゲーム中・中継中の公式の並びは公式ロビーで確認できます。</span>
       </div>
       <h3 className="section-mini browse-subhead">観戦できる公開試合</h3>
-      <input
-        type="search"
-        className="browse-filter"
-        value={list.draft}
-        onChange={(event) => list.setDraft(event.target.value)}
-        placeholder="選手名で絞り込み (読み込んだ範囲)"
-        aria-label="選手名で絞り込み (読み込んだ範囲)"
-        enterKeyHint="search"
-        autoComplete="off"
-        data-testid="browse-search"
-      />
+      <div className="browse-filter-row">
+        <input
+          type="search"
+          className="browse-filter"
+          value={list.draft}
+          onChange={(event) => list.setDraft(event.target.value)}
+          placeholder="選手名で絞り込み (読み込んだ範囲)"
+          aria-label="選手名で絞り込み (読み込んだ範囲)"
+          enterKeyHint="search"
+          autoComplete="off"
+          data-testid="browse-search"
+        />
+        <button type="button" className="browse-light-toggle" aria-pressed={light} onClick={toggleLight} data-testid="light-league-filter">
+          Light League
+        </button>
+      </div>
       <Meta state={state} noun="試合" order="開始の新しい順 (大会・リーグ・中継を除く)" onReload={list.reload} />
       {starred.length ? (
         <section className="followed-now" aria-label="注目選手" data-testid="followed-now">
@@ -476,10 +501,10 @@ function OnlineList({ api, current, onGame }: { api: MatchesApi; current: string
             <span aria-hidden="true">★</span> 注目選手が出場中
           </h3>
           <ul className="n01-list">
-            {starred.map(({ row, names }) => (
-              <N01Row key={row.mid} id={`followed:${row.mid}`} current={false} testId="followed-row" onOpen={() => open(row)} title={names.join('・')} aside={<span className="tag browse-state state-live">進行中</span>}>
+            {starred.map(({ card, names }) => (
+              <N01Row key={card.key} id={`followed:${card.key}`} current={false} testId="followed-row" onOpen={() => open(card)} title={names.join('・')} aside={<span className="tag browse-state state-live">進行中</span>}>
                 <span>
-                  {row.sides[0].name} {row.sides[0].legsWon ?? 0} - {row.sides[1].legsWon ?? 0} {row.sides[1].name}
+                  {card.row.sides[0].name} {card.row.sides[0].legsWon ?? 0} - {card.row.sides[1].legsWon ?? 0} {card.row.sides[1].name}
                 </span>
               </N01Row>
             ))}
@@ -488,11 +513,11 @@ function OnlineList({ api, current, onGame }: { api: MatchesApi; current: string
         </section>
       ) : null}
       <ul className="n01-list" ref={ref} data-testid="browse-list">
-        {shown.map((row) => (
-          <OnlineRow key={row.mid} row={row} current={current === row.mid} onOpen={() => open(row)} />
+        {shown.map((card) => (
+          <OnlineRow key={card.key} card={card} current={current === card.row.mid} onOpen={() => open(card)} />
         ))}
       </ul>
-      <Empty state={state} noun="試合" filtered={needle && state.items.length > 0 && shown.length === 0 ? list.draft.trim() : undefined} />
+      <Empty state={state} noun={light ? 'Light League の試合' : '試合'} filtered={(needle || light) && state.items.length > 0 && shown.length === 0 ? list.draft.trim() : undefined} />
       <Notes state={state} />
       <Footer state={state} noun="試合" pageSize={ONLINE_PAGE} onMore={list.more} onRetry={list.reload} />
     </>

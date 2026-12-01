@@ -1,3 +1,4 @@
+import { setNameAtEnd } from './matchSets';
 import { parseGameRows } from './parse';
 import type { GameRow } from './parse';
 
@@ -200,3 +201,51 @@ export function appendPage<T>(held: readonly T[], next: readonly T[], id: (item:
 
 /** n01 が 1 ページを満たして返したとき、続きがある可能性がある。 */
 export const mayHaveMore = (rows: number, pageSize: number): boolean => rows >= pageSize;
+
+/**
+ * Light League の試合。2026-11-16 の実データ (公開 Read API) では、どのゲームもタイトルが
+ * 「【Light League】R6 <チーム> vs <チーム> <ゲーム名>」で、同じ対戦のゲームは同じ `scid` を持っていた。
+ * リーグ・対戦の ID は無いため、識別はこの接頭辞と `scid` の両方がある行に限る (結合は `scid` だけで行う)。
+ * 注意: 同じ実データの Light League は `relayMode` 1 (n01 Live) で、オンラインの取得条件
+ * (`relayMode__exists=0`) と `isStandaloneRow` で除かれる。現行の一覧には届かない。
+ */
+const LIGHT_LEAGUE_TITLE = /^【Light League】/u;
+export const isLightLeagueRow = (row: GameRow): boolean => row.scid !== null && LIGHT_LEAGUE_TITLE.test(row.title.trim());
+
+/** オンラインの一覧の 1 枚。セット戦 (`scid`) は対戦ごとに 1 枚。 */
+export interface OnlineCard {
+  /** `scid:<scid>`、セット戦でなければ `mid`。ゲームが切り替わっても変わらない。 */
+  key: string;
+  /** 表示する行 (同じ対戦のうち最も進んだゲーム)。開くのもこの `mid`。 */
+  row: GameRow;
+  lightLeague: boolean;
+  /** 進行中のゲーム名 (「ダブルス2」)。タイトルから読めなければ `''`。 */
+  gameName: string;
+}
+
+/** `a` が `b` より後のゲーム: `currentSet` が両方あればそれで、無ければ開始時刻で比べる。 */
+function laterGame(a: GameRow, b: GameRow): boolean {
+  if (typeof a.currentSet === 'number' && typeof b.currentSet === 'number') return a.currentSet > b.currentSet;
+  return (a.startTime ?? 0) > (b.startTime ?? 0);
+}
+
+const cardOf = (row: GameRow): OnlineCard => ({ key: row.scid ? `scid:${row.scid}` : row.mid, row, lightLeague: isLightLeagueRow(row), gameName: row.scid ? setNameAtEnd(row.title) : '' });
+
+/**
+ * 読み込んだ行を一覧のカードにする。n01 の並びを保ち、同じ `scid` の行は最初の位置の 1 枚にまとめて、
+ * 表示は最も進んだゲームにする (公式の Live 一覧も `scid` ごとに 1 枚)。名前が同じでも `scid` が違えば別の対戦。
+ */
+export function onlineCards(rows: readonly GameRow[]): OnlineCard[] {
+  const cards: OnlineCard[] = [];
+  const at = new Map<string, number>();
+  for (const row of rows) {
+    const index = row.scid ? at.get(row.scid) : undefined;
+    if (index !== undefined) {
+      if (laterGame(row, cards[index].row)) cards[index] = cardOf(row);
+      continue;
+    }
+    if (row.scid) at.set(row.scid, cards.length);
+    cards.push(cardOf(row));
+  }
+  return cards;
+}
