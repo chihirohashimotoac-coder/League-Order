@@ -255,6 +255,9 @@ test('味方・相手の新しい得点と試合の勝利に、1 回ずつ反応
   test.setTimeout(180_000);
   // 最初の状態: すでに味方の 180 と相手の 140 がある (過去の出来事)。
   const game: LiveGame = { mid: `${LSID}_c2`, schid: 'c2', visits: [{ p: 0, r: 1, score: 180 }, { p: 1, r: 1, score: 140 }], legs: [0, 0], sets: [2, 1], gameEnded: false, cardEnded: false, rev: 0 };
+  // 気まぐれな動作の抽選を毎回同じにする (ライブの途中でジャンプ・よじ登りが盤面の動きで中断され、出直している間 =
+  // 登場前に届いた通常の得点を `dropped:paused` で捨てる回を作らない。捨てるのは設計どおり)。種 4 は次のテストと同じ。
+  await seedRandom(page, 4);
   await openNight(page, game);
   await waitHarimaru(page);
   const result = await watchLive(page);
