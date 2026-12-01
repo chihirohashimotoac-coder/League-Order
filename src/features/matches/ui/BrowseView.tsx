@@ -601,8 +601,8 @@ function OnlineList({ api, current, onGame }: { api: MatchesApi; current: string
           <OnlineRow key={card.key} card={card} current={current === card.row.mid} onOpen={() => open(card)} />
         ))}
       </ul>
-      {/* 空の表示は、実際に出すカードが無いときだけ (通常の試合が 0 件でも Light League のカードがあれば出さない)。 */}
-      {shown.length > 0 || (light && relay.status !== 'ready') ? null : (
+      {/* 空の表示は、実際に出すカードが無く、Light League も確かめ終えたときだけ (読み込み中・失敗は RelayNotes が伝える)。 */}
+      {shown.length > 0 || relay.status !== 'ready' ? null : (
         <Empty state={state} noun={light ? 'Light League の試合' : '試合'} filtered={(needle || light) && cards.length > 0 ? list.draft.trim() : light ? '' : undefined} />
       )}
       <Notes state={state} />

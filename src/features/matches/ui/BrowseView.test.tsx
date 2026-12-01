@@ -267,6 +267,9 @@ describe('BrowseView', () => {
     view(factory, 'online');
     await flush();
     pending.find((entry) => entry.params.relayMode__exists === '0')!.resolve();
+    await flush();
+    // 中継の読み込み中は、通常の試合だけで「該当なし」と言わない (ここでは通常の試合があるので空表示は出ない)。
+    expect(screen.getByTestId('light-league-status').textContent).toContain('読み込み中');
     pending.find((entry) => entry.params.relayMode === '1')!.fail();
     await flush();
     expect(screen.getAllByTestId('browse-online')).toHaveLength(4);
@@ -417,5 +420,34 @@ describe('BrowseView', () => {
     view(factory, 'online');
     await flush();
     expect(relayReads()).toBe(3);
+  });
+
+  it('オンライン: 通常の試合が 0 件でも、Light League の中継を確かめ終えるまでは「表示できる試合はありません」と言わない', async () => {
+    let answer: (() => void) | null = null;
+    let relayFails = false;
+    const transport: AnalyticsTransport = {
+      request: (operation, params) =>
+        params.relayMode === '1'
+          ? new Promise((resolve) => {
+              answer = () => resolve(relayFails ? { result: -54, error: 'slow' } : { result: 0, list: [] });
+            })
+          : Promise.resolve(params.relayMode__exists === '0' ? { result: 0, list: [] } : browseReply(operation, params)),
+    };
+    const api = new MatchesApi({ transport, governor: new RequestGovernor(100_000), pollPerMinute: 100_000 });
+    view(() => api, 'online');
+    await flush();
+    expect(screen.queryByTestId('browse-empty')).toBeNull();
+    relayFails = true;
+    answer!();
+    await flush();
+    expect(screen.getByTestId('light-league-error')).toBeTruthy();
+    expect(screen.queryByTestId('browse-empty')).toBeNull();
+    // 再試行して中継も 0 件なら、空と伝える。
+    relayFails = false;
+    fireEvent.click(screen.getByTestId('light-league-error').querySelector('button')!);
+    await flush();
+    answer!();
+    await flush();
+    expect(screen.getByTestId('browse-empty').textContent).toBe('いま n01 の一覧に表示できる試合はありません。');
   });
 });

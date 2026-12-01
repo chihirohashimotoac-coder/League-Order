@@ -309,7 +309,7 @@ function laterGame(a: GameRow, b: GameRow): boolean {
   return (a.startTime ?? 0) > (b.startTime ?? 0);
 }
 
-const groupOf = (row: GameRow): string | null => (isLightLeagueRow(row) ? `llgid:${row.llgid}` : row.scid ? `scid:${row.scid}` : null);
+const groupOf = (row: GameRow): string | null => (isLightLeagueRow(row) ? `llgid:${row.llgid}` : row.scid?.trim() ? `scid:${row.scid}` : null);
 const cardOf = (row: GameRow): OnlineCard => ({ key: groupOf(row) ?? row.mid, row, lightLeague: isLightLeagueRow(row), gameName: row.scid ? setNameAtEnd(row.title) : '' });
 
 /**

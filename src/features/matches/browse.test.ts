@@ -181,6 +181,9 @@ describe('オンラインのカード (Light League・セット戦)', () => {
     // 空白だけの llgid・scid は ID が無いものとして扱う。
     const blank = parseGameRows({ result: 0, list: [{ mid: 'b1', scid: 's', llgid: ' ', title: 't', statsData: sides }, { mid: 'b2', scid: ' ', llgid: 'L', title: 't', statsData: sides }] }).games;
     expect(blank.map(isLightLeagueRow)).toEqual([false, false]);
+    // 空白だけの scid を持つ別々の試合は、まとめない。
+    const spaced = parseGameRows({ result: 0, list: [{ mid: 'w1', scid: ' ', title: 't', statsData: sides }, { mid: 'w2', scid: ' ', title: 't', statsData: sides }] }).games;
+    expect(onlineCards(spaced).map((card) => card.key)).toEqual(['w1', 'w2']);
   });
 
   it('通常の一覧に続きがある間は、読み込んだ範囲より前に始まった Light League を足さない。同じ mid は二重にしない', () => {
