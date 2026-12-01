@@ -19,9 +19,9 @@ function safeStorage(): Storage | null {
   }
 }
 
-/** "1.13.0" → [1, 13, 0]。数字 3 つでなければ null。 */
+/** "1.13.0" → [1, 13, 0]。数字 3 つ (先頭の 0 なし) でなければ null。 */
 function parseVersion(value: string): number[] | null {
-  const match = /^(\d+)\.(\d+)\.(\d+)$/.exec(value);
+  const match = /^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)$/.exec(value);
   return match ? match.slice(1).map(Number) : null;
 }
 
@@ -53,10 +53,15 @@ export function pendingWhatsNew(
   return releaseNotes(version, log);
 }
 
-/** その版を確認済みにする。保存できなくても、この起動中は再表示しない。 */
-export function markWhatsNewSeen(version: string, storage: Pick<Storage, 'setItem'> | null = safeStorage()): void {
+/**
+ * その版を確認済みにする。保存できなくても、この起動中は再表示しない。
+ * 別のタブで新しい版を確認済みなら、古い版で上書きしない (古いタブで閉じても新しい版の記録が残る)。
+ */
+export function markWhatsNewSeen(version: string, storage: Pick<Storage, 'getItem' | 'setItem'> | null = safeStorage()): void {
   dismissedThisRun = true;
   try {
+    const seen = storage?.getItem(WHATS_NEW_STORAGE_KEY) ?? null;
+    if (seen !== null && compareVersions(seen, version) > 0) return;
     storage?.setItem(WHATS_NEW_STORAGE_KEY, version);
   } catch {
     // 保存できない環境 (プライベートモードなど): 次の起動でもう一度案内する。

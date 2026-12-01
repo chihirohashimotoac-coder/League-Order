@@ -29,7 +29,7 @@ import {
 } from './state/orderSession';
 import { BACK_TARGETS, PAGE_TITLES, TAB_FOR_PAGE, TABS, type Page } from './navigation';
 import { onUpdateAvailable } from './pwa';
-import { ConfirmDialog, EmptyState, STATE_META, StatusBadge, useToast } from './components/ui';
+import { ConfirmDialog, EmptyState, STATE_META, StatusBadge, useOtherDialogOpen, useToast } from './components/ui';
 import { Icon } from './components/icons';
 import { Breadcrumbs, MenuButton, MenuDrawer, TeamSwitchButton } from './components/AppNav';
 import { TeamManager } from './components/TeamManager';
@@ -109,6 +109,7 @@ export function App(): React.JSX.Element {
   const [showChangelog, setShowChangelog] = useState(false);
   /** 起動中の版の「今回のアップデート」(未確認のときだけ。閉じたら空)。 */
   const [whatsNew, setWhatsNew] = useState(() => pendingWhatsNew(__APP_VERSION__, readSeenVersion()));
+  const otherDialogOpen = useOtherDialogOpen();
   const closeWhatsNew = useCallback((thenHistory: boolean) => {
     markWhatsNewSeen(__APP_VERSION__);
     setWhatsNew([]);
@@ -714,7 +715,7 @@ export function App(): React.JSX.Element {
         </main>
         <TabBar active={TAB_FOR_PAGE[viewerPage] ?? viewerPage} onSelect={setPage} />
         {showChangelog ? <ChangelogSheet onClose={() => setShowChangelog(false)} /> : null}
-        {!showChangelog ? whatsNewSheet : null}
+        {otherDialogOpen ? null : whatsNewSheet}
         {/* ハリマル (装飾。足場のある画面だけ・操作や読み上げには関与しない) */}
         <HarimaruLayer page={viewerPage} />
       </div>
@@ -940,8 +941,8 @@ export function App(): React.JSX.Element {
 
       {teamManagerOpen ? <TeamManager hasUnsavedWork={unsaved} onClose={() => setTeamManagerOpen(false)} /> : null}
 
-      {/* ほかのダイアログが開いている間は出さず、閉じてから案内する。 */}
-      {!menuOpen && !showChangelog && !teamManagerOpen && !confirmDiscard ? whatsNewSheet : null}
+      {/* ほかのダイアログ (どの画面のシートも) が開いている間は出さず、閉じてから案内する。 */}
+      {otherDialogOpen ? null : whatsNewSheet}
 
       {confirmDiscard ? (
         <ConfirmDialog

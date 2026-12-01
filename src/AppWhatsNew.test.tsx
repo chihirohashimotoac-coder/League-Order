@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { act, cleanup, screen, within } from '@testing-library/react';
+import { act, cleanup, render, screen, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { IDBFactory } from 'fake-indexeddb';
 import 'fake-indexeddb/auto';
@@ -8,6 +8,7 @@ import { resetBackendCache } from './storage/db';
 import { renderApp, seed } from './test/appHarness';
 import { releaseNotes } from './data/changelog';
 import { resetWhatsNewForTest, WHATS_NEW_STORAGE_KEY } from './components/whatsNew';
+import { Sheet } from './components/ui';
 
 // 旧版のまま新しい版が待機している状態を、テストから起こせるようにする。
 const pwa = vi.hoisted(() => ({ announce: null as ((apply: () => void) => void) | null }));
@@ -158,6 +159,38 @@ describe('今回のアップデート', () => {
     // 新しい版が起動した段階 (確認済みの記録はそれより古い版) で、初めて案内する。
     window.localStorage.setItem(WHATS_NEW_STORAGE_KEY, '1.13.0');
     reload();
+    expect(await dialog()).toBeInTheDocument();
+  });
+
+  it('steps aside while another screen’s dialog is open (a linked team detail, the first-run format editor) and comes back after it closes', async () => {
+    await seed();
+    renderApp();
+    await dialog();
+    // 案内の表示後に、別の画面のシートが開く (リンク先の詳細が遅れて開く場合など)。
+    const other = render(
+      <Sheet title="チーム詳細" onClose={() => undefined}>
+        <p>詳細</p>
+      </Sheet>,
+    );
+    expect(screen.queryByRole('dialog', { name: '今回のアップデート' })).toBeNull();
+    expect(screen.getByRole('dialog', { name: 'チーム詳細' })).toHaveFocus();
+    // まだ確認していないので記録しない。
+    expect(window.localStorage.getItem(WHATS_NEW_STORAGE_KEY)).toBeNull();
+    other.unmount();
+    expect(await dialog()).toBeInTheDocument();
+  });
+
+  it('waits when another dialog is already open at launch', async () => {
+    await seed();
+    const other = render(
+      <Sheet title="フォーマットを編集" onClose={() => undefined}>
+        <p>編集</p>
+      </Sheet>,
+    );
+    renderApp();
+    await screen.findByRole('navigation', { name: 'メインナビゲーション' });
+    expect(screen.queryByRole('dialog', { name: '今回のアップデート' })).toBeNull();
+    other.unmount();
     expect(await dialog()).toBeInTheDocument();
   });
 });

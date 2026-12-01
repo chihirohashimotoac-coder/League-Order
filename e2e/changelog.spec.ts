@@ -23,7 +23,7 @@ test('the update history opens from the home screen', async ({ page }, info) => 
 
   const sheet = page.getByRole('dialog', { name: '更新履歴' });
   await expect(sheet).toBeVisible();
-  await expect(sheet.locator(`[data-version="${version}"]`)).toBeVisible();
+  await expect(sheet.locator(`[data-version="${version}"]`).first()).toBeVisible();
   await expect(sheet.locator('article').first()).toBeVisible();
   expect(await sheet.locator('article').count()).toBeGreaterThan(10);
 

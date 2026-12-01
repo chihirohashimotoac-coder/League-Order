@@ -22,8 +22,8 @@ export default defineConfig({
   outputDir: 'smoke-results',
   use: {
     baseURL: PAGES_URL,
-    // 「今回のアップデート」は確認済みから始める (案内そのものは e2e/whatsNew.spec.ts)。
-    storageState: whatsNewSeenState(PAGES_URL),
+    // 「今回のアップデート」は出さない。公開中の版はチェックアウトの版より新しいことがあるので、十分に新しい版を確認済みにする。
+    storageState: whatsNewSeenState(PAGES_URL, '9999.0.0'),
     trace: 'retain-on-failure',
     launchOptions: { args: ['--no-sandbox', '--disable-dev-shm-usage'] },
   },

@@ -1,6 +1,7 @@
 import { expect, test, type Page } from '@playwright/test';
 import { expectNoAxeViolations } from './axe';
 import { pinFixtureClock, serveN01 } from './n01Server';
+import { serveN01Canned } from './cannedN01';
 import { APP_VERSION } from './whatsNewSeen';
 
 /**
@@ -114,4 +115,21 @@ test('at 320px the notice fits: no sideways scroll, the body scrolls inside, the
   // 小さい画面では本文がシートの中でスクロールでき、操作ボタンは画面内に残る。
   await body.evaluate((el) => el.scrollTo(0, el.scrollHeight));
   await expect(notice(page).getByRole('button', { name: '更新履歴を見る' })).toBeInViewport();
+});
+
+test('a shared team link: the team detail opens first, the notice comes after it closes, and the link is kept until then', async ({ page }) => {
+  await pinFixtureClock(page);
+  await serveN01Canned(page);
+  await page.goto('/#/watch?l=lg_l3hI_3397&t=t_Test_0001&e=CCCC&o=c003');
+  const team = page.getByTestId('team-sheet');
+  await expect(team).toBeVisible();
+  await expect(notice(page)).toHaveCount(0);
+  await expect(page.getByRole('dialog')).toHaveCount(1);
+  expect(page.url()).toContain('e=CCCC');
+  await page.keyboard.press('Escape');
+  await expect(team).toHaveCount(0);
+  await expect(notice(page)).toBeVisible();
+  await page.keyboard.press('Escape');
+  await expect(notice(page)).toHaveCount(0);
+  expect(await seen(page)).toBe(APP_VERSION);
 });

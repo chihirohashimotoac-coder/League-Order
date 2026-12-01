@@ -36,6 +36,12 @@ describe('compareVersions', () => {
     expect(compareVersions('abc', '1.0.0')).toBeLessThan(0);
     expect(compareVersions('1.0.0', '')).toBeGreaterThan(0);
   });
+
+  it('does not read a leading zero as the same version', () => {
+    expect(compareVersions('01.14.0', '1.14.0')).toBeLessThan(0);
+    expect(compareVersions('1.014.0', '1.14.0')).toBeLessThan(0);
+    expect(compareVersions('0.0.0', '0.0.1')).toBeLessThan(0);
+  });
 });
 
 describe('pendingWhatsNew', () => {
@@ -87,6 +93,15 @@ describe('markWhatsNewSeen', () => {
     expect(readSeenVersion(broken)).toBeNull();
     expect(() => markWhatsNewSeen('1.14.0', broken)).not.toThrow();
     expect(pendingWhatsNew('1.14.0', readSeenVersion(broken), LOG)).toEqual([]);
+  });
+
+  it('closing an older tab does not overwrite a newer version seen in another tab', () => {
+    const storage = memoryStorage('1.15.0');
+    markWhatsNewSeen('1.14.0', storage);
+    expect(storage.value).toBe('1.15.0');
+    resetWhatsNewForTest();
+    markWhatsNewSeen('1.16.0', storage);
+    expect(storage.value).toBe('1.16.0');
   });
 
   it('uses its own storage key', () => {

@@ -72,6 +72,7 @@ export function WhatsNewSheet({
       title="今回のアップデート"
       onClose={onClose}
       variant="modal"
+      yieldToOthers
       footer={
         <>
           <button type="button" className="btn grow" onClick={onClose}>

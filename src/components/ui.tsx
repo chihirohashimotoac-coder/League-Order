@@ -7,6 +7,7 @@ import {
   useMemo,
   useRef,
   useState,
+  useSyncExternalStore,
   type KeyboardEvent as ReactKeyboardEvent,
   type ReactNode,
 } from 'react';
@@ -380,6 +381,30 @@ function tabbableIn(root: HTMLElement): HTMLElement[] {
 
 /** The sheets currently open, oldest first (see the Escape handling in {@link Sheet}). */
 const openSheets: symbol[] = [];
+/** ほかのダイアログに譲るシート (`yieldToOthers`)。数えないので、譲る側どうしでは隠し合わない。 */
+const yieldingSheets = new Set<symbol>();
+const sheetListeners = new Set<() => void>();
+let othersOpen = false;
+
+function sheetsChanged(): void {
+  othersOpen = openSheets.some((sheet) => !yieldingSheets.has(sheet));
+  for (const listener of sheetListeners) listener();
+}
+
+/**
+ * どこかの画面で (譲る側以外の) シート・ダイアログが開いているか。「今回のアップデート」はこれが
+ * 真の間は出さず、閉じてから出す (リンクから開いたチーム詳細・初期設定から開くフォーマット編集など)。
+ */
+export function useOtherDialogOpen(): boolean {
+  return useSyncExternalStore(
+    (listener) => {
+      sheetListeners.add(listener);
+      return () => void sheetListeners.delete(listener);
+    },
+    () => othersOpen,
+    () => false,
+  );
+}
 
 /**
  * Bottom sheet dialog: sticky header, scrolling body, sticky footer.
@@ -396,6 +421,7 @@ export function Sheet({
   footer,
   className,
   variant = 'sheet',
+  yieldToOthers = false,
 }: {
   title: string;
   onClose: () => void;
@@ -407,6 +433,8 @@ export function Sheet({
    * decisions; `drawer` slides in from the side (the app menu).
    */
   variant?: 'sheet' | 'modal' | 'drawer';
+  /** ほかのシートが開いたら隠れる側 (呼び出し側が {@link useOtherDialogOpen} で外す)。 */
+  yieldToOthers?: boolean;
 }): React.JSX.Element {
   const ref = useRef<HTMLDivElement>(null);
   const closeRef = useRef(onClose);
@@ -423,7 +451,9 @@ export function Sheet({
     // Sheets can be opened over one another (a form over the flow it belongs to): Escape
     // closes the one on top only, not the whole stack.
     const self = Symbol('sheet');
+    if (yieldToOthers) yieldingSheets.add(self);
     openSheets.push(self);
+    sheetsChanged();
     const onTop = (): boolean => openSheets[openSheets.length - 1] === self;
     // Direction of the last Tab, so focus leaving the sheet wraps to the matching end.
     let backwards = false;
@@ -461,6 +491,8 @@ export function Sheet({
     ref.current?.focus();
     return () => {
       openSheets.splice(openSheets.indexOf(self), 1);
+      yieldingSheets.delete(self);
+      sheetsChanged();
       document.removeEventListener('keydown', onKey);
       document.removeEventListener('focusin', onFocusIn);
       // Hand focus back to the control that opened the sheet, if it is still there.
