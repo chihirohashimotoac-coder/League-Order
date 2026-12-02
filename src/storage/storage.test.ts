@@ -201,8 +201,8 @@ describe('failed writes never lose stored data', () => {
   });
 
   it('localStorage puts every store back when one shared quota runs out midway', async () => {
-    // One quota for every key, as in a browser: emptying `teams` makes room that `players`
-    // then takes, so `teams` can be written back only after `players` shrinks again.
+    // ブラウザと同じく、容量は全キーで共有。`teams` を空にした空きを `players` が使うので、
+    // `teams` は `players` が縮んだあとでないと書き戻せない。
     const items = new Map<string, string>();
     const quota = 60;
     const used = (): number => [...items.values()].reduce((sum, value) => sum + value.length, 0);
@@ -229,6 +229,36 @@ describe('failed writes never lose stored data', () => {
     expect((await backend.getAll('teams')).map((row) => row.id)).toEqual(['t'.repeat(20)]);
     expect((await backend.getAll('players')).map((row) => row.id)).toEqual(['p']);
     expect((await backend.getAll('formats')).map((row) => row.id)).toEqual(['f']);
+  });
+
+  it('localStorage removes a key that did not exist before instead of leaving [] behind', async () => {
+    // 元は teams 31 文字・formats 12 文字・players なしで、上限 43 にちょうど収まる。
+    // 書き戻しで players に `[]` (2 文字) を残すと、teams を戻す空きが足りない。
+    const items = new Map<string, string>();
+    const quota = 43;
+    const used = (): number => [...items.values()].reduce((sum, value) => sum + value.length, 0);
+    vi.stubGlobal('localStorage', {
+      getItem: (key: string) => items.get(key) ?? null,
+      setItem: (key: string, value: string) => {
+        if (used() - (items.get(key)?.length ?? 0) + value.length > quota) throw new DOMException('quota', 'QuotaExceededError');
+        items.set(key, value);
+      },
+      removeItem: (key: string) => items.delete(key),
+    });
+    const backend = new LocalStorageBackend();
+    await backend.put('teams', { id: 't'.repeat(20) });
+    await backend.put('formats', { id: 'f' });
+
+    await expect(
+      backend.writeBatch([
+        { store: 'teams', clear: true },
+        { store: 'players', put: [{ id: 'p'.repeat(18) }] },
+        { store: 'formats', clear: true, put: [{ id: 'f'.repeat(20) }] },
+      ]),
+    ).rejects.toThrow('quota');
+    expect((await backend.getAll('teams')).map((row) => row.id)).toEqual(['t'.repeat(20)]);
+    expect((await backend.getAll('formats')).map((row) => row.id)).toEqual(['f']);
+    expect([...items.keys()].some((key) => key.endsWith(':players'))).toBe(false);
   });
 });
 

@@ -181,6 +181,12 @@ abstract class MapBackend implements StorageBackend {
   protected abstract read(store: StoreName): Identified[];
   protected abstract write(store: StoreName, values: Identified[]): void;
 
+  /** ストアの今の状態を控え、それを書き戻す関数を返す (まとめ書きの失敗時に使う)。 */
+  protected saved(store: StoreName): () => void {
+    const values = this.read(store);
+    return () => this.write(store, values);
+  }
+
   async getAll<T extends Identified>(store: StoreName): Promise<T[]> {
     return this.read(store) as T[];
   }
@@ -235,7 +241,7 @@ abstract class MapBackend implements StorageBackend {
     }
     // 書き込みが失敗したら (localStorage の容量超過)、書いたストアを元に戻す。IndexedDB と同じく、
     // まとめ書きは全部入るか、何も入らないかのどちらか。
-    const previous = [...next.keys()].map((store) => [store, this.read(store)] as const);
+    const previous = [...next.keys()].map((store) => this.saved(store));
     try {
       for (const [store, values] of next) this.write(store, values);
     } catch (error) {
@@ -243,9 +249,9 @@ abstract class MapBackend implements StorageBackend {
       // 1 つも進まなくなるまで繰り返す (順番によっては、先に戻すストアの空きが足りない)。
       let pending = previous;
       while (pending.length > 0) {
-        const failed = pending.filter(([store, values]) => {
+        const failed = pending.filter((restore) => {
           try {
-            this.write(store, values);
+            restore();
             return false;
           } catch {
             return true;
@@ -276,6 +282,13 @@ class LocalStorageBackend extends MapBackend {
     // 容量超過や途中で保存が無効になったときは例外を投げる。保存できたように見せず、
     // ストアが保存の失敗を通知する。
     localStorage.setItem(`${DB_NAME}:${store}`, JSON.stringify(values));
+  }
+
+  /** 生の値のまま書き戻す。元になかったキーは消す (`[]` を残すと、その分の容量がふさがる)。 */
+  protected override saved(store: StoreName): () => void {
+    const key = `${DB_NAME}:${store}`;
+    const raw = localStorage.getItem(key);
+    return () => (raw === null ? localStorage.removeItem(key) : localStorage.setItem(key, raw));
   }
 }
 
