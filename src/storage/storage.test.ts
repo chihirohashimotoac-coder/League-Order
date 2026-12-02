@@ -199,6 +199,37 @@ describe('failed writes never lose stored data', () => {
     expect((await backend.getAll('teams')).map((row) => row.id)).toEqual(['t1']);
     expect((await backend.getAll('players')).map((row) => row.id)).toEqual(['p1']);
   });
+
+  it('localStorage puts every store back when one shared quota runs out midway', async () => {
+    // One quota for every key, as in a browser: emptying `teams` makes room that `players`
+    // then takes, so `teams` can be written back only after `players` shrinks again.
+    const items = new Map<string, string>();
+    const quota = 60;
+    const used = (): number => [...items.values()].reduce((sum, value) => sum + value.length, 0);
+    vi.stubGlobal('localStorage', {
+      getItem: (key: string) => items.get(key) ?? null,
+      setItem: (key: string, value: string) => {
+        if (used() - (items.get(key)?.length ?? 0) + value.length > quota) throw new DOMException('quota', 'QuotaExceededError');
+        items.set(key, value);
+      },
+      removeItem: (key: string) => items.delete(key),
+    });
+    const backend = new LocalStorageBackend();
+    await backend.put('teams', { id: 't'.repeat(20) });
+    await backend.put('players', { id: 'p' });
+    await backend.put('formats', { id: 'f' });
+
+    await expect(
+      backend.writeBatch([
+        { store: 'teams', clear: true },
+        { store: 'players', clear: true, put: [{ id: 'p'.repeat(20) }] },
+        { store: 'formats', clear: true, put: [{ id: 'f'.repeat(24) }] },
+      ]),
+    ).rejects.toThrow('quota');
+    expect((await backend.getAll('teams')).map((row) => row.id)).toEqual(['t'.repeat(20)]);
+    expect((await backend.getAll('players')).map((row) => row.id)).toEqual(['p']);
+    expect((await backend.getAll('formats')).map((row) => row.id)).toEqual(['f']);
+  });
 });
 
 describe('JSON export / import', () => {

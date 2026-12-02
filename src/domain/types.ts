@@ -413,7 +413,7 @@ export const PRESET_KEYS = [
 
 export type PresetKey = (typeof PRESET_KEYS)[number];
 
-/** A stored or imported preset name; an unknown one (hand-edited, another build) is BALANCED. */
+/** 保存・取り込みしたプリセット名。不明な名前 (手で直したファイル・別の版) は BALANCED にする。 */
 export function asPresetKey(value: unknown): PresetKey {
   return PRESET_KEYS.includes(value as PresetKey) ? (value as PresetKey) : 'BALANCED';
 }

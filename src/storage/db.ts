@@ -32,7 +32,7 @@ export interface Identified {
 
 export type BackendKind = 'indexeddb' | 'localstorage' | 'memory';
 
-/** One store's part of a batch: empty it first (`clear`), then remove ids, then put records. */
+/** まとめ書きのうち 1 ストア分: 空にする (`clear`) → id を消す → レコードを書く、の順に適用する。 */
 export interface BatchOperation {
   store: StoreName;
   clear?: boolean;
@@ -233,18 +233,26 @@ abstract class MapBackend implements StorageBackend {
       }
       next.set(operation.store, kept);
     }
-    // A write that fails (localStorage quota) restores the stores already written, so the
-    // batch lands whole or not at all, as on IndexedDB.
+    // 書き込みが失敗したら (localStorage の容量超過)、書いたストアを元に戻す。IndexedDB と同じく、
+    // まとめ書きは全部入るか、何も入らないかのどちらか。
     const previous = [...next.keys()].map((store) => [store, this.read(store)] as const);
     try {
       for (const [store, values] of next) this.write(store, values);
     } catch (error) {
-      for (const [store, values] of previous) {
-        try {
-          this.write(store, values);
-        } catch {
-          // Best effort: the original error below is the one the caller must see.
-        }
+      // 元の状態は容量に収まっていた。小さくなる書き戻しが空きを作るので、失敗した書き戻しは
+      // 1 つも進まなくなるまで繰り返す (順番によっては、先に戻すストアの空きが足りない)。
+      let pending = previous;
+      while (pending.length > 0) {
+        const failed = pending.filter(([store, values]) => {
+          try {
+            this.write(store, values);
+            return false;
+          } catch {
+            return true;
+          }
+        });
+        if (failed.length === pending.length) break;
+        pending = failed;
       }
       throw error;
     }
@@ -265,8 +273,8 @@ class LocalStorageBackend extends MapBackend {
   }
 
   protected write(store: StoreName, values: Identified[]): void {
-    // Quota exceeded or storage disabled mid-session throws: the store reports the lost
-    // write instead of showing it as saved.
+    // 容量超過や途中で保存が無効になったときは例外を投げる。保存できたように見せず、
+    // ストアが保存の失敗を通知する。
     localStorage.setItem(`${DB_NAME}:${store}`, JSON.stringify(values));
   }
 }

@@ -106,8 +106,8 @@ export class Repository {
   }
 
   /**
-   * Deletes a team, everything scoped to it and stores `settings`, in one batch: a failure
-   * never leaves a team whose orders are gone but whose players remain.
+   * チームと、そのチームに属するものをすべて消し、`settings` を保存する。1 回のまとめ書きなので、
+   * 失敗しても「オーダーは消えたのに選手は残った」チームにはならない。
    */
   async deleteTeam(teamId: string, settings: AppSettings): Promise<void> {
     const scoped = ['players', 'formats', 'pairs', 'orders', 'seasonCommits', 'n01Cache'] as const;
@@ -122,7 +122,7 @@ export class Repository {
     ]);
   }
 
-  /** A new team with its roster and format, made active, in one batch. */
+  /** 新しいチームを、メンバー・フォーマットと一緒に作って有効にする (1 回のまとめ書き)。 */
   saveTeamSetup(change: { team: Team; players: readonly Player[]; format: LeagueFormat; settings: AppSettings }): Promise<void> {
     return this.backend.writeBatch([
       { store: 'teams', put: [change.team] },
@@ -167,7 +167,7 @@ export class Repository {
     return this.backend.putMany('players', players);
   }
 
-  /** Deletes a player and the pair settings naming them, in one batch. */
+  /** 選手と、その選手を含むペア設定を消す (1 回のまとめ書き)。 */
   deletePlayer(playerId: string, pairIds: readonly string[]): Promise<void> {
     return this.backend.writeBatch([
       { store: 'players', remove: [playerId] },
@@ -246,8 +246,8 @@ export class Repository {
   }
 
   /**
-   * Replaces the whole database (JSON import, the sample, 全データ削除) in one batch: a
-   * failed write leaves the previous data in place instead of an emptied database.
+   * データベース全体を置き換える (JSON の取り込み・サンプル・全データ削除)。1 回のまとめ書きなので、
+   * 書き込みに失敗しても空にはならず、元のデータが残る。
    */
   replaceAll(snapshot: Snapshot): Promise<void> {
     return this.backend.writeBatch([
