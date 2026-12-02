@@ -2,9 +2,8 @@ import { createContext, useContext } from 'react';
 import { MatchesApi } from './api';
 
 /**
- * How the match screens reach n01: the public read API through the app's audited transport (a
- * context, so a test could provide another factory; none does today). One API instance is made
- * per screen visit / refresh.
+ * 試合の画面が n01 を読む方法: アプリの確認済みの経路で公開 Read API を読む (context なので、テストから別の
+ * 作り方を渡せる。今は渡しているところはない)。API は画面を開くたび・更新のたびに 1 つ作る。
  */
 export type MatchesApiFactory = (options?: { maxRequests?: number }) => MatchesApi;
 

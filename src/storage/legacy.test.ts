@@ -7,7 +7,7 @@ import { buildSeed } from './seed';
 import { createVersion } from '../domain/orders/lifecycle';
 import { createMatchInfo } from '../domain/types';
 import type { SavedOrder } from '../domain/types';
-import { PRESETS } from '../domain/orders/presets';
+import { PRESETS, scopeForPreset } from '../domain/orders/presets';
 import { evaluateManualOrder, generateOrder } from '../optimizer/generateOrder';
 import { orderInput, sampleFormatGames, sampleRoster } from '../test/factories';
 
@@ -102,6 +102,16 @@ describe('legacy JSON backup', () => {
     // Historical numbers are not invented after the fact.
     expect(order.solution.score.roleFairness).toBeUndefined();
     expect(order.solution.metrics.strengthWeights).toBeUndefined();
+  });
+
+  it('reads a saved order whose preset name is unknown as BALANCED (re-editing it would crash)', () => {
+    const edited = JSON.parse(raw);
+    edited.data.orders[0].input.preset = 'SPEED';
+    const parsed = parseBackup(JSON.stringify(edited));
+    if (!parsed.ok) throw new Error('parse failed');
+    const input = parsed.snapshot.orders[0].input;
+    expect(input.preset).toBe('BALANCED');
+    expect(() => scopeForPreset(input.preset, 'today')).not.toThrow();
   });
 
   it('can be re-generated and hand-edited after import', () => {

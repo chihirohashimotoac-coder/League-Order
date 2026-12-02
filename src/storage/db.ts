@@ -239,15 +239,25 @@ abstract class MapBackend implements StorageBackend {
       }
       next.set(operation.store, kept);
     }
-    // 書き込みが失敗したら (localStorage の容量超過)、書いたストアを元に戻す。IndexedDB と同じく、
-    // まとめ書きは全部入るか、何も入らないかのどちらか。
-    const previous = [...next.keys()].map((store) => this.saved(store));
+    // 縮むストアから書く。localStorage は容量を全キーで共有するので、先に空きを作れば、結果が
+    // 容量に収まるまとめ書きは途中で容量を超えない (例: 置き換えで n01Cache を消してから teams を増やす)。
+    const size = (values: readonly Identified[]): number => JSON.stringify(values).length;
+    const writes = [...next]
+      .map(([store, values]) => ({ store, values, growth: size(values) - size(this.read(store)) }))
+      .sort((a, b) => a.growth - b.growth);
+    // 書き込みが失敗したら (localStorage の容量超過)、書いたストアだけを元に戻す。まだ書いていない
+    // ストアには触らない (その間に別のタブが保存した内容を、古い値で消さない)。
+    const written: (() => void)[] = [];
     try {
-      for (const [store, values] of next) this.write(store, values);
+      for (const { store, values } of writes) {
+        const restore = this.saved(store);
+        this.write(store, values);
+        written.push(restore);
+      }
     } catch (error) {
       // 元の状態は容量に収まっていた。小さくなる書き戻しが空きを作るので、失敗した書き戻しは
       // 1 つも進まなくなるまで繰り返す (順番によっては、先に戻すストアの空きが足りない)。
-      let pending = previous;
+      let pending = written;
       while (pending.length > 0) {
         const failed = pending.filter((restore) => {
           try {
