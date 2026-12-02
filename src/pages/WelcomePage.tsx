@@ -145,6 +145,8 @@ export function WelcomePage({ onCreated, onWatchBack }: { onCreated?: (next: Fir
             void store
               .loadSample()
               .then(() => toast.show('サンプルデータを読み込みました', 'ok'))
+              // 失敗はストアが通知済み。
+              .catch(() => undefined)
               .finally(() => setBusy(false));
           }}
         >

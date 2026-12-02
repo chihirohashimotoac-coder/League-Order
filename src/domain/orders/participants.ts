@@ -30,12 +30,6 @@ export function syncParticipants(
   ];
 }
 
-export function includedParticipants(
-  participants: readonly ParticipantConfig[],
-): ParticipantConfig[] {
-  return participants.filter((c) => c.include);
-}
-
 /** The consecutive-appearance limit that applies to a participant. */
 export function maxConsecutiveFor(
   config: ParticipantConfig,

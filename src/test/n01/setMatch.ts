@@ -32,8 +32,6 @@ const SET_SECONDS = 600;
 
 export const SET_COUNT = SET_LABELS.length;
 export const LAST_PHASE = SET_COUNT * 2 - 1;
-/** The last phase of a match of `count` sets. */
-export const lastPhaseOf = (count: number): number => count * 2 - 1;
 
 export const setMid = (set: number): string => `Dset${set}_${(START_SEC + set * SET_SECONDS) * 1000}`;
 export const setTitle = (set: number): string => `${TITLE} ${ALL_LABELS[set]}`;

@@ -48,7 +48,3 @@ export function checkEligibility(
   }
   return null;
 }
-
-export function isEligible(config: ParticipantConfig, game: GameSlotDef): boolean {
-  return checkEligibility(config, game) === null;
-}

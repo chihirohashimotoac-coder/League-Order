@@ -28,8 +28,6 @@ export const BROWSE_CATEGORIES: readonly { id: BrowseCategory; label: string; no
   { id: 'league', label: 'n01リーグ', noun: 'リーグ' },
 ];
 
-export const isBrowseCategory = (value: unknown): value is BrowseCategory => value === 'online' || value === 'tournament' || value === 'league';
-
 export const browseLabel = (category: BrowseCategory): string => BROWSE_CATEGORIES.find((entry) => entry.id === category)!.label;
 
 /** 公式オンラインの初期表示 (ロビー)。アプリ内の一覧とは取得対象が異なるため、外部リンクで開く。 */

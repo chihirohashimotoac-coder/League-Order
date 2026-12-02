@@ -10,7 +10,7 @@ import type {
 import { DEFAULT_N01_SETTINGS, GAME_KINDS, PAIR_AFFINITIES } from '../domain/types';
 import { clampHistoryDepth } from '../domain/n01/recency';
 import { mergeDefined } from '../utils/merge';
-import { asDiscipline } from '../domain/types';
+import { asDiscipline, asPresetKey } from '../domain/types';
 import { normaliseSavedOrder } from '../domain/normalise';
 import { parsePprInput } from '../domain/players/strength';
 import {
@@ -302,7 +302,7 @@ export function parseBackup(raw: string): ImportResult {
         ? (settingsRow.optimizer as Partial<AppSettings['optimizer']>)
         : undefined,
     ),
-    lastPreset: (asString(settingsRow.lastPreset, 'BALANCED') as AppSettings['lastPreset']) ?? 'BALANCED',
+    lastPreset: asPresetKey(settingsRow.lastPreset),
     customWeights: mergeDefined(
       DEFAULT_SETTINGS.customWeights,
       isRecord(settingsRow.customWeights)

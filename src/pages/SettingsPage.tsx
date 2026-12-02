@@ -73,7 +73,8 @@ export function SettingsPage(): React.JSX.Element {
                 type="button"
                 className="btn small"
                 onClick={() => {
-                  const stamp = new Date().toISOString().slice(0, 10);
+                  // 端末の日付 (sv-SE は YYYY-MM-DD で書く)。toISOString は UTC なので、日本時間 9 時前は前日になる。
+                  const stamp = new Date().toLocaleDateString('sv-SE');
                   downloadText(serialiseBackup(store.snapshot()), `darts-order-backup-${stamp}.json`);
                   toast.show('JSON をエクスポートしました', 'ok');
                 }}
@@ -364,10 +365,14 @@ export function SettingsPage(): React.JSX.Element {
           }
           onCancel={() => setPendingImport(null)}
           onConfirm={() => {
-            void store.replaceEverything(pendingImport.snapshot).then(() => {
-              toast.show('インポートしました', 'ok');
-              setPendingImport(null);
-            });
+            void store
+              .replaceEverything(pendingImport.snapshot)
+              .then(() => {
+                toast.show('インポートしました', 'ok');
+                setPendingImport(null);
+              })
+              // 失敗はストアが通知済み: ダイアログを開いたまま、もう一度試せる。
+              .catch(() => undefined);
           }}
         />
       ) : null}
@@ -395,7 +400,9 @@ export function SettingsPage(): React.JSX.Element {
               .then(() => {
                 toast.show('すべてのデータを削除しました', 'ok');
                 setConfirmReset(false);
-              });
+              })
+              // 失敗はストアが通知済み: ダイアログを開いたまま、もう一度試せる。
+              .catch(() => undefined);
           }}
         />
       ) : null}

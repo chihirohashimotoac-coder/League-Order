@@ -723,12 +723,6 @@ export function roleExposure(seasons: readonly SeasonData[], games: ReadonlyMap<
   return { games: count, unknownSeasons, seasons: withGames };
 }
 
-/** {@link roleExposure} of doubles. */
-export function doublesExposure(seasons: readonly SeasonData[], games: ReadonlyMap<string, SeasonGames> | null, personKey: string): { games: number; unknownSeasons: number } {
-  const { games: n, unknownSeasons } = roleExposure(seasons, games, personKey, 'doubles');
-  return { games: n, unknownSeasons };
-}
-
 /**
  * Seasons with singles games of the player (`seasons`, from {@link roleExposure}), and how many of
  * them have every singles game's legs read (`f9Verified` / `breakVerified`: singles figures come

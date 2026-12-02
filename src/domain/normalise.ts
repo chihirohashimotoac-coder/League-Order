@@ -7,7 +7,7 @@ import type {
   SavedOrder,
   ScoreWeights,
 } from './types';
-import { asDiscipline } from './types';
+import { asDiscipline, asPresetKey } from './types';
 import { DEFAULT_WEIGHTS, PRESETS } from './orders/presets';
 import { asPpr } from './players/strength';
 import { mergeDefined } from '../utils/merge';
@@ -46,16 +46,19 @@ export function normaliseWeights(preset: PresetKey, weights: Partial<ScoreWeight
 /** Upgrades an order input snapshot (saved orders, failed attempts, the engine's input). */
 export function normaliseOrderInput(input: OrderInput): OrderInput {
   const discipline = asDiscipline((input as { discipline?: unknown }).discipline);
-  const weights = normaliseWeights(input.preset, input.weights);
+  // 不明なプリセット名 (手で直したバックアップなど) は、履歴から開き直すと設定画面が落ちるので BALANCED に。
+  const preset = asPresetKey(input.preset);
+  const weights = normaliseWeights(preset, input.weights);
   // Tolerate a damaged record rather than throwing while the app starts up.
   const stored = Array.isArray(input.players) ? input.players : [];
   const players = stored.map(normalisePlayer);
   const unchanged =
+    input.preset === preset &&
     input.discipline === discipline &&
     weights.roleFairness === input.weights?.roleFairness &&
     stored === input.players &&
     players.every((player, index) => player === stored[index]);
-  return unchanged ? input : { ...input, discipline, weights, players };
+  return unchanged ? input : { ...input, discipline, preset, weights, players };
 }
 
 function normaliseVersion(version: OrderVersion): OrderVersion {

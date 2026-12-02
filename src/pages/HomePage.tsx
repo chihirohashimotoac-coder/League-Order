@@ -364,7 +364,9 @@ export function HomePage({
                 await store.deleteTeam(entry.id);
               }
               setConfirmLeaveDemo(false);
-            })();
+            })()
+              // 失敗はストアが通知済み: ダイアログを開いたまま、もう一度試せる。
+              .catch(() => undefined);
           }}
         />
       ) : null}

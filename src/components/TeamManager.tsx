@@ -167,11 +167,15 @@ export function TeamManager({
           onConfirm={() => {
             // 削除が保存されるまで確認ダイアログは閉じない。「削除しました」は、再起動後も
             // 消えたままの削除についてだけ表示される。
-            void store.deleteTeam(confirmDelete.id).then(() => {
-              toast.show('削除しました', 'ok');
-              setConfirmDelete(null);
-              onClose();
-            });
+            void store
+              .deleteTeam(confirmDelete.id)
+              .then(() => {
+                toast.show('削除しました', 'ok');
+                setConfirmDelete(null);
+                onClose();
+              })
+              // 失敗はストアが通知済み: ダイアログを開いたまま、もう一度試せる。
+              .catch(() => undefined);
           }}
         />
       ) : null}

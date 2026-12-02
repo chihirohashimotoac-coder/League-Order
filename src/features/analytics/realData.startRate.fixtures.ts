@@ -44,7 +44,6 @@ export const HIGH_IN_ATDO_2024_2ND = expand(HIGH_IN_ATDO_2024_2ND_COMPACT);
 
 export const LEAGUE_ATDO = 'lg_l3hI_3397';
 export const LEAGUE_TDO = 'lg_3qgW_6619';
-export const TDID_TDO_2026_3RD = 't_i3FQ_9507';
 
 /** n01 league-list `createTime` (seconds) of the two seasons, as their `startedAt` (no `t_date` is set). */
 export const STARTED_AT_ATDO_2026_3RD = 1_789_829_175_000;

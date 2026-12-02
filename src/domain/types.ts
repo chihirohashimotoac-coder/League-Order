@@ -413,6 +413,11 @@ export const PRESET_KEYS = [
 
 export type PresetKey = (typeof PRESET_KEYS)[number];
 
+/** 保存・取り込みしたプリセット名。不明な名前 (手で直したファイル・別の版) は BALANCED にする。 */
+export function asPresetKey(value: unknown): PresetKey {
+  return PRESET_KEYS.includes(value as PresetKey) ? (value as PresetKey) : 'BALANCED';
+}
+
 export const PRESET_LABELS: Record<PresetKey, string> = {
   OPPONENT_OPTIMIZED: '対戦相手最適化',
   WIN_FIRST: '勝利優先',
@@ -885,12 +890,6 @@ export type GenerateResult =
  * what the team would see flips FINALIZED to UPDATED on its own.
  */
 export type OrderLifecycleState = 'DRAFT' | 'FINALIZED' | 'UPDATED';
-
-export const ORDER_STATE_LABELS: Record<OrderLifecycleState, string> = {
-  DRAFT: '未確定',
-  FINALIZED: '確定済み',
-  UPDATED: '変更あり (再確定が必要)',
-};
 
 /** Appearances a single player accrued in one version of an order. */
 export interface AppearanceRecord {

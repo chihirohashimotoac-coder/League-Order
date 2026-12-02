@@ -157,32 +157,6 @@ export function Stepper({
   );
 }
 
-export function Chip({
-  active,
-  onClick,
-  children,
-  tone = 'accent',
-  title,
-}: {
-  active: boolean;
-  onClick: () => void;
-  children: ReactNode;
-  tone?: 'accent' | 'danger';
-  title?: string;
-}): React.JSX.Element {
-  return (
-    <button
-      type="button"
-      className={`chip${active && tone === 'danger' ? ' danger-on' : ''}`}
-      aria-pressed={active}
-      onClick={onClick}
-      title={title}
-    >
-      {children}
-    </button>
-  );
-}
-
 /** A pill-shaped single-choice switch. Uses `aria-pressed` buttons. */
 export function Segmented<T extends string>({
   label,

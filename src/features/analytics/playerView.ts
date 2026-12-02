@@ -3,12 +3,12 @@ import type { PlayerPeriod } from './aggregate';
 import { aggregatePlayers } from './aggregate';
 import { formatValue } from './format';
 import type { RankMetric } from './format';
-import { MIN_SAMPLE, pairOf, reliabilityOf } from './metrics';
+import { MIN_SAMPLE, pairOf } from './metrics';
 import { pooledAverage, rankBestLeg, rankMetric, scopePlayers } from './ranking';
 import type { PlayerScope, RankingResult, ScopedPopulation } from './ranking';
 import type { SeasonData } from './seasonData';
 import { fullName, nameRelation } from './personLink';
-import type { MetricId, Metrics, Ratio, Reliability } from './types';
+import type { MetricId, Metrics, Ratio } from './types';
 
 /**
  * Player Analytics view-model (design §4): pure functions from a loaded period to what the
@@ -74,10 +74,6 @@ export function standingOf(ranking: RankingResult, personKey: string): { rank: n
   if (ranking.reference.some((e) => e.id === personKey)) return { rank: null, population: ranking.population, state: 'reference' };
   if (ranking.noData.some((e) => e.id === personKey)) return { rank: null, population: ranking.population, state: 'none' };
   return { rank: null, population: ranking.population, state: 'absent' };
-}
-
-export function reliabilityOfMetric(person: PlayerPeriod, metric: MetricId): Reliability {
-  return reliabilityOf(metric, person.metrics[metric]);
 }
 
 // ---- strengths / improvement candidates ---------------------------------------------------

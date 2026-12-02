@@ -148,7 +148,7 @@ describe('IndexedDB v3 (n01Cache)', () => {
 
   it('deleting a team removes its cached n01 data too', async () => {
     const repository = new Repository(await openBackend());
-    await repository.deleteTeam('team_n');
+    await repository.deleteTeam('team_n', (await repository.loadAll()).settings);
     expect(await repository.loadN01Cache()).toEqual([]);
   });
 

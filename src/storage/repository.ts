@@ -1,6 +1,6 @@
 import { parseRuleAnswers } from '../domain/orders/ruleResolution';
 import { parseViewerSettings } from '../features/matches/watchSettings';
-import { DEFAULT_N01_SETTINGS } from '../domain/types';
+import { DEFAULT_N01_SETTINGS, asPresetKey } from '../domain/types';
 import type {
   AppSettings,
   LeagueFormat,
@@ -14,7 +14,7 @@ import { DEFAULT_OPTIMIZER_SETTINGS, DEFAULT_WEIGHTS } from '../domain/orders/pr
 import type { N01CacheRecord } from '../domain/n01/types';
 import { mergeDefined } from '../utils/merge';
 import { normaliseFormat, normalisePlayer, normaliseSavedOrder } from '../domain/normalise';
-import { openBackend, type BackendKind, type StorageBackend } from './db';
+import { openBackend, type BackendKind, type Identified, type StorageBackend } from './db';
 
 /**
  * Typed repository over the storage backend.
@@ -79,7 +79,7 @@ export class Repository {
           // build still gains any newly introduced optimizer option. `mergeDefined`
           // skips undefined values, which a plain spread would copy over the default.
           optimizer: mergeDefined(DEFAULT_OPTIMIZER_SETTINGS, stored.optimizer),
-          lastPreset: stored.lastPreset ?? 'BALANCED',
+          lastPreset: asPresetKey(stored.lastPreset),
           customWeights: mergeDefined(DEFAULT_WEIGHTS, stored.customWeights),
           n01: mergeDefined(DEFAULT_N01_SETTINGS, stored.n01),
           ...(stored.ruleAnswers ? { ruleAnswers: parseRuleAnswers(stored.ruleAnswers) } : {}),
@@ -105,24 +105,31 @@ export class Repository {
     return this.backend.put('teams', team);
   }
 
-  async deleteTeam(teamId: string): Promise<void> {
-    const [players, formats, pairs, orders, commits, cache] = await Promise.all([
-      this.backend.getAll<Player>('players'),
-      this.backend.getAll<LeagueFormat>('formats'),
-      this.backend.getAll<PairSetting>('pairs'),
-      this.backend.getAll<SavedOrder>('orders'),
-      this.backend.getAll<SeasonCommit>('seasonCommits'),
-      this.backend.getAll<N01CacheRecord>('n01Cache'),
+  /**
+   * チームと、そのチームに属するものをすべて消し、`settings` を保存する。1 回のまとめ書きなので、
+   * 失敗しても「オーダーは消えたのに選手は残った」チームにはならない。
+   */
+  async deleteTeam(teamId: string, settings: AppSettings): Promise<void> {
+    const scoped = ['players', 'formats', 'pairs', 'orders', 'seasonCommits', 'n01Cache'] as const;
+    const rows = await Promise.all(scoped.map((store) => this.backend.getAll<Identified & { teamId?: string | null }>(store)));
+    await this.backend.writeBatch([
+      ...scoped.map((store, index) => ({
+        store,
+        remove: rows[index].filter((row) => row.teamId === teamId).map((row) => row.id),
+      })),
+      { store: 'teams', remove: [teamId] },
+      { store: 'settings', put: [{ id: SETTINGS_ID, ...settings }] },
     ]);
-    await Promise.all([
-      ...players.filter((p) => p.teamId === teamId).map((p) => this.backend.remove('players', p.id)),
-      ...formats.filter((f) => f.teamId === teamId).map((f) => this.backend.remove('formats', f.id)),
-      ...pairs.filter((p) => p.teamId === teamId).map((p) => this.backend.remove('pairs', p.id)),
-      ...orders.filter((o) => o.teamId === teamId).map((o) => this.backend.remove('orders', o.id)),
-      ...commits.filter((c) => c.teamId === teamId).map((c) => this.backend.remove('seasonCommits', c.id)),
-      ...cache.filter((c) => c.teamId === teamId).map((c) => this.backend.remove('n01Cache', c.id)),
+  }
+
+  /** 新しいチームを、メンバー・フォーマットと一緒に作って有効にする (1 回のまとめ書き)。 */
+  saveTeamSetup(change: { team: Team; players: readonly Player[]; format: LeagueFormat; settings: AppSettings }): Promise<void> {
+    return this.backend.writeBatch([
+      { store: 'teams', put: [change.team] },
+      { store: 'players', put: change.players },
+      { store: 'formats', put: [change.format] },
+      { store: 'settings', put: [{ id: SETTINGS_ID, ...change.settings }] },
     ]);
-    await this.backend.remove('teams', teamId);
   }
 
   /** Cached n01 data for every team (offline use, "last synced"). */
@@ -152,10 +159,6 @@ export class Repository {
     ]);
   }
 
-  saveN01Cache(records: readonly N01CacheRecord[]): Promise<void> {
-    return this.backend.putMany('n01Cache', records);
-  }
-
   savePlayer(player: Player): Promise<void> {
     return this.backend.put('players', player);
   }
@@ -164,8 +167,12 @@ export class Repository {
     return this.backend.putMany('players', players);
   }
 
-  deletePlayer(playerId: string): Promise<void> {
-    return this.backend.remove('players', playerId);
+  /** 選手と、その選手を含むペア設定を消す (1 回のまとめ書き)。 */
+  deletePlayer(playerId: string, pairIds: readonly string[]): Promise<void> {
+    return this.backend.writeBatch([
+      { store: 'players', remove: [playerId] },
+      { store: 'pairs', remove: pairIds },
+    ]);
   }
 
   saveFormat(format: LeagueFormat): Promise<void> {
@@ -178,10 +185,6 @@ export class Repository {
 
   savePair(pair: PairSetting): Promise<void> {
     return this.backend.put('pairs', pair);
-  }
-
-  savePairs(pairs: readonly PairSetting[]): Promise<void> {
-    return this.backend.putMany('pairs', pairs);
   }
 
   deletePair(pairId: string): Promise<void> {
@@ -238,45 +241,24 @@ export class Repository {
     ]);
   }
 
-  saveSeasonCommit(commit: SeasonCommit): Promise<void> {
-    return this.backend.put('seasonCommits', commit);
-  }
-
-  deleteSeasonCommit(orderId: string): Promise<void> {
-    return this.backend.remove('seasonCommits', orderId);
-  }
-
   saveSettings(settings: AppSettings): Promise<void> {
     return this.backend.put<SettingsRecord>('settings', { id: SETTINGS_ID, ...settings });
   }
 
-  /** Replaces the whole database. Used by JSON import in `replace` mode. */
-  async replaceAll(snapshot: Snapshot): Promise<void> {
-    await this.backend.clearAll();
-    await Promise.all([
-      this.backend.putMany('teams', snapshot.teams),
-      this.backend.putMany('players', snapshot.players),
-      this.backend.putMany('formats', snapshot.formats),
-      this.backend.putMany('pairs', snapshot.pairs),
-      this.backend.putMany('orders', snapshot.orders),
-      this.backend.putMany('seasonCommits', snapshot.seasonCommits),
+  /**
+   * データベース全体を置き換える (JSON の取り込み・サンプル・全データ削除)。1 回のまとめ書きなので、
+   * 書き込みに失敗しても空にはならず、元のデータが残る。
+   */
+  replaceAll(snapshot: Snapshot): Promise<void> {
+    return this.backend.writeBatch([
+      { store: 'teams', clear: true, put: snapshot.teams },
+      { store: 'players', clear: true, put: snapshot.players },
+      { store: 'formats', clear: true, put: snapshot.formats },
+      { store: 'pairs', clear: true, put: snapshot.pairs },
+      { store: 'orders', clear: true, put: snapshot.orders },
+      { store: 'seasonCommits', clear: true, put: snapshot.seasonCommits },
+      { store: 'settings', clear: true, put: [{ id: SETTINGS_ID, ...snapshot.settings }] },
+      { store: 'n01Cache', clear: true },
     ]);
-    await this.saveSettings(snapshot.settings);
-  }
-
-  /** Upserts without clearing. Used by JSON import in `merge` mode. */
-  async mergeAll(snapshot: Snapshot): Promise<void> {
-    await Promise.all([
-      this.backend.putMany('teams', snapshot.teams),
-      this.backend.putMany('players', snapshot.players),
-      this.backend.putMany('formats', snapshot.formats),
-      this.backend.putMany('pairs', snapshot.pairs),
-      this.backend.putMany('orders', snapshot.orders),
-      this.backend.putMany('seasonCommits', snapshot.seasonCommits),
-    ]);
-  }
-
-  clearEverything(): Promise<void> {
-    return this.backend.clearAll();
   }
 }

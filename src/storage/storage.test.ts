@@ -1,6 +1,6 @@
-import { beforeEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import 'fake-indexeddb/auto';
-import { openBackend, resetBackendCache, MemoryBackend, type StorageBackend } from './db';
+import { openBackend, resetBackendCache, LocalStorageBackend, MemoryBackend, type StorageBackend } from './db';
 import { DEFAULT_SETTINGS, Repository, type Snapshot } from './repository';
 import { BACKUP_SCHEMA_VERSION, parseBackup, serialiseBackup } from './backup';
 import { buildSeed } from './seed';
@@ -121,29 +121,22 @@ describe('Repository', () => {
   it('deletes a team together with everything scoped to it', async () => {
     const seed = buildSeed();
     await repository.replaceAll(seed);
-    await repository.deleteTeam(seed.teams[0].id);
+    await repository.deleteTeam(seed.teams[0].id, DEFAULT_SETTINGS);
     const loaded = await repository.loadAll();
     expect(loaded.teams).toHaveLength(0);
     expect(loaded.players).toHaveLength(0);
     expect(loaded.formats).toHaveLength(0);
   });
 
-  it('merges without clearing', async () => {
+  it('deletes a player together with the pair settings naming them', async () => {
     const seed = buildSeed();
     await repository.replaceAll(seed);
-    const extra: Snapshot = {
-      teams: [{ id: 'team_extra', name: 'Second', createdAt: Date.now() }],
-      players: [],
-      formats: [],
-      pairs: [],
-      orders: [],
-      seasonCommits: [],
-      settings: seed.settings,
-    };
-    await repository.mergeAll(extra);
+    const [a, b] = seed.players;
+    await repository.savePair({ id: 'pair_ab', teamId: a.teamId, a: a.id, b: b.id, affinity: 'GOOD', pastTogetherCount: 0 });
+    await repository.deletePlayer(a.id, ['pair_ab']);
     const loaded = await repository.loadAll();
-    expect(loaded.teams).toHaveLength(2);
-    expect(loaded.players).toHaveLength(5);
+    expect(loaded.players.map((player) => player.id)).not.toContain(a.id);
+    expect(loaded.pairs).toEqual([]);
   });
 
   it('merges newly added optimizer options into stored settings', async () => {
@@ -159,7 +152,210 @@ describe('Repository', () => {
   });
 });
 
+describe('failed writes never lose stored data', () => {
+  afterEach(() => {
+    vi.unstubAllGlobals();
+  });
+
+  it('a replace that cannot store one record leaves the previous data in place', async () => {
+    const repository = await freshRepository();
+    const seed = buildSeed();
+    await repository.replaceAll(seed);
+    // キーのないレコードは IndexedDB の put で例外になる (置き換えの途中で失敗させる)。
+    const broken = { ...seed, teams: [{ name: 'no id' }] } as unknown as Snapshot;
+    await expect(repository.replaceAll(broken)).rejects.toBeTruthy();
+    const loaded = await repository.loadAll();
+    expect(loaded.teams.map((team) => team.id)).toEqual(seed.teams.map((team) => team.id));
+    expect(loaded.players).toHaveLength(seed.players.length);
+  });
+
+  it('localStorage reports a failed write and rolls a batch back', async () => {
+    const items = new Map<string, string>();
+    // 容量が足りなくなるストア (小さい値の書き戻しは入る)。
+    let fullStore: string | null = null;
+    vi.stubGlobal('localStorage', {
+      getItem: (key: string) => items.get(key) ?? null,
+      setItem: (key: string, value: string) => {
+        if (key.endsWith(`:${fullStore}`)) throw new DOMException('quota', 'QuotaExceededError');
+        items.set(key, value);
+      },
+      removeItem: (key: string) => items.delete(key),
+    });
+    const backend = new LocalStorageBackend();
+    await backend.put('teams', { id: 't1' });
+    await backend.put('players', { id: 'p1' });
+
+    fullStore = 'teams';
+    await expect(backend.put('teams', { id: 't2' })).rejects.toThrow('quota');
+
+    // 1 つ目のストアは書け、2 つ目で失敗する: 1 つ目を元に戻す。
+    fullStore = 'players';
+    await expect(
+      backend.writeBatch([
+        { store: 'teams', put: [{ id: 't3' }] },
+        { store: 'players', put: [{ id: 'p2' }] },
+      ]),
+    ).rejects.toThrow('quota');
+    expect((await backend.getAll('teams')).map((row) => row.id)).toEqual(['t1']);
+    expect((await backend.getAll('players')).map((row) => row.id)).toEqual(['p1']);
+  });
+
+  it('localStorage puts every store back when one shared quota runs out midway', async () => {
+    // ブラウザと同じく、容量は全キーで共有。`teams` を空にした空きを `players` が使うので、
+    // `teams` は `players` が縮んだあとでないと書き戻せない。
+    const items = new Map<string, string>();
+    const quota = 60;
+    const used = (): number => [...items.values()].reduce((sum, value) => sum + value.length, 0);
+    vi.stubGlobal('localStorage', {
+      getItem: (key: string) => items.get(key) ?? null,
+      setItem: (key: string, value: string) => {
+        if (used() - (items.get(key)?.length ?? 0) + value.length > quota) throw new DOMException('quota', 'QuotaExceededError');
+        items.set(key, value);
+      },
+      removeItem: (key: string) => items.delete(key),
+    });
+    const backend = new LocalStorageBackend();
+    await backend.put('teams', { id: 't'.repeat(20) });
+    await backend.put('players', { id: 'p' });
+    await backend.put('formats', { id: 'f' });
+
+    await expect(
+      backend.writeBatch([
+        { store: 'teams', clear: true },
+        { store: 'players', clear: true, put: [{ id: 'p'.repeat(20) }] },
+        { store: 'formats', clear: true, put: [{ id: 'f'.repeat(24) }] },
+      ]),
+    ).rejects.toThrow('quota');
+    expect((await backend.getAll('teams')).map((row) => row.id)).toEqual(['t'.repeat(20)]);
+    expect((await backend.getAll('players')).map((row) => row.id)).toEqual(['p']);
+    expect((await backend.getAll('formats')).map((row) => row.id)).toEqual(['f']);
+  });
+
+  it('localStorage passes on the original error when even the write-back fails', async () => {
+    // 1 件目の書き込みのあと、保存が使えなくなった (書き戻しも失敗する) 場合。呼び出し元には最初の
+    // エラーが届き、画面は「保存に失敗しました」を出す。書き戻せなかったストアは新しい値のまま残る。
+    const items = new Map<string, string>();
+    let writes = 0;
+    vi.stubGlobal('localStorage', {
+      getItem: (key: string) => items.get(key) ?? null,
+      setItem: (key: string, value: string) => {
+        writes += 1;
+        if (writes > 3) throw new DOMException(writes === 4 ? 'quota' : 'disabled', 'QuotaExceededError');
+        items.set(key, value);
+      },
+      removeItem: (key: string) => items.delete(key),
+    });
+    const backend = new LocalStorageBackend();
+    await backend.put('teams', { id: 't1' });
+    await backend.put('players', { id: 'p1' });
+
+    await expect(
+      backend.writeBatch([
+        { store: 'teams', put: [{ id: 't2' }] },
+        { store: 'players', put: [{ id: 'p2' }] },
+      ]),
+    ).rejects.toThrow('quota');
+    expect((await backend.getAll('teams')).map((row) => row.id)).toEqual(['t1', 't2']);
+    expect((await backend.getAll('players')).map((row) => row.id)).toEqual(['p1']);
+  });
+
+  it('localStorage writes back only the stores it wrote (a store saved meanwhile by another tab is kept)', async () => {
+    // まとめ書きの最初の書き込みが失敗した瞬間に、別のタブが pairs を保存した状況。書いていない
+    // pairs を古い値で書き戻すと、そのタブの保存が消える。
+    const items = new Map<string, string>();
+    let failNext = false;
+    vi.stubGlobal('localStorage', {
+      getItem: (key: string) => items.get(key) ?? null,
+      setItem: (key: string, value: string) => {
+        if (failNext) {
+          failNext = false;
+          items.set('darts-league-order:pairs', JSON.stringify([{ id: 'from_other_tab' }]));
+          throw new DOMException('quota', 'QuotaExceededError');
+        }
+        items.set(key, value);
+      },
+      removeItem: (key: string) => items.delete(key),
+    });
+    const backend = new LocalStorageBackend();
+    await backend.put('players', { id: 'p1' });
+    await backend.put('pairs', { id: 'pr1' });
+
+    failNext = true;
+    await expect(
+      backend.writeBatch([
+        { store: 'players', remove: ['p1'] },
+        { store: 'pairs', remove: ['pr1'] },
+      ]),
+    ).rejects.toThrow('quota');
+    expect((await backend.getAll('pairs')).map((row) => row.id)).toEqual(['from_other_tab']);
+    expect((await backend.getAll('players')).map((row) => row.id)).toEqual(['p1']);
+  });
+
+  it('localStorage replaces all data when the result fits, writing the shrinking stores first', async () => {
+    // 元: teams 12 文字・n01Cache 41 文字。置き換え後: teams 61 文字・n01Cache 2 文字 (合計 63 で上限 100 に
+    // 収まる)。teams を先に書くと一時的に 102 文字になって失敗するので、縮む n01Cache を先に書く。
+    const items = new Map<string, string>();
+    const quota = 100;
+    const used = (): number => [...items.values()].reduce((sum, value) => sum + value.length, 0);
+    vi.stubGlobal('localStorage', {
+      getItem: (key: string) => items.get(key) ?? null,
+      setItem: (key: string, value: string) => {
+        if (used() - (items.get(key)?.length ?? 0) + value.length > quota) throw new DOMException('quota', 'QuotaExceededError');
+        items.set(key, value);
+      },
+      removeItem: (key: string) => items.delete(key),
+    });
+    const backend = new LocalStorageBackend();
+    await backend.put('teams', { id: 't' });
+    await backend.put('n01Cache', { id: 'c'.repeat(30) });
+
+    await backend.writeBatch([
+      { store: 'teams', clear: true, put: [{ id: 'T'.repeat(50) }] },
+      { store: 'n01Cache', clear: true },
+    ]);
+    expect((await backend.getAll('teams')).map((row) => row.id)).toEqual(['T'.repeat(50)]);
+    expect(await backend.getAll('n01Cache')).toEqual([]);
+  });
+
+  it('localStorage removes a key that did not exist before instead of leaving [] behind', async () => {
+    // 元は teams 31 文字・formats 12 文字・players なしで、上限 43 にちょうど収まる。
+    // 書き戻しで players に `[]` (2 文字) を残すと、teams を戻す空きが足りない。
+    const items = new Map<string, string>();
+    const quota = 43;
+    const used = (): number => [...items.values()].reduce((sum, value) => sum + value.length, 0);
+    vi.stubGlobal('localStorage', {
+      getItem: (key: string) => items.get(key) ?? null,
+      setItem: (key: string, value: string) => {
+        if (used() - (items.get(key)?.length ?? 0) + value.length > quota) throw new DOMException('quota', 'QuotaExceededError');
+        items.set(key, value);
+      },
+      removeItem: (key: string) => items.delete(key),
+    });
+    const backend = new LocalStorageBackend();
+    await backend.put('teams', { id: 't'.repeat(20) });
+    await backend.put('formats', { id: 'f' });
+
+    await expect(
+      backend.writeBatch([
+        { store: 'teams', clear: true },
+        { store: 'players', put: [{ id: 'p'.repeat(18) }] },
+        { store: 'formats', clear: true, put: [{ id: 'f'.repeat(20) }] },
+      ]),
+    ).rejects.toThrow('quota');
+    expect((await backend.getAll('teams')).map((row) => row.id)).toEqual(['t'.repeat(20)]);
+    expect((await backend.getAll('formats')).map((row) => row.id)).toEqual(['f']);
+    expect([...items.keys()].some((key) => key.endsWith(':players'))).toBe(false);
+  });
+});
+
 describe('JSON export / import', () => {
+  it('reads an unknown preset as BALANCED', () => {
+    const result = parseBackup(
+      JSON.stringify({ schemaVersion: 1, app: 'darts-league-order', data: { teams: [{ id: 't1' }], settings: { lastPreset: 'SPEED' } } }),
+    );
+    expect(result.ok && result.snapshot.settings.lastPreset).toBe('BALANCED');
+  });
+
   it('round-trips a full snapshot', () => {
     const seed = buildSeed();
     const json = serialiseBackup(seed);

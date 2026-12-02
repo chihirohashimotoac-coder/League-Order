@@ -215,27 +215,11 @@ export function cardScore(card: MatchCard): { score: [number, number]; source: '
   return { score: card.counted, source: 'counted' };
 }
 
-/** Card outcome for one team: 'W' | 'D' | 'L', only from an official result. */
-export function cardOutcome(card: MatchCard, teamId: string): 'W' | 'D' | 'L' | null {
-  if (!card.official) return null;
-  const side = card.teams[0].id === teamId ? 0 : card.teams[1].id === teamId ? 1 : null;
-  if (side === null) return null;
-  const mine = card.official[side];
-  const theirs = card.official[1 - side];
-  return mine > theirs ? 'W' : mine < theirs ? 'L' : 'D';
-}
-
 export const CARD_STATE_LABELS: Record<CardState, string> = {
   official: '結果確定 (n01)',
   live: '進行中',
   unrecorded: '結果未入力',
   scheduled: '未開催',
-};
-
-export const GAME_STATE_LABELS: Record<GameState, string> = {
-  finished: '終了',
-  live: '進行中',
-  notPlayed: '未実施',
 };
 
 /** `Team 1001`, `Doubles 501`, `Singles Cricket` from the slot. */

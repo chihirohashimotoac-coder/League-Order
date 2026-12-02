@@ -192,7 +192,6 @@ export function seasonComposition(slots: readonly SlotEvidence[], divisions: rea
   return { composition, nonZeroOne };
 }
 
-export const FAMILY_LABEL: Record<GameFamily, string> = { '01': '01', cricket: 'Cricket', unknown: '種別不明' };
 export const ROLE_LABEL: Record<GameRole, string> = {
   singles: 'シングルス',
   doubles: 'ダブルス',

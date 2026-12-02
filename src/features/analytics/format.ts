@@ -1,4 +1,4 @@
-import type { MetricId, Ratio } from './types';
+import type { MetricId } from './types';
 
 /** Labels and number formats shared by every analytics screen. */
 export type RankMetric = MetricId | 'bestLeg';
@@ -27,10 +27,6 @@ export function formatValue(metric: RankMetric, value: number | null): string {
   if (metric === 'bestLeg') return `${value}本`;
   if (metric === 'ton00Rate' || metric === 'ton40Rate' || metric === 'ton70Rate' || metric === 'ton80Rate') return `${(value * 100).toFixed(1)}%`;
   return `${(value * 100).toFixed(1)}%`;
-}
-
-export function formatRatio(metric: MetricId, ratio: Ratio): string {
-  return formatValue(metric, ratio.value);
 }
 
 /** What the denominator behind a metric counts. */

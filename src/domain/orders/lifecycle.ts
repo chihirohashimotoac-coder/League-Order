@@ -95,13 +95,6 @@ export function latestVersion(versions: readonly OrderVersion[]): OrderVersion |
   return versions.length === 0 ? null : versions[versions.length - 1];
 }
 
-export function versionByNumber(
-  versions: readonly OrderVersion[],
-  version: number,
-): OrderVersion | null {
-  return versions.find((entry) => entry.version === version) ?? null;
-}
-
 /** The version number the next finalization will produce. */
 export function nextVersionNumber(versions: readonly OrderVersion[]): number {
   return (latestVersion(versions)?.version ?? 0) + 1;

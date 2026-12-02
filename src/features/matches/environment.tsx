@@ -1,20 +1,15 @@
-import { createContext, useContext, type ReactNode } from 'react';
+import { createContext, useContext } from 'react';
 import { MatchesApi } from './api';
 
 /**
- * How the match screens reach n01. The default is the public read API through the app's audited
- * transport; tests (and the review preview, which cannot reach n01 from its sandbox) supply
- * another factory. One API instance is made per screen visit / refresh.
+ * 試合の画面が n01 を読む方法: アプリの確認済みの経路で公開 Read API を読む (context なので、テストから別の
+ * 作り方を渡せる。今は渡しているところはない)。API は画面を開くたび・更新のたびに 1 つ作る。
  */
 export type MatchesApiFactory = (options?: { maxRequests?: number }) => MatchesApi;
 
 const defaultFactory: MatchesApiFactory = (options) => new MatchesApi(options);
 
 const MatchesApiContext = createContext<MatchesApiFactory>(defaultFactory);
-
-export function MatchesApiProvider({ value, children }: { value: MatchesApiFactory; children: ReactNode }): React.JSX.Element {
-  return <MatchesApiContext.Provider value={value}>{children}</MatchesApiContext.Provider>;
-}
 
 export function useMatchesApiFactory(): MatchesApiFactory {
   return useContext(MatchesApiContext);

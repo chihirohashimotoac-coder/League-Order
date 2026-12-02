@@ -1,4 +1,4 @@
-import type { GameKind, GameSlotDef, LeagueFormat, StructuralKind } from '../types';
+import type { GameKind, GameSlotDef, StructuralKind } from '../types';
 import { GAME_KIND_LABELS, STRUCTURAL_KINDS } from '../types';
 
 /**
@@ -28,10 +28,6 @@ export function impliedPlayerCount(kinds: readonly GameKind[]): number | undefin
   return fixed.length === 1 ? IMPLIED_PLAYER_COUNT[fixed[0]] : undefined;
 }
 
-export function gameKindLabel(game: GameSlotDef): string {
-  return game.kinds.map((kind) => GAME_KIND_LABELS[kind]).join(' / ');
-}
-
 /** Games sorted by display order; ties broken by id so the result is deterministic. */
 export function sortedGames(games: readonly GameSlotDef[]): GameSlotDef[] {
   return [...games].sort((a, b) => a.order - b.order || (a.id < b.id ? -1 : a.id > b.id ? 1 : 0));
@@ -45,10 +41,6 @@ export function totalSlots(games: readonly Pick<GameSlotDef, 'playerCount'>[]): 
 /** Renumbers `order` to 1..n following the array order. */
 export function renumber(games: readonly GameSlotDef[]): GameSlotDef[] {
   return games.map((game, index) => ({ ...game, order: index + 1 }));
-}
-
-export function formatLabel(format: LeagueFormat): string {
-  return `${format.name} (${format.games.length}ゲーム / ${totalSlots(format.games)}枠)`;
 }
 
 export interface FormatIssue {

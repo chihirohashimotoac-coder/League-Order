@@ -61,7 +61,3 @@ export function aggregateConfidence(levels: readonly ConfidenceLevel[]): Confide
   const sorted = [...levels].sort((a, b) => RANK[a] - RANK[b]);
   return sorted[Math.floor((sorted.length - 1) / 2)];
 }
-
-export function confidenceRank(level: ConfidenceLevel): number {
-  return RANK[level];
-}

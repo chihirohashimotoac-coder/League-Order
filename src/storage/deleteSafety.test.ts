@@ -143,8 +143,7 @@ async function commit(
 ): Promise<{ players: Player[]; commit: SeasonCommit }> {
   const existing = (await repository.loadAll()).seasonCommits.find((entry) => entry.id === order.id) ?? null;
   const plan = planSeasonCommit(order.id, order.teamId, version, existing, players, 2_000);
-  await repository.savePlayers(plan.updatedPlayers);
-  await repository.saveSeasonCommit(plan.commit!);
+  await repository.applySeasonCommit({ players: plan.updatedPlayers, order: { ...order, seasonApplied: true }, commit: plan.commit! });
   return { players: plan.updatedPlayers, commit: plan.commit! };
 }
 
@@ -191,8 +190,7 @@ describe('deleting a season-committed order (追加要件 §9–§12)', () => {
 
     const ledger = (await fixture.repository.loadAll()).seasonCommits[0];
     const withdrawal = planSeasonWithdrawal(ledger, players);
-    await fixture.repository.savePlayers(withdrawal.updatedPlayers);
-    await fixture.repository.deleteSeasonCommit(fixture.order.id);
+    await fixture.repository.applySeasonWithdrawal({ players: withdrawal.updatedPlayers, order: null, orderId: fixture.order.id });
 
     expect(await fixture.repository.deleteOrder(fixture.order.id)).toBe('deleted');
     const loaded = await fixture.repository.loadAll();

@@ -18,8 +18,6 @@ export const ACTIONS: readonly HarimaruAction[] = ['idle', 'rest', 'look', 'walk
 export const MOVING: ReadonlySet<HarimaruAction> = new Set(['walk', 'run', 'hop', 'jump']);
 /** その場で止まっている行動 (眠り・伏せるを除く)。 */
 export const QUIET: ReadonlySet<HarimaruAction> = new Set(['idle', 'look', 'groom', 'stretch']);
-/** 静かな行動。 */
-export const CALM: ReadonlySet<HarimaruAction> = new Set(['idle', 'rest', 'look', 'sleep', 'groom', 'stretch']);
 
 /** 0 以上 1 未満の乱数を返す関数。テストでは固定列やシード付きの関数に差し替える。 */
 export type Rng = () => number;

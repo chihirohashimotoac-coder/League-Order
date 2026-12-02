@@ -77,8 +77,3 @@ export function createRunner(): OrderRunner {
     return new SyncRunner();
   }
 }
-
-/** Always-synchronous runner, for tests and for callers that need a direct result. */
-export function createSyncRunner(): OrderRunner {
-  return new SyncRunner();
-}

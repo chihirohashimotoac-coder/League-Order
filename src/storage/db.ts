@@ -32,9 +32,10 @@ export interface Identified {
 
 export type BackendKind = 'indexeddb' | 'localstorage' | 'memory';
 
-/** One store's part of a batch: records to put and ids to remove. */
+/** まとめ書きのうち 1 ストア分: 空にする (`clear`) → id を消す → レコードを書く、の順に適用する。 */
 export interface BatchOperation {
   store: StoreName;
+  clear?: boolean;
   put?: readonly Identified[];
   remove?: readonly string[];
 }
@@ -165,6 +166,7 @@ class IndexedDbBackend implements StorageBackend {
     await this.write(stores, (transaction) => {
       for (const operation of operations) {
         const target = transaction.objectStore(operation.store);
+        if (operation.clear) target.clear();
         for (const id of operation.remove ?? []) target.delete(id);
         for (const value of operation.put ?? []) target.put(value);
       }
@@ -178,6 +180,12 @@ abstract class MapBackend implements StorageBackend {
 
   protected abstract read(store: StoreName): Identified[];
   protected abstract write(store: StoreName, values: Identified[]): void;
+
+  /** ストアの今の状態を控え、それを書き戻す関数を返す (まとめ書きの失敗時に使う)。 */
+  protected saved(store: StoreName): () => void {
+    const values = this.read(store);
+    return () => this.write(store, values);
+  }
 
   async getAll<T extends Identified>(store: StoreName): Promise<T[]> {
     return this.read(store) as T[];
@@ -221,7 +229,7 @@ abstract class MapBackend implements StorageBackend {
     // failure while computing leaves nothing half-applied.
     const next = new Map<StoreName, Identified[]>();
     for (const operation of operations) {
-      const current = next.get(operation.store) ?? this.read(operation.store);
+      const current = operation.clear ? [] : (next.get(operation.store) ?? this.read(operation.store));
       const removed = new Set(operation.remove ?? []);
       const kept = current.filter((entry) => !removed.has(entry.id));
       for (const value of operation.put ?? []) {
@@ -231,7 +239,39 @@ abstract class MapBackend implements StorageBackend {
       }
       next.set(operation.store, kept);
     }
-    for (const [store, values] of next) this.write(store, values);
+    // 縮むストアから書く。localStorage は容量を全キーで共有するので、先に空きを作れば、結果が
+    // 容量に収まるまとめ書きは途中で容量を超えない (例: 置き換えで n01Cache を消してから teams を増やす)。
+    const size = (values: readonly Identified[]): number => JSON.stringify(values).length;
+    const writes = [...next]
+      .map(([store, values]) => ({ store, values, growth: size(values) - size(this.read(store)) }))
+      .sort((a, b) => a.growth - b.growth);
+    // 書き込みが失敗したら (localStorage の容量超過)、書いたストアだけを元に戻す。まだ書いていない
+    // ストアには触らない (その間に別のタブが保存した内容を、古い値で消さない)。
+    const written: (() => void)[] = [];
+    try {
+      for (const { store, values } of writes) {
+        const restore = this.saved(store);
+        this.write(store, values);
+        written.push(restore);
+      }
+    } catch (error) {
+      // 元の状態は容量に収まっていた。小さくなる書き戻しが空きを作るので、失敗した書き戻しは
+      // 1 つも進まなくなるまで繰り返す (順番によっては、先に戻すストアの空きが足りない)。
+      let pending = written;
+      while (pending.length > 0) {
+        const failed = pending.filter((restore) => {
+          try {
+            restore();
+            return false;
+          } catch {
+            return true;
+          }
+        });
+        if (failed.length === pending.length) break;
+        pending = failed;
+      }
+      throw error;
+    }
   }
 }
 
@@ -249,12 +289,16 @@ class LocalStorageBackend extends MapBackend {
   }
 
   protected write(store: StoreName, values: Identified[]): void {
-    try {
-      localStorage.setItem(`${DB_NAME}:${store}`, JSON.stringify(values));
-    } catch {
-      // Quota exceeded or storage disabled mid-session: the in-memory copy held by the
-      // app state is still correct, so losing the write is preferable to crashing.
-    }
+    // 容量超過や途中で保存が無効になったときは例外を投げる。保存できたように見せず、
+    // ストアが保存の失敗を通知する。
+    localStorage.setItem(`${DB_NAME}:${store}`, JSON.stringify(values));
+  }
+
+  /** 生の値のまま書き戻す。元になかったキーは消す (`[]` を残すと、その分の容量がふさがる)。 */
+  protected override saved(store: StoreName): () => void {
+    const key = `${DB_NAME}:${store}`;
+    const raw = localStorage.getItem(key);
+    return () => (raw === null ? localStorage.removeItem(key) : localStorage.setItem(key, raw));
   }
 }
 
