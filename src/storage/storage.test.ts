@@ -231,6 +231,34 @@ describe('failed writes never lose stored data', () => {
     expect((await backend.getAll('formats')).map((row) => row.id)).toEqual(['f']);
   });
 
+  it('localStorage passes on the original error when even the write-back fails', async () => {
+    // 1 件目の書き込みのあと、保存が使えなくなった (書き戻しも失敗する) 場合。呼び出し元には最初の
+    // エラーが届き、画面は「保存に失敗しました」を出す。書き戻せなかったストアは新しい値のまま残る。
+    const items = new Map<string, string>();
+    let writes = 0;
+    vi.stubGlobal('localStorage', {
+      getItem: (key: string) => items.get(key) ?? null,
+      setItem: (key: string, value: string) => {
+        writes += 1;
+        if (writes > 3) throw new DOMException(writes === 4 ? 'quota' : 'disabled', 'QuotaExceededError');
+        items.set(key, value);
+      },
+      removeItem: (key: string) => items.delete(key),
+    });
+    const backend = new LocalStorageBackend();
+    await backend.put('teams', { id: 't1' });
+    await backend.put('players', { id: 'p1' });
+
+    await expect(
+      backend.writeBatch([
+        { store: 'teams', put: [{ id: 't2' }] },
+        { store: 'players', put: [{ id: 'p2' }] },
+      ]),
+    ).rejects.toThrow('quota');
+    expect((await backend.getAll('teams')).map((row) => row.id)).toEqual(['t1', 't2']);
+    expect((await backend.getAll('players')).map((row) => row.id)).toEqual(['p1']);
+  });
+
   it('localStorage removes a key that did not exist before instead of leaving [] behind', async () => {
     // 元は teams 31 文字・formats 12 文字・players なしで、上限 43 にちょうど収まる。
     // 書き戻しで players に `[]` (2 文字) を残すと、teams を戻す空きが足りない。
