@@ -21,9 +21,13 @@
 - `npm run verify`（lint + test + build）を実行する。モデルや最適化に関わる変更なら、`npm run backtest:check` も実行する。
 
 ### 2. Codex に監査を依頼する
+依頼文はファイル（スクラッチパッドなど、リポジトリの外）に書き、`-` を付けて stdin から渡す。
 ```bash
-codex exec --sandbox read-only "<依頼文>"
+codex exec --sandbox read-only -o <報告の保存先.md> - < <依頼文.txt>
 ```
+- 依頼文を引数で渡すと、stdin が開いたままのとき（バックグラウンド実行など）、Codex が stdin を待って止まる（0.167.0 で確認）。
+- モデルや推論エフォートの指定があれば、`-m <モデル>` と `-c model_reasoning_effort='"high"'` を足す。実際に使われた値は、出力の冒頭の `model:`・`reasoning effort:` で確かめる。
+
 依頼文には、次をすべて書く。
 - 元の指示の要点と、完了条件（ChatGPT のプロンプトの該当部分を引用してよい）
 - 監査してほしい範囲（例：`git diff origin/main...HEAD` と未コミットの変更）
