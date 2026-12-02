@@ -220,7 +220,7 @@ describe('a single team', () => {
   it('lists just that team as in use, and cannot delete it', async () => {
     await seed();
     const repository = new Repository(await openBackend());
-    await repository.deleteTeam(TEAM_B);
+    await repository.deleteTeam(TEAM_B, (await repository.loadAll()).settings);
     const stored = await repository.loadAll();
     await repository.replaceAll({ ...stored, teams: stored.teams.filter((team) => team.id === TEAM_A) });
     resetBackendCache();

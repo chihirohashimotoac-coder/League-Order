@@ -32,9 +32,10 @@ export interface Identified {
 
 export type BackendKind = 'indexeddb' | 'localstorage' | 'memory';
 
-/** One store's part of a batch: records to put and ids to remove. */
+/** One store's part of a batch: empty it first (`clear`), then remove ids, then put records. */
 export interface BatchOperation {
   store: StoreName;
+  clear?: boolean;
   put?: readonly Identified[];
   remove?: readonly string[];
 }
@@ -165,6 +166,7 @@ class IndexedDbBackend implements StorageBackend {
     await this.write(stores, (transaction) => {
       for (const operation of operations) {
         const target = transaction.objectStore(operation.store);
+        if (operation.clear) target.clear();
         for (const id of operation.remove ?? []) target.delete(id);
         for (const value of operation.put ?? []) target.put(value);
       }
@@ -221,7 +223,7 @@ abstract class MapBackend implements StorageBackend {
     // failure while computing leaves nothing half-applied.
     const next = new Map<StoreName, Identified[]>();
     for (const operation of operations) {
-      const current = next.get(operation.store) ?? this.read(operation.store);
+      const current = operation.clear ? [] : (next.get(operation.store) ?? this.read(operation.store));
       const removed = new Set(operation.remove ?? []);
       const kept = current.filter((entry) => !removed.has(entry.id));
       for (const value of operation.put ?? []) {
@@ -231,7 +233,21 @@ abstract class MapBackend implements StorageBackend {
       }
       next.set(operation.store, kept);
     }
-    for (const [store, values] of next) this.write(store, values);
+    // A write that fails (localStorage quota) restores the stores already written, so the
+    // batch lands whole or not at all, as on IndexedDB.
+    const previous = [...next.keys()].map((store) => [store, this.read(store)] as const);
+    try {
+      for (const [store, values] of next) this.write(store, values);
+    } catch (error) {
+      for (const [store, values] of previous) {
+        try {
+          this.write(store, values);
+        } catch {
+          // Best effort: the original error below is the one the caller must see.
+        }
+      }
+      throw error;
+    }
   }
 }
 
@@ -249,12 +265,9 @@ class LocalStorageBackend extends MapBackend {
   }
 
   protected write(store: StoreName, values: Identified[]): void {
-    try {
-      localStorage.setItem(`${DB_NAME}:${store}`, JSON.stringify(values));
-    } catch {
-      // Quota exceeded or storage disabled mid-session: the in-memory copy held by the
-      // app state is still correct, so losing the write is preferable to crashing.
-    }
+    // Quota exceeded or storage disabled mid-session throws: the store reports the lost
+    // write instead of showing it as saved.
+    localStorage.setItem(`${DB_NAME}:${store}`, JSON.stringify(values));
   }
 }
 

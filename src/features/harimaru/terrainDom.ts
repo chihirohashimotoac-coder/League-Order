@@ -88,19 +88,6 @@ function hasPseudoContent(el: Element, win: Window): boolean {
   return false;
 }
 
-/**
- * 足場の要素が、ページのスクロールとは別に動くか (固定・sticky、内側のスクロール領域の中)。
- * そうした足場はページ座標で追えないので使わない。
- */
-export function movesOnItsOwn(el: Element, root: Element, win: Window): boolean {
-  for (let node: Element | null = el; node && node !== root; node = node.parentElement) {
-    const style = win.getComputedStyle(node);
-    if (style.position === 'fixed' || style.position === 'sticky') return true;
-    if (node !== el && /(auto|scroll)/.test(`${style.overflowX} ${style.overflowY}`)) return true;
-  }
-  return false;
-}
-
 /** 操作部品・役割のある要素か (足場を包んでいても、箱全体を障害物にする)。 */
 function interactive(el: Element): boolean {
   if (SOLID_TAGS.has(el.tagName.toUpperCase())) return true;

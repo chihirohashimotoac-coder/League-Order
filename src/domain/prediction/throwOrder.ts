@@ -128,11 +128,6 @@ export function orderEffect(ours: readonly RaceMember[], theirs: readonly RaceMe
   return clamp(effect / slope, -ORDER_EFFECT_CAP, ORDER_EFFECT_CAP);
 }
 
-/** Test hook: the cache is an optimisation only. */
-export function clearOrderEffectCache(): void {
-  orderMeanCache.clear();
-}
-
 export interface OrderModelOptions {
   startScore: number;
   discipline: DartsDiscipline;

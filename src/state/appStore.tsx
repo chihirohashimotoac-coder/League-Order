@@ -153,7 +153,6 @@ export interface AppStore extends AppData {
    * this may be called "最新": a cache read back after a restart is just old data.
    */
   n01SessionSyncAt(teamId: TeamId): number | null;
-  mergeEverything(snapshot: Snapshot): Promise<void>;
   snapshot(): Snapshot;
 }
 
@@ -394,8 +393,7 @@ export function AppStoreProvider({ children }: { children: ReactNode }): React.J
         const repository = repositoryRef.current;
         if (repository) {
           try {
-            await repository.deleteTeam(teamId);
-            await repository.saveSettings(settings);
+            await repository.deleteTeam(teamId, settings);
           } catch (error) {
             setWriteFailed(true);
             toast.show(WRITE_FAILURE_NOTICE, 'error');
@@ -445,12 +443,11 @@ export function AppStoreProvider({ children }: { children: ReactNode }): React.J
             // Pair settings that reference the removed player are meaningless.
             pairs: current.pairs.filter((pair) => pair.a !== playerId && pair.b !== playerId),
           }),
-          async (repository) => {
-            await repository.deletePlayer(playerId);
-            for (const pair of data.pairs.filter((p) => p.a === playerId || p.b === playerId)) {
-              await repository.deletePair(pair.id);
-            }
-          },
+          (repository) =>
+            repository.deletePlayer(
+              playerId,
+              data.pairs.filter((p) => p.a === playerId || p.b === playerId).map((p) => p.id),
+            ),
         ),
 
       saveFormat: (format) =>
@@ -656,10 +653,7 @@ export function AppStoreProvider({ children }: { children: ReactNode }): React.J
         const repository = repositoryRef.current;
         if (repository) {
           try {
-            await repository.saveTeam(team);
-            await repository.savePlayers(players);
-            await repository.saveFormat(format);
-            await repository.saveSettings(settings);
+            await repository.saveTeamSetup({ team, players, format, settings });
           } catch (error) {
             setWriteFailed(true);
             toast.show(WRITE_FAILURE_NOTICE, 'error');
@@ -707,29 +701,6 @@ export function AppStoreProvider({ children }: { children: ReactNode }): React.J
       n01SessionSyncAt: (teamId) => sessionSyncs[teamId] ?? null,
 
       n01CacheFor: (teamId) => data.n01Cache.filter((record) => record.teamId === teamId),
-
-      mergeEverything: async (incoming) => {
-        try {
-          await repositoryRef.current?.mergeAll(incoming);
-        } catch (error) {
-          setWriteFailed(true);
-          toast.show(WRITE_FAILURE_NOTICE, 'error');
-          throw error;
-        }
-        setData((current) => ({
-          teams: incoming.teams.reduce((acc, team) => upsert(acc, team), current.teams),
-          players: incoming.players.reduce((acc, player) => upsert(acc, player), current.players),
-          formats: incoming.formats.reduce((acc, format) => upsert(acc, format), current.formats),
-          pairs: incoming.pairs.reduce((acc, pair) => upsert(acc, pair), current.pairs),
-          orders: incoming.orders.reduce((acc, order) => upsert(acc, order), current.orders),
-          seasonCommits: incoming.seasonCommits.reduce(
-            (acc, commit) => upsert(acc, commit),
-            current.seasonCommits,
-          ),
-          settings: current.settings,
-          n01Cache: current.n01Cache,
-        }));
-      },
 
       snapshot,
     };

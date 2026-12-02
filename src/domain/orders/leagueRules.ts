@@ -377,13 +377,6 @@ export function parseLeagueRules(value: unknown): LeagueRules | undefined {
   return hasLeagueRules(rules) ? rules : undefined;
 }
 
-/** Reads a stored participant status; anything unreadable is "not stated". */
-export function parseLeagueStatus(value: unknown): LeagueStatus | undefined {
-  return typeof value === 'string' && (LEAGUE_STATUSES as readonly string[]).includes(value)
-    ? (value as LeagueStatus)
-    : undefined;
-}
-
 // ---------------------------------------------------------------------------
 // Editor text ↔ rules
 // ---------------------------------------------------------------------------

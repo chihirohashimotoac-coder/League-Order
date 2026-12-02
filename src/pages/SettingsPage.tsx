@@ -73,7 +73,8 @@ export function SettingsPage(): React.JSX.Element {
                 type="button"
                 className="btn small"
                 onClick={() => {
-                  const stamp = new Date().toISOString().slice(0, 10);
+                  // The device's own date (sv-SE writes YYYY-MM-DD); toISOString is UTC, a day behind before 9:00 in Japan.
+                  const stamp = new Date().toLocaleDateString('sv-SE');
                   downloadText(serialiseBackup(store.snapshot()), `darts-order-backup-${stamp}.json`);
                   toast.show('JSON をエクスポートしました', 'ok');
                 }}

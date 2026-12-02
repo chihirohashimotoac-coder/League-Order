@@ -25,25 +25,6 @@ export interface MatchScope {
   ownDivision: number | null;
 }
 
-export function useOwnScope(): MatchScope | null {
-  const store = useAppStore();
-  const binding = store.activeTeam?.n01;
-  return useMemo(
-    () =>
-      binding
-        ? {
-            leagueId: binding.leagueId,
-            leagueTitle: binding.leagueTitle,
-            ownTournamentId: binding.lastTournamentId,
-            ownTeamId: binding.lastTeamId,
-            ownTeamName: binding.lastTeamName,
-            ownDivision: binding.lastDivisionIndex,
-          }
-        : null,
-    [binding],
-  );
-}
-
 /** Our team's id in another season, by exact name only (never a guess); `null` when not found once. */
 export function ownTeamIn(season: SeasonDocument, scope: MatchScope | null): string | null {
   if (!scope?.ownTeamId) return null;
@@ -161,16 +142,6 @@ export function formatRate(value: number | null): string {
 // ---------------------------------------------------------------------------
 // Registered teams (登録チーム) in a season
 // ---------------------------------------------------------------------------
-
-/**
- * The season ids of the teams registered in League Order for this league: by id in the season
- * the binding last synced, otherwise by exact team name, and only when exactly one entry has
- * it. The active team comes first.
- */
-export function useRegisteredTeams(season: SeasonDocument | null): string[] {
-  const map = useRegisteredTeamMap(season);
-  return useMemo(() => [...map.keys()], [map]);
-}
 
 /** Registered teams of this season: n01 team id → League Order team id (active team first). */
 export function useRegisteredTeamMap(season: SeasonDocument | null): Map<string, string> {

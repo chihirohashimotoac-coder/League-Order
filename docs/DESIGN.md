@@ -523,7 +523,7 @@ IndexedDB (DB 名 `darts-league-order`, version 1) に以下のストアを持�
 - ブラウザが IndexedDB を使えない場合は **localStorage フォールバック** →
   それも不可なら **インメモリ** に自動縮退する (同一 Repository インターフェース)。
 - JSON Export / Import: 全ストアを 1 つの `BackupFile { schemaVersion, exportedAt, data }`
-  にまとめる。Import は `replace` (全置換) / `merge` (ID 衝突は上書き) を選択可能。
+  にまとめる。Import は全置換 (`replace`) のみ。1 回のトランザクションで書き込み、失敗したときは元のデータが残る。
 - Import 時はスキーマ検証を行い、不正なら明示エラー (部分適用しない)。
 
 ---

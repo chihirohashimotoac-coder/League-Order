@@ -214,13 +214,5 @@ export function validateHardConstraints(
   return violations;
 }
 
-/** Convenience: are there no hard-constraint violations at all? */
-export function isHardFeasible(
-  input: OrderInput,
-  assignments: readonly GameAssignment[],
-): boolean {
-  return validateHardConstraints(input, assignments).length === 0;
-}
-
 /** Exposed for the UI: the canonical pair key used in lookups. */
 export { pairKey };

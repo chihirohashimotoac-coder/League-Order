@@ -1,5 +1,5 @@
 import type { GameFamily } from './gameKind';
-import type { MetricId, StatLine } from './types';
+import type { MetricId } from './types';
 
 /**
  * Metrics per competition family (§6 将来のCricket対応).
@@ -27,8 +27,6 @@ export interface MetricDefinition {
   formula: string;
   implemented: boolean;
 }
-
-export const ZERO_ONE_COUNTERS = ['score', 'darts', 'f9Score', 'f9Darts', 'leg', 'winLeg', 'set', 'winSet', 'breakLegs', 'breakWins', 'ton00', 'ton40', 'ton70', 'ton80', 'highOut', 'bestLeg'] as const satisfies readonly (keyof StatLine)[];
 
 export const METRIC_CATALOG: readonly MetricDefinition[] = [
   { id: 'ppr', family: '01', label: '3DA', formula: 'Σ得点 × 3 ÷ Σ投数', implemented: true },

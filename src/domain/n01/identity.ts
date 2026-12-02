@@ -121,9 +121,3 @@ class EveryOpid extends Set<string> {
 export function unprovenOpids(): ReadonlySet<string> {
   return new EveryOpid();
 }
-
-export function unionOf(...sets: (ReadonlySet<string> | undefined)[]): Set<string> {
-  const result = new Set<string>();
-  for (const set of sets) for (const value of set ?? []) result.add(value);
-  return result;
-}

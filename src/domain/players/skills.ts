@@ -25,7 +25,3 @@ export function playerGameFit(player: Player, game: GameSlotDef): number {
   if (kinds.length === 0) return 0.5;
   return mean(kinds.map((kind) => playerSkillUnit(player, kind)));
 }
-
-export function isSkillSpecified(player: Player): boolean {
-  return Object.values(player.skills).some((level) => level !== undefined);
-}

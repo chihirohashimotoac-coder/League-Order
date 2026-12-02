@@ -1,6 +1,6 @@
-import { beforeEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import 'fake-indexeddb/auto';
-import { openBackend, resetBackendCache, MemoryBackend, type StorageBackend } from './db';
+import { openBackend, resetBackendCache, LocalStorageBackend, MemoryBackend, type StorageBackend } from './db';
 import { DEFAULT_SETTINGS, Repository, type Snapshot } from './repository';
 import { BACKUP_SCHEMA_VERSION, parseBackup, serialiseBackup } from './backup';
 import { buildSeed } from './seed';
@@ -121,29 +121,22 @@ describe('Repository', () => {
   it('deletes a team together with everything scoped to it', async () => {
     const seed = buildSeed();
     await repository.replaceAll(seed);
-    await repository.deleteTeam(seed.teams[0].id);
+    await repository.deleteTeam(seed.teams[0].id, DEFAULT_SETTINGS);
     const loaded = await repository.loadAll();
     expect(loaded.teams).toHaveLength(0);
     expect(loaded.players).toHaveLength(0);
     expect(loaded.formats).toHaveLength(0);
   });
 
-  it('merges without clearing', async () => {
+  it('deletes a player together with the pair settings naming them', async () => {
     const seed = buildSeed();
     await repository.replaceAll(seed);
-    const extra: Snapshot = {
-      teams: [{ id: 'team_extra', name: 'Second', createdAt: Date.now() }],
-      players: [],
-      formats: [],
-      pairs: [],
-      orders: [],
-      seasonCommits: [],
-      settings: seed.settings,
-    };
-    await repository.mergeAll(extra);
+    const [a, b] = seed.players;
+    await repository.savePair({ id: 'pair_ab', teamId: a.teamId, a: a.id, b: b.id, affinity: 'GOOD', pastTogetherCount: 0 });
+    await repository.deletePlayer(a.id, ['pair_ab']);
     const loaded = await repository.loadAll();
-    expect(loaded.teams).toHaveLength(2);
-    expect(loaded.players).toHaveLength(5);
+    expect(loaded.players.map((player) => player.id)).not.toContain(a.id);
+    expect(loaded.pairs).toEqual([]);
   });
 
   it('merges newly added optimizer options into stored settings', async () => {
@@ -159,7 +152,63 @@ describe('Repository', () => {
   });
 });
 
+describe('failed writes never lose stored data', () => {
+  afterEach(() => {
+    vi.unstubAllGlobals();
+  });
+
+  it('a replace that cannot store one record leaves the previous data in place', async () => {
+    const repository = await freshRepository();
+    const seed = buildSeed();
+    await repository.replaceAll(seed);
+    // A record without a key makes IndexedDB's put throw midway through the replace.
+    const broken = { ...seed, teams: [{ name: 'no id' }] } as unknown as Snapshot;
+    await expect(repository.replaceAll(broken)).rejects.toBeTruthy();
+    const loaded = await repository.loadAll();
+    expect(loaded.teams.map((team) => team.id)).toEqual(seed.teams.map((team) => team.id));
+    expect(loaded.players).toHaveLength(seed.players.length);
+  });
+
+  it('localStorage reports a failed write and rolls a batch back', async () => {
+    const items = new Map<string, string>();
+    // The store whose write runs out of quota (writing back a smaller value still fits).
+    let fullStore: string | null = null;
+    vi.stubGlobal('localStorage', {
+      getItem: (key: string) => items.get(key) ?? null,
+      setItem: (key: string, value: string) => {
+        if (key.endsWith(`:${fullStore}`)) throw new DOMException('quota', 'QuotaExceededError');
+        items.set(key, value);
+      },
+      removeItem: (key: string) => items.delete(key),
+    });
+    const backend = new LocalStorageBackend();
+    await backend.put('teams', { id: 't1' });
+    await backend.put('players', { id: 'p1' });
+
+    fullStore = 'teams';
+    await expect(backend.put('teams', { id: 't2' })).rejects.toThrow('quota');
+
+    // The first store is written, the second fails: the first is put back.
+    fullStore = 'players';
+    await expect(
+      backend.writeBatch([
+        { store: 'teams', put: [{ id: 't3' }] },
+        { store: 'players', put: [{ id: 'p2' }] },
+      ]),
+    ).rejects.toThrow('quota');
+    expect((await backend.getAll('teams')).map((row) => row.id)).toEqual(['t1']);
+    expect((await backend.getAll('players')).map((row) => row.id)).toEqual(['p1']);
+  });
+});
+
 describe('JSON export / import', () => {
+  it('reads an unknown preset as BALANCED', () => {
+    const result = parseBackup(
+      JSON.stringify({ schemaVersion: 1, app: 'darts-league-order', data: { teams: [{ id: 't1' }], settings: { lastPreset: 'SPEED' } } }),
+    );
+    expect(result.ok && result.snapshot.settings.lastPreset).toBe('BALANCED');
+  });
+
   it('round-trips a full snapshot', () => {
     const seed = buildSeed();
     const json = serialiseBackup(seed);

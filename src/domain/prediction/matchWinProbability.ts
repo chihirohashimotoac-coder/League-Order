@@ -75,7 +75,3 @@ export const DRAW_VALUE = 0.5;
 export function matchValue(outcome: Pick<MatchOutcome, 'win' | 'draw'>): number {
   return outcome.win + DRAW_VALUE * outcome.draw;
 }
-
-export function matchOutcome(probabilities: readonly number[], model: MatchOutcomeModel = independentGamesModel): MatchOutcome {
-  return model.outcome(probabilities);
-}
