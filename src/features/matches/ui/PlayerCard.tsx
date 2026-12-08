@@ -56,6 +56,8 @@ export function PlayerCard({
   // Season 3DA = Σ points × 3 ÷ Σ darts of the singles 01 games (n01's own definition), not the
   // mean of the game averages: a short game must not weigh as much as a long one.
   const season = pooledRate(games.flatMap((game) => (game.singlesPair ? [game.singlesPair] : [])));
+  // 対象の試合 (mid の並び) が変わったら読み直す: 件数が同じでも別の試合なら古い集計を残さない。
+  const throwsKey = zeroOne.map((game) => game.mid).join(',');
   const [throws, setThrows] = useState<Throws>({ kind: 'loading', done: 0, total: zeroOne.length });
 
   useEffect(() => {
@@ -83,7 +85,7 @@ export function PlayerCard({
     return () => {
       alive = false;
     };
-  }, [api, oid, zeroOne.length]);
+  }, [api, oid, throwsKey]);
 
   const followed = useFollowed();
   const teamName = teamId ? (data.season.teams.get(teamId) ?? null) : null;
@@ -91,9 +93,10 @@ export function PlayerCard({
   // 選手ページと同じ照合: 同じ名前の別の選手として登録済みなら、ここからは追加も解除もしない。
   const follow = followStateOf(followed.list, name, ref, teamName);
   const following = follow.state === 'following';
-  const stats = throws.kind === 'ready' ? throws.stats : null;
-  /** 集計中は「…」、一部の試合しかないときは「—」(0 は出さない)。 */
-  const unread = gap ? '—' : '…';
+  // 一部の試合の投擲記録しか読めなかったときは、その分だけの集計を出さない (読めなかった数は下に出す)。
+  const stats = throws.kind === 'ready' && throws.failed === 0 ? throws.stats : null;
+  /** 集計中は「…」、一部の試合しかない・記録を読めなかったときは「—」(0 は出さない)。 */
+  const unread = gap || throws.kind === 'ready' ? '—' : '…';
   const pct = (part: number, whole: number): string => (whole > 0 ? `${Math.round((part / whole) * 100)}%` : '—');
 
   return (

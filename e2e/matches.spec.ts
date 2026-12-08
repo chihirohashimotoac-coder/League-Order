@@ -334,11 +334,33 @@ test.describe('watching without a team (リーグ・大会を見る)', () => {
     await expect(card.getByTestId('player-card-games-note')).toContainText('シーズンの全試合を取得できていない');
     await expect(card.locator('.pc-big')).toHaveText('—');
     await expect(card.locator('.pc-grid dd').first()).toHaveText('—');
+    // 選手ページ: 新しい順のチームの一覧を最後まで読めれば今季を確かめられるので、Singles 01 平均と推移を出す。
+    await card.getByTestId('open-player-page').click();
+    await expect(page.getByTestId('player-season-stats')).toContainText('Singles 01 平均');
+    await expect(page.getByTestId('player-season-stats')).toContainText('試合');
+    await expect(page.getByTestId('player-trend-note')).toHaveCount(0);
     // 1 シーズン 31 回 (30 ページ + 終端の 1 件) で止まり、終端の確認は 1 件だけ読む。
     const seasonReads = log.filter((entry) => entry.startsWith('match/list?') && entry.includes('tmid__regex=_lg_') && !entry.includes('startTime__gte'));
     expect(seasonReads).toHaveLength(31);
     expect(seasonReads.filter((entry) => entry.includes('skip=3000')).map((entry) => /[?&]count=1(&|$)/u.test(entry))).toEqual([true]);
     expect(log.some((entry) => entry.startsWith('match/throws?') && entry.includes('fill_'))).toBe(false);
+  });
+
+  test('the season game list fails: the team shows its official record and the reason, nothing counted from games', async ({ page }) => {
+    await serveN01Canned(page, undefined, (operation, q) =>
+      operation === 'match/list' && q.get('tdid') === TDID && q.get('tmid__regex') === '_lg_' && !q.get('startTime__gte') ? { result: -1, error: 'not found' } : null,
+    );
+    await watchWithoutTeam(page);
+    await page.getByRole('tab', { name: '日程・結果' }).click();
+    await page.getByTestId('match-card').filter({ hasText: '結果確定' }).first().click();
+    const detail = page.getByTestId('match-detail');
+    await expect(detail.getByTestId('intel-games-note')).toContainText('試合一覧を取得できませんでした');
+    await detail.locator('.focus-head').getByRole('button').first().click();
+    const sheet = page.getByTestId('team-sheet');
+    await expect(sheet).toContainText('1勝 0分 0敗 (公式) ・ 種別勝率 —');
+    await expect(sheet).toContainText('第1戦: vs Bulls 3-2');
+    await expect(sheet.getByTestId('team-sheet-games-note')).toContainText('試合一覧を取得できませんでした');
+    await expect(sheet.getByTestId('player-forms')).toHaveCount(0);
   });
 
   test('a failed read says so and offers a retry, never an empty season', async ({ page }) => {

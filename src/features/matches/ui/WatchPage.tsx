@@ -1028,8 +1028,10 @@ function TeamSheet({
   versus?: string | null;
   onCard?: (key: string) => void;
 }): React.JSX.Element {
+  // 試合一覧がシーズンの全試合でなければ、種別勝率・メンバーの成績・起用傾向は出さない。
+  const gap = seasonGamesGap(data);
   const profile = teamProfile(data.season, data.cards, data.games, teamId);
-  const forms = playerForms(data.season, data.games, teamId);
+  const forms = gap ? [] : playerForms(data.season, data.games, teamId);
   const cards = data.cards.filter((card) => card.teams.some((t) => t.id === teamId));
   // 次戦のカードは ID (lsid + 相手チームの tpid) で決める。名前では探さない。
   const nextCard = versus ? (cards.find((card) => card.lsid === versus) ?? null) : null;
@@ -1055,16 +1057,17 @@ function TeamSheet({
           <strong>{data.season.title}</strong>
           <span className="tag">{data.season.status === 30 ? '開催中' : data.season.status === 40 ? '終了' : 'シーズン'}</span>
         </p>
-        {data.pending || data.gamesError ? (
-          <p className="small-text" role={data.gamesError ? 'alert' : 'status'} data-testid="team-sheet-games-note">
-            {data.pending ? '日程・試合一覧を読み込み中です。' : `試合一覧を取得できませんでした (${data.gamesError})。`}戦績・対戦・出場傾向は、試合一覧を読めてから表示します。
+        {/* 公式の戦績・対戦は日程とシーズン本体から。読めるまでは 0 勝などを出さない。 */}
+        {data.pending || data.fixturesError ? (
+          <p className="small-text" role={data.fixturesError ? 'alert' : 'status'} data-testid="team-sheet-games-note">
+            {data.pending ? '日程・試合一覧を読み込み中です。' : `日程を取得できませんでした (${data.fixturesError})。`}戦績・対戦・出場傾向は、日程を読めてから表示します。
           </p>
         ) : (
         <>
         <p className="small-text">
           {registered.includes(teamId) ? '登録チーム ・ ' : ''}
           {profile.cards.w}勝 {profile.cards.d}分 {profile.cards.l}敗 (公式) ・{' '}
-          {data.truncated
+          {gap
             ? '種別勝率 —'
             : Object.entries(profile.byStructure)
                 .map(([kind, record]) => `${STRUCTURE_LABEL[kind] ?? kind} ${percent(record)}`)
@@ -1077,14 +1080,14 @@ function TeamSheet({
             const other = card.teams[1 - side];
             return (
               <li key={card.key}>
-                {card.title}: vs {other.name} {card.official ? `${card.official[side]}-${card.official[1 - side]}` : card.state === 'scheduled' ? '未開催' : '集計中'}
+                {card.title}: vs {other.name} {card.official ? `${card.official[side]}-${card.official[1 - side]}` : gap ? '—' : card.state === 'scheduled' ? '未開催' : '集計中'}
               </li>
             );
           })}
         </ul>
-        {data.truncated ? (
-          <p className="small-text" role="status" data-testid="team-sheet-games-note">
-            {seasonGamesGap(data)}種別勝率・メンバーの成績・起用傾向は、一部の試合だけからは集計しません (公式の戦績と対戦結果は上のとおり)。
+        {gap ? (
+          <p className="small-text" role={data.gamesError ? 'alert' : 'status'} data-testid="team-sheet-games-note">
+            {gap}種別勝率・メンバーの成績・起用傾向は表示しません (公式の戦績と対戦結果は上のとおり)。
           </p>
         ) : (
         <>

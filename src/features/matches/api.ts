@@ -42,10 +42,10 @@ import { LEAGUE_LIST_PARAMS, LIGHT_LEAGUE_LIST_PARAMS, ONLINE_LIST_PARAMS, TOURN
 
 export const MATCHES_DEFAULT_MAX_REQUESTS = 120;
 export const MATCHES_TIMEOUT_MS = 12_000;
-/** Rows of one `match/list` page, and the pages a competition / team list reads at most. */
+/** `match/list` の 1 ページの行数と、大会・チームの一覧で読む最大ページ数。 */
 export const MATCH_ROWS_PAGE = 100;
 export const MATCH_ROWS_MAX_PAGES = 10;
-/** Pages a league season reads at most: a large league (TDO) has about 2,400 games a season. */
+/** リーグのシーズン一覧 (`seasonGames`) で読む最大ページ数。大きいリーグ (TDO) は 1 シーズン約 2,400 試合。 */
 export const SEASON_ROWS_MAX_PAGES = 30;
 /** Pages of today's board read at most (newest first): 500 games in 18 hours. */
 export const TODAY_MAX_PAGES = 5;
@@ -265,9 +265,9 @@ export class MatchesApi {
   /**
    * Every league game of a season (`tmid` containing `_lg_`), oldest first. Pages are read
    * until one comes back short; a page none of whose rows can be read stops the list and is
-   * reported, never filled in. After `SEASON_ROWS_MAX_PAGES` full pages, one more read (the
-   * row after the cap) tells a season of exactly that many games from a longer one, which is
-   * `truncated`. A failed read (budget, timeout, abort …) throws: the list is never complete.
+   * reported, never filled in. `SEASON_ROWS_MAX_PAGES` ページすべてが満杯なら、上限の次の 1 件だけを
+   * 読んで終端を確かめる (その先があれば `truncated`)。読み込みの失敗 (通信回数の上限・タイムアウト・
+   * 中断など) は例外のまま返し、完全な一覧としては扱わない。
    */
   async seasonGames(tournamentId: string, options: { live?: boolean } = {}): Promise<GameList> {
     const params = (skip: number, count: number): Record<string, string> => {
@@ -290,7 +290,7 @@ export class MatchesApi {
       unreadable += result.unreadable;
       if (result.rows < MATCH_ROWS_PAGE) return { games, unreadable, truncated: false, unsure };
     }
-    // Every page came back full: whole only if nothing lies past the cap.
+    // すべてのページが満杯: 上限の先に 1 件もなければ全試合。
     const after = await readPage(SEASON_ROWS_MAX_PAGES * MATCH_ROWS_PAGE, 1);
     return { games, unreadable, truncated: after.rows > 0, unsure };
   }

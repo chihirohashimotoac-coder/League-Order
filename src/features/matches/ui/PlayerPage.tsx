@@ -18,7 +18,7 @@ import type { PlayerFigure } from '../../analytics/projection';
 import { defaultServices, usePeriodLoad } from '../../analytics/ui/usePeriodLoad';
 import { useGamesLoad } from '../../analytics/ui/useRoleData';
 import type { SeasonData } from './useMatchContext';
-import { formatRate, seasonStatsSource, useFollowed, usePlayerStats } from './useMatchContext';
+import { formatRate, seasonGamesGap, seasonStatsSource, useFollowed, usePlayerStats } from './useMatchContext';
 import { Sparkline } from './PlayerCard';
 import { CopyLink } from './CopyLink';
 
@@ -187,6 +187,9 @@ export function PlayerPage({
   }, [data.games, newest, confirmedTeam, oid]);
   const coverage = seasonCoverage({ pending: data.pending, error: data.gamesError, truncated: data.truncated, unsure: data.unsureGames, unreadable: data.unreadableGames }, newest, { readTeam: fetchTeam, playerTeam: confirmedTeam }, unattributed);
   const seasonComplete = coverage.complete;
+  // シーズン一覧が打ち切り・失敗・読み込み中で、新しい順の一覧でも今季を確かめられないときは、
+  // Singles 01 平均と推移を一部の試合から出さない (読めない行・同時刻の境目は従来どおり参考値として出す)。
+  const listGap = seasonComplete ? null : seasonGamesGap(data);
   const sameName = useMemo(() => {
     if (stats.kind !== 'ready' || !name) return [];
     const key = normalizeName(name);
@@ -278,7 +281,15 @@ export function PlayerPage({
           <div>
             <dt>Singles 01 平均</dt>
             <dd>
-              {formatRate(singles.season)} <span className="muted small-text">({singles.games} 試合{seasonComplete ? '' : '・取得範囲の参考値'})</span>
+              {listGap ? (
+                <>
+                  — <span className="muted small-text">({listGap})</span>
+                </>
+              ) : (
+                <>
+                  {formatRate(singles.season)} <span className="muted small-text">({singles.games} 試合{seasonComplete ? '' : '・取得範囲の参考値'})</span>
+                </>
+              )}
             </dd>
           </div>
         </dl>
@@ -306,11 +317,17 @@ export function PlayerPage({
       <Card kicker="HISTORY" title="推移と履歴">
         <div className="pc-top">
           <div>
-            <span className="muted small-text">Singles 01 平均の推移 (古い順・{singles.trend.length} 試合)</span>
+            <span className="muted small-text">Singles 01 平均の推移{listGap ? '' : ` (古い順・${singles.trend.length} 試合)`}</span>
           </div>
-          <Sparkline values={singles.trend} />
+          {listGap ? null : <Sparkline values={singles.trend} />}
         </div>
-        {singles.trend.length < 2 ? <p className="small-text muted">推移はシングルス 01 の 2 試合以上で表示します。</p> : null}
+        {listGap ? (
+          <p className="small-text muted" data-testid="player-trend-note">
+            — {listGap}
+          </p>
+        ) : singles.trend.length < 2 ? (
+          <p className="small-text muted">推移はシングルス 01 の 2 試合以上で表示します。</p>
+        ) : null}
         <ol className="player-history" data-testid="player-history">
           {history.appearances.slice(0, shown).map((entry) => (
             <li key={entry.mid}>
@@ -325,7 +342,7 @@ export function PlayerPage({
         ) : null}
         {seasonComplete ? null : (
           <div className="small-text muted" data-testid="history-incomplete">
-            <p style={{ margin: '6px 0 2px' }}>履歴と Singles 01 平均は、取得範囲の参考値です (今季のすべての試合を確認できていません)。</p>
+            <p style={{ margin: '6px 0 2px' }}>{listGap ? '履歴は' : '履歴と Singles 01 平均は、'}取得範囲の参考値です (今季のすべての試合を確認できていません)。</p>
             <ul className="plain-list tiny">
               {coverage.reasons.map((reason) => (
                 <li key={reason}>{reason}</li>

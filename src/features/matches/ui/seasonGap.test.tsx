@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it } from 'vitest';
-import { act, cleanup, render, screen, within } from '@testing-library/react';
-import { MatchesApi } from '../api';
+import { act, cleanup, render, renderHook, screen, waitFor, within } from '@testing-library/react';
+import { MatchBudgetError, MatchesApi } from '../api';
 import type { AnalyticsOperation, AnalyticsTransport } from '../../analytics/api/readApi';
 import { RequestGovernor } from '../governor';
 import { buildCards } from '../cards';
@@ -9,7 +9,7 @@ import { TDID, c001Rows, fixtures, list, tournamentDoc } from '../testFixtures';
 import { AppStoreProvider } from '../../../state/appStore';
 import { ResultsTab } from './ResultsTab';
 import { PlayerCard } from './PlayerCard';
-import { seasonGamesGap } from './useMatchContext';
+import { seasonGamesGap, useSeasonData } from './useMatchContext';
 import type { SeasonData } from './useMatchContext';
 
 /**
@@ -27,11 +27,12 @@ function seasonData(over: Partial<SeasonData> = {}): SeasonData {
   return { season, fixtures: fx, games, cards: buildCards(season, fx, games), standings: [], standingsError: null, unreadableGames: 0, truncated: false, pending: false, gamesError: null, fixturesError: null, ...over };
 }
 
-function api(): { api: MatchesApi; calls: AnalyticsOperation[] } {
+function api(fail?: (operation: AnalyticsOperation) => boolean): { api: MatchesApi; calls: AnalyticsOperation[] } {
   const calls: AnalyticsOperation[] = [];
   const transport: AnalyticsTransport = {
     request: async (operation) => {
       calls.push(operation);
+      if (fail?.(operation)) throw new Error('down');
       return { result: 0, list: [] };
     },
   };
@@ -136,5 +137,49 @@ describe('the player card', () => {
     expect(screen.getByTestId('player-card-games-note').textContent).toContain('読み込み中');
     expect(screen.getByTestId('player-card').querySelector('.pc-big')?.textContent).toBe('—');
     for (const value of screen.getByTestId('player-card').querySelectorAll('.pc-grid dd')) expect(value.textContent).toBe('—');
+  });
+
+  it('a throws read that fails: "—" for the throw figures (never 0) and how many could not be read', async () => {
+    const { api: reader } = api((operation) => operation === 'match/throws');
+    render(inStore(<PlayerCard {...props} data={seasonData()} api={reader} />));
+    await flush();
+    const card = screen.getByTestId('player-card');
+    const throwFigures = card.querySelectorAll('.pc-grid')[0].querySelectorAll('dd');
+    expect(throwFigures).toHaveLength(5);
+    for (const value of throwFigures) expect(value.textContent).toBe('—');
+    expect(card.textContent).toContain('3 試合の記録を読めませんでした');
+    // 試合一覧からの値 (平均・種別ごとの勝率) は出す。
+    expect(card.querySelector('.pc-big')?.textContent).not.toBe('—');
+    expect(card.textContent).toContain('種別ごとの勝率');
+  });
+
+  it('other games of the same count: the throws are read again', async () => {
+    const { api: reader, calls } = api();
+    const view = render(inStore(<PlayerCard {...props} data={seasonData()} api={reader} />));
+    await flush();
+    const before = calls.filter((operation) => operation === 'match/throws').length;
+    const base = seasonData();
+    const games = base.games.map((game) => ({ ...game, mid: `${game.mid}_x` }));
+    view.rerender(inStore(<PlayerCard {...props} data={{ ...base, games, cards: buildCards(base.season, base.fixtures, games) }} api={reader} />));
+    await flush();
+    expect(calls.filter((operation) => operation === 'match/throws').length).toBe(before * 2);
+  });
+});
+
+describe('useSeasonData', () => {
+  it('the request budget running out is told as such (not as a connection error), with no games', async () => {
+    const { api: reader } = api();
+    reader.season = async () => parseSeasonDocument(tournamentDoc(), TDID);
+    reader.fixtures = async () => parseFixtures(fixtures());
+    reader.standings = async () => [];
+    reader.seasonGames = async () => {
+      throw new MatchBudgetError(120);
+    };
+    const { result } = renderHook(() => useSeasonData(reader, TDID));
+    await waitFor(() => expect(result.current.kind === 'ready' && !result.current.value.pending).toBe(true));
+    const value = result.current.kind === 'ready' ? result.current.value : null;
+    expect(value?.gamesError).toBe('通信回数の上限 (120 回) に達したため、取得を止めました。');
+    expect(value?.games).toEqual([]);
+    expect(value && seasonGamesGap(value)).toContain('通信回数の上限');
   });
 });

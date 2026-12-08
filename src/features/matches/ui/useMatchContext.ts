@@ -2,6 +2,7 @@ import { useEffect, useMemo, useState } from 'react';
 import { MAX_FOLLOWED } from '../watchSettings';
 import type { FollowedPlayer, PlayerRef } from '../../../domain/types';
 import { useAppStore } from '../../../state/appStore';
+import { MatchBudgetError } from '../api';
 import type { MatchesApi } from '../api';
 import type { Fixture, GameRow, SeasonDocument } from '../parse';
 import type { PlayerStatsRow } from '../../analytics/types';
@@ -97,7 +98,8 @@ export function useSeasonData(api: MatchesApi | null, tournamentId: string | nul
     // シーズン本体 (チーム・ディビジョン・ゲーム枠) が読めた時点で表示する: スタッツ・選手検索はこれだけで使える。
     // 日程・試合一覧 (古い順)・順位は、遅れても失敗しても本体の表示を止めず、使う箇所でその状態を出す。
     const fetchedAt = Date.now();
-    const caught = <T,>(promise: Promise<T>): Promise<{ ok: T } | { error: string }> => promise.then((ok) => ({ ok }), (error: unknown) => ({ error: describeN01Error(error) }));
+    // 通信回数の上限は接続エラーと言わない (再試行・更新で取り直せる)。
+    const caught = <T,>(promise: Promise<T>): Promise<{ ok: T } | { error: string }> => promise.then((ok) => ({ ok }), (error: unknown) => ({ error: error instanceof MatchBudgetError ? error.message : describeN01Error(error) }));
     const fixturesRead = caught(api.fixtures(tournamentId));
     const gamesRead = caught(api.seasonGames(tournamentId));
     const standingsRead = caught(api.standings(tournamentId));
