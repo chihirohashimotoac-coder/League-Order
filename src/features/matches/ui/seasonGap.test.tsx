@@ -197,6 +197,22 @@ describe('useSeasonData', () => {
     await waitFor(() => expect(result.current.kind === 'ready' && result.current.value.season.tournamentId).toBe('t_Next_0002'));
   });
 
+  it('a list stopped part way: the games read stay viewable, the reason is a read error, nothing is counted', async () => {
+    const { api: reader } = api();
+    const base = seasonData();
+    reader.season = async () => base.season;
+    reader.fixtures = async () => base.fixtures;
+    reader.standings = async () => [];
+    reader.seasonGames = async () => ({ games: base.games, truncated: true, unreadable: 0, unsure: false, failedAfter: '通信回数の上限 (120 回) に達したため、取得を止めました。' });
+    const { result } = renderHook(() => useSeasonData(reader, TDID));
+    await waitFor(() => expect(result.current.kind === 'ready' && !result.current.value.pending).toBe(true));
+    const value = result.current.kind === 'ready' ? result.current.value : null;
+    expect(value?.gamesError).toBe('通信回数の上限 (120 回) に達したため、取得を止めました。 (5 件まで取得)');
+    expect(value?.truncated).toBe(true);
+    expect(value?.cards.find((card) => card.key === '0_c001')?.games.filter((entry) => entry.game)).toHaveLength(5);
+    expect(value && seasonGamesGap(value)).toContain('試合一覧を取得できませんでした');
+  });
+
   it('the request budget running out is told as such (not as a connection error), with no games', async () => {
     const { api: reader } = api();
     reader.season = async () => parseSeasonDocument(tournamentDoc(), TDID);

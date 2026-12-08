@@ -441,15 +441,18 @@ describe('the read adapter', () => {
       expect(calls.slice(0, -1).every((call) => call.params.count === '100')).toBe(true);
     });
 
-    it('never yields a list when a page fails, the budget runs out or the read is aborted', async () => {
+    it('never yields a whole list when a page fails, the budget runs out or the read is aborted; the games read are kept', async () => {
+      const first = season(2450, (skip) => (skip === 0 ? new N01Error('network', 'down') : null));
+      await expect(api(first.transport).seasonGames(TDID)).rejects.toBeInstanceOf(N01Error);
       const down = season(2450, (skip) => (skip === 1200 ? new N01Error('network', 'down') : null));
-      await expect(api(down.transport).seasonGames(TDID)).rejects.toBeInstanceOf(N01Error);
+      expect(await api(down.transport).seasonGames(TDID)).toMatchObject({ truncated: true, failedAfter: 'down', games: { length: 1200 } });
       const aborted = season(2450, (skip) => (skip === 2400 ? new N01Error('aborted', 'aborted') : null));
-      await expect(api(aborted.transport).seasonGames(TDID)).rejects.toMatchObject({ kind: 'aborted' });
+      expect(await api(aborted.transport).seasonGames(TDID)).toMatchObject({ truncated: true, failedAfter: 'aborted', games: { length: 2400 } });
       const endFails = season(3000, (skip) => (skip === 3000 ? new N01Error('timeout', 'slow') : null));
-      await expect(api(endFails.transport).seasonGames(TDID)).rejects.toMatchObject({ kind: 'timeout' });
+      expect(await api(endFails.transport).seasonGames(TDID)).toMatchObject({ truncated: true, failedAfter: 'slow', games: { length: 3000 } });
       const short = season(2450);
-      await expect(api(short.transport, 20).seasonGames(TDID)).rejects.toBeInstanceOf(MatchBudgetError);
+      const budget = await api(short.transport, 20).seasonGames(TDID);
+      expect(budget).toMatchObject({ truncated: true, failedAfter: new MatchBudgetError(20).message, games: { length: 2000 } });
       expect(short.calls).toHaveLength(20);
     });
 

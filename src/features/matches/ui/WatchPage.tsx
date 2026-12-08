@@ -539,7 +539,8 @@ export default function WatchPage({ initialTab, onNavigate }: { initialTab: Watc
                 {registered.length ? ` ・ 登録チーム ${registered.map((id) => data.value.season.teams.get(id)).join('・')}` : ''}
               </p>
             ) : null}
-            <ListCoverage state={{ truncated: data.value.truncated, unreadable: data.value.unreadableGames, unsure: data.value.unsureGames }} kind="season" />
+            {/* 途中のページで止まった一覧は上限の案内ではなく、取得エラー (再試行) として出す。 */}
+            <ListCoverage state={{ truncated: data.value.truncated && !data.value.gamesError, unreadable: data.value.unreadableGames, unsure: data.value.unsureGames }} kind="season" />
             {/* 日程・試合一覧はスタッツ以外のタブが使う: 読み込み中・取得エラーはそこにだけ出す (スタッツ・選手検索は止めない)。 */}
             {tab !== 'stats' && data.value.pending ? (
               <p className="muted small-text" role="status">

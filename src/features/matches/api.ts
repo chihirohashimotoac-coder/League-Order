@@ -267,9 +267,10 @@ export class MatchesApi {
    * until one comes back short; a page none of whose rows can be read stops the list and is
    * reported, never filled in. `SEASON_ROWS_MAX_PAGES` ページすべてが満杯なら、上限の次の 1 件だけを
    * 読んで終端を確かめる (その先があれば `truncated`)。読み込みの失敗 (通信回数の上限・タイムアウト・
-   * 中断など) は例外のまま返し、完全な一覧としては扱わない。
+   * 中断など) は、1 ページ目なら例外、2 ページ目以降 (終端の確認を含む) なら読めた分を `truncated` と
+   * `failedAfter` (理由) 付きで返す: 個々の試合は見せ、全試合としては扱わない。
    */
-  async seasonGames(tournamentId: string, options: { live?: boolean } = {}): Promise<GameList> {
+  async seasonGames(tournamentId: string, options: { live?: boolean } = {}): Promise<GameList & { failedAfter?: string }> {
     const params = (skip: number, count: number): Record<string, string> => {
       const out: Record<string, string> = { tdid: tournamentId, tmid__regex: '_lg_', sort: 'startTime', order: 'asc', count: String(count), fields: GAME_FIELDS };
       if (options.live) out.live = '1';
@@ -283,8 +284,15 @@ export class MatchesApi {
     let unsure = false;
     let previous: GameRow[] = [];
     const seen = new Set<string>();
+    const stopped = (error: unknown): GameList & { failedAfter: string } => ({ games, unreadable, truncated: true, unsure, failedAfter: error instanceof Error ? error.message : String(error) });
     for (let page = 0; page < SEASON_ROWS_MAX_PAGES; page += 1) {
-      const result = await readPage(page * MATCH_ROWS_PAGE, MATCH_ROWS_PAGE);
+      let result: RowsPage;
+      try {
+        result = await readPage(page * MATCH_ROWS_PAGE, MATCH_ROWS_PAGE);
+      } catch (error) {
+        if (page === 0) throw error;
+        return stopped(error);
+      }
       if (page > 0 && tiedAtBoundary(previous, result.games)) unsure = true;
       previous = result.games;
       for (const game of result.games) {
@@ -298,7 +306,12 @@ export class MatchesApi {
       if (result.rows < MATCH_ROWS_PAGE) return { games, unreadable, truncated: false, unsure };
     }
     // すべてのページが満杯: 上限の先に 1 件もなければ全試合。
-    const after = await readPage(SEASON_ROWS_MAX_PAGES * MATCH_ROWS_PAGE, 1);
+    let after: RowsPage;
+    try {
+      after = await readPage(SEASON_ROWS_MAX_PAGES * MATCH_ROWS_PAGE, 1);
+    } catch (error) {
+      return stopped(error);
+    }
     return { games, unreadable, truncated: after.rows > 0, unsure };
   }
 

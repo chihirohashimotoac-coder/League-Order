@@ -92,11 +92,11 @@ export function seasonGamesGap(data: SeasonData): string | null {
 const SEASON_LOADING: Load<SeasonData> = { kind: 'loading' };
 
 export function useSeasonData(api: MatchesApi | null, tournamentId: string | null): Load<SeasonData> {
-  const [state, setState] = useState<Load<SeasonData>>({ kind: 'loading' });
+  const [state, setState] = useState<{ id: string | null; load: Load<SeasonData> }>({ id: null, load: SEASON_LOADING });
   useEffect(() => {
     if (!api || !tournamentId) return;
     let live = true;
-    setState({ kind: 'loading' });
+    setState({ id: tournamentId, load: SEASON_LOADING });
     // シーズン本体 (チーム・ディビジョン・ゲーム枠) が読めた時点で表示する: スタッツ・選手検索はこれだけで使える。
     // 日程・試合一覧 (古い順)・順位は、遅れても失敗しても本体の表示を止めず、使う箇所でその状態を出す。
     const fetchedAt = Date.now();
@@ -110,12 +110,12 @@ export function useSeasonData(api: MatchesApi | null, tournamentId: string | nul
       .then(async (season) => {
         if (!live) return;
         const empty: SeasonData = { season, fixtures: [], games: [], cards: [], standings: null, standingsError: null, unreadableGames: 0, truncated: false, pending: true, gamesError: null, fixturesError: null };
-        setState({ kind: 'ready', value: empty, fetchedAt });
+        setState({ id: tournamentId, load: { kind: 'ready', value: empty, fetchedAt } });
         const [fixtures, games, standings] = await Promise.all([fixturesRead, gamesRead, standingsRead]);
         if (!live) return;
         const fixtureList = 'ok' in fixtures ? fixtures.ok : [];
         const gameList = 'ok' in games ? games.ok.games : [];
-        setState({
+        setState({ id: tournamentId, load: {
           kind: 'ready',
           fetchedAt,
           value: {
@@ -129,18 +129,19 @@ export function useSeasonData(api: MatchesApi | null, tournamentId: string | nul
             truncated: 'ok' in games ? games.ok.truncated : false,
             unsureGames: 'ok' in games ? games.ok.unsure : false,
             pending: false,
-            gamesError: 'error' in games ? games.error : null,
+            // 途中のページで止まった一覧: 読めた試合は個々に見せ、理由は取得失敗として出す (集計・予測はしない)。
+            gamesError: 'error' in games ? games.error : games.ok.failedAfter ? `${games.ok.failedAfter} (${games.ok.games.length.toLocaleString('ja-JP')} 件まで取得)` : null,
             fixturesError: 'error' in fixtures ? fixtures.error : null,
           },
-        });
+        } });
       })
-      .catch((error) => live && setState({ kind: 'error', message: describeN01Error(error) }));
+      .catch((error) => live && setState({ id: tournamentId, load: { kind: 'error', message: describeN01Error(error) } }));
     return () => {
       live = false;
     };
   }, [api, tournamentId]);
-  // 季を切り替えた直後の描画 (effect の前) に、前の季の成績を新しい季の下に出さない。
-  return state.kind === 'ready' && state.value.season.tournamentId !== tournamentId ? SEASON_LOADING : state;
+  // 季を切り替えた直後の描画 (effect の前) に、前の季の成績を新しい季の下に出さない (要求した季で照合)。
+  return state.id === tournamentId ? state.load : SEASON_LOADING;
 }
 
 export function formatClock(ms: number | null): string {
