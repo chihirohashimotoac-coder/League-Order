@@ -153,6 +153,16 @@ describe('the player card', () => {
     expect(card.textContent).toContain('種別ごとの勝率');
   });
 
+  it('a finished game whose throws come back without legs counts as not read, never as 0', async () => {
+    const { api: reader } = api();
+    reader.throws = async () => ({ legs: [] }) as unknown as Awaited<ReturnType<MatchesApi['throws']>>;
+    render(inStore(<PlayerCard {...props} data={seasonData()} api={reader} />));
+    await flush();
+    const throwFigures = screen.getByTestId('player-card').querySelectorAll('.pc-grid')[0].querySelectorAll('dd');
+    for (const value of throwFigures) expect(value.textContent).toBe('—');
+    expect(screen.getByTestId('player-card').textContent).toContain('3 試合の記録を読めませんでした');
+  });
+
   it('other games of the same count: the throws are read again', async () => {
     const { api: reader, calls } = api();
     const view = render(inStore(<PlayerCard {...props} data={seasonData()} api={reader} />));
@@ -167,6 +177,26 @@ describe('the player card', () => {
 });
 
 describe('useSeasonData', () => {
+  it('right after switching seasons, the previous season is never returned for the new one', async () => {
+    const { api: reader } = api();
+    reader.season = async (tdid: string) => parseSeasonDocument(tournamentDoc({}, { tdid }), tdid);
+    reader.fixtures = async () => parseFixtures(fixtures());
+    reader.standings = async () => [];
+    reader.seasonGames = async () => ({ games: [], truncated: false, unreadable: 0, unsure: false });
+    // 描画ごとの値を残す (act は effect まで流すので、最後の値だけでは最初の描画を見られない)。
+    const seen: { id: string; shown: string | null }[] = [];
+    const { result, rerender } = renderHook(({ id }) => {
+      const load = useSeasonData(reader, id);
+      seen.push({ id, shown: load.kind === 'ready' ? load.value.season.tournamentId : null });
+      return load;
+    }, { initialProps: { id: TDID } });
+    await waitFor(() => expect(result.current.kind === 'ready' && !result.current.value.pending).toBe(true));
+    rerender({ id: 't_Next_0002' });
+    // 新しい季で描画したとき、前の季 (TDID) の ready を一度も返さない。
+    expect(seen.filter((entry) => entry.id === 't_Next_0002' && entry.shown === TDID)).toEqual([]);
+    await waitFor(() => expect(result.current.kind === 'ready' && result.current.value.season.tournamentId).toBe('t_Next_0002'));
+  });
+
   it('the request budget running out is told as such (not as a connection error), with no games', async () => {
     const { api: reader } = api();
     reader.season = async () => parseSeasonDocument(tournamentDoc(), TDID);

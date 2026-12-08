@@ -385,7 +385,7 @@ describe('the read adapter', () => {
   });
 
   it('reads every page of a season, and stops at its request budget', async () => {
-    const page = Array.from({ length: 100 }, () => c001Rows()[0]);
+    const page = Array.from({ length: 100 }, (_, i) => ({ ...(c001Rows()[0] as object), mid: `p${i}` }));
     const { transport, calls } = fake((_, params) => list(params.skip === '100' ? c001Rows() : page));
     const api = new MatchesApi({ transport });
     const result = await api.seasonGames(TDID);
@@ -451,6 +451,22 @@ describe('the read adapter', () => {
       const short = season(2450);
       await expect(api(short.transport, 20).seasonGames(TDID)).rejects.toBeInstanceOf(MatchBudgetError);
       expect(short.calls).toHaveLength(20);
+    });
+
+    it('a game read again on the next page (equal start times reordered): counted once, and the list is not called whole', async () => {
+      const template = c001Rows()[3] as Record<string, unknown>;
+      // 3,000 行。100 行目付近の 3 試合が同じ開始時刻で、2 ページ目の読み込みで並びが入れ替わる: m99 が再び来て m100 が抜ける。
+      const rows = Array.from({ length: 3000 }, (_, i) => ({ ...template, mid: `m${i}`, startTime: 1_800_000_000 + (i >= 98 && i <= 100 ? 98 : i) }));
+      const { transport } = fake((_, params) => {
+        const skip = Number(params.skip ?? 0);
+        if (skip === 100) return list([rows[99], ...rows.slice(101, 200)]);
+        return list(rows.slice(skip, skip + Number(params.count)));
+      });
+      const result = await api(transport).seasonGames(TDID);
+      expect(result.games.filter((game) => game.mid === 'm99')).toHaveLength(1);
+      expect(new Set(result.games.map((game) => game.mid)).size).toBe(result.games.length);
+      expect(result.games).toHaveLength(2999);
+      expect(result).toMatchObject({ truncated: false, unsure: true });
     });
 
     it('the season reads 3,000 at most; the other lists keep their caps', () => {

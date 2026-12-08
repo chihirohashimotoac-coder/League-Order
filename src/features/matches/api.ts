@@ -282,11 +282,18 @@ export class MatchesApi {
     let unreadable = 0;
     let unsure = false;
     let previous: GameRow[] = [];
+    const seen = new Set<string>();
     for (let page = 0; page < SEASON_ROWS_MAX_PAGES; page += 1) {
       const result = await readPage(page * MATCH_ROWS_PAGE, MATCH_ROWS_PAGE);
       if (page > 0 && tiedAtBoundary(previous, result.games)) unsure = true;
       previous = result.games;
-      games.push(...result.games);
+      for (const game of result.games) {
+        // 古い順の一覧で前のページの試合がまた来た: ページ間で並びが入れ替わり、別の試合が抜けた可能性がある。
+        // 二重には数えず、全試合とは言わない (unsure)。
+        if (seen.has(game.mid)) unsure = true;
+        else games.push(game);
+        seen.add(game.mid);
+      }
       unreadable += result.unreadable;
       if (result.rows < MATCH_ROWS_PAGE) return { games, unreadable, truncated: false, unsure };
     }

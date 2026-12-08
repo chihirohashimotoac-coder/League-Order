@@ -1057,22 +1057,28 @@ function TeamSheet({
           <strong>{data.season.title}</strong>
           <span className="tag">{data.season.status === 30 ? '開催中' : data.season.status === 40 ? '終了' : 'シーズン'}</span>
         </p>
-        {/* 公式の戦績・対戦は日程とシーズン本体から。読めるまでは 0 勝などを出さない。 */}
-        {data.pending || data.fixturesError ? (
-          <p className="small-text" role={data.fixturesError ? 'alert' : 'status'} data-testid="team-sheet-games-note">
-            {data.pending ? '日程・試合一覧を読み込み中です。' : `日程を取得できませんでした (${data.fixturesError})。`}戦績・対戦・出場傾向は、日程を読めてから表示します。
+        {data.pending ? (
+          <p className="small-text" role="status" data-testid="team-sheet-games-note">
+            日程・試合一覧を読み込み中です。戦績・対戦・出場傾向は、読み込めてから表示します。
           </p>
         ) : (
         <>
         <p className="small-text">
           {registered.includes(teamId) ? '登録チーム ・ ' : ''}
-          {profile.cards.w}勝 {profile.cards.d}分 {profile.cards.l}敗 (公式) ・{' '}
+          {/* 公式の戦績・対戦は日程とシーズン本体から。日程を読めなければ 0 勝などを出さない。 */}
+          {data.fixturesError ? '公式の戦績 —' : `${profile.cards.w}勝 ${profile.cards.d}分 ${profile.cards.l}敗 (公式)`} ・{' '}
           {gap
             ? '種別勝率 —'
             : Object.entries(profile.byStructure)
                 .map(([kind, record]) => `${STRUCTURE_LABEL[kind] ?? kind} ${percent(record)}`)
                 .join(' ・ ')}
         </p>
+        {data.fixturesError ? (
+          <p className="small-text" role="alert" data-testid="team-sheet-fixtures-note">
+            日程を取得できませんでした ({data.fixturesError})。公式の戦績と対戦結果は表示できません。
+          </p>
+        ) : (
+        <>
         <h3 className="section-mini">対戦</h3>
         <ul className="plain small-text">
           {cards.map((card) => {
@@ -1085,9 +1091,11 @@ function TeamSheet({
             );
           })}
         </ul>
+        </>
+        )}
         {gap ? (
           <p className="small-text" role={data.gamesError ? 'alert' : 'status'} data-testid="team-sheet-games-note">
-            {gap}種別勝率・メンバーの成績・起用傾向は表示しません (公式の戦績と対戦結果は上のとおり)。
+            {gap}種別勝率・メンバーの成績・起用傾向は表示しません{data.fixturesError ? '' : ' (公式の戦績と対戦結果は上のとおり)'}。
           </p>
         ) : (
         <>

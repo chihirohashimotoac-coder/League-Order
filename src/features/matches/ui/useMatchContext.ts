@@ -89,6 +89,8 @@ export function seasonGamesGap(data: SeasonData): string | null {
   return null;
 }
 
+const SEASON_LOADING: Load<SeasonData> = { kind: 'loading' };
+
 export function useSeasonData(api: MatchesApi | null, tournamentId: string | null): Load<SeasonData> {
   const [state, setState] = useState<Load<SeasonData>>({ kind: 'loading' });
   useEffect(() => {
@@ -137,7 +139,8 @@ export function useSeasonData(api: MatchesApi | null, tournamentId: string | nul
       live = false;
     };
   }, [api, tournamentId]);
-  return state;
+  // 季を切り替えた直後の描画 (effect の前) に、前の季の成績を新しい季の下に出さない。
+  return state.kind === 'ready' && state.value.season.tournamentId !== tournamentId ? SEASON_LOADING : state;
 }
 
 export function formatClock(ms: number | null): string {

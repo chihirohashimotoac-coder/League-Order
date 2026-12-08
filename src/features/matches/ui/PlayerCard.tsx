@@ -20,7 +20,7 @@ import { followStateOf } from '../watchSettings';
 const STRUCTURE_LABEL: Record<string, string> = { SINGLES: 'Singles', DOUBLES: 'Doubles', TRIOS: 'Trios', GALLON: 'Gallon', TEAM: 'Team', UNKNOWN: '不明' };
 const PARALLEL = 3;
 
-type Throws = { kind: 'loading'; done: number; total: number } | { kind: 'ready'; stats: PlayerThrowStats; failed: number };
+type Throws = { kind: 'loading'; done: number; total: number } | { kind: 'ready'; key: string; stats: PlayerThrowStats; failed: number };
 
 export function PlayerCard({
   oid,
@@ -71,7 +71,10 @@ export function PlayerCard({
       while (alive && next < zeroOne.length) {
         const game = zeroOne[next++];
         try {
-          entries.push({ game, legs: (await api.throws(game.mid, null, { finished: true })).legs });
+          const { legs } = await api.throws(game.mid, null, { finished: true });
+          // 終了した試合に Leg の記録がない応答は、読めなかった試合として数える (0 として集計しない)。
+          if (legs.length) entries.push({ game, legs });
+          else failed += 1;
         } catch {
           failed += 1;
         }
@@ -80,7 +83,7 @@ export function PlayerCard({
       }
     };
     void Promise.all(Array.from({ length: Math.min(PARALLEL, zeroOne.length) }, worker)).then(() => {
-      if (alive) setThrows({ kind: 'ready', stats: playerThrowStats(entries), failed });
+      if (alive) setThrows({ kind: 'ready', key: throwsKey, stats: playerThrowStats(entries), failed });
     });
     return () => {
       alive = false;
@@ -94,9 +97,11 @@ export function PlayerCard({
   const follow = followStateOf(followed.list, name, ref, teamName);
   const following = follow.state === 'following';
   // 一部の試合の投擲記録しか読めなかったときは、その分だけの集計を出さない (読めなかった数は下に出す)。
-  const stats = throws.kind === 'ready' && throws.failed === 0 ? throws.stats : null;
+  // 今の対象の試合 (throwsKey) の結果だけを使う: 対象が変わった直後の描画に前の集計を出さない。
+  const ready = throws.kind === 'ready' && throws.key === throwsKey ? throws : null;
+  const stats = ready && ready.failed === 0 ? ready.stats : null;
   /** 集計中は「…」、一部の試合しかない・記録を読めなかったときは「—」(0 は出さない)。 */
-  const unread = gap || throws.kind === 'ready' ? '—' : '…';
+  const unread = gap || ready ? '—' : '…';
   const pct = (part: number, whole: number): string => (whole > 0 ? `${Math.round((part / whole) * 100)}%` : '—');
 
   return (
@@ -217,7 +222,7 @@ export function PlayerCard({
 
         <p className="muted small-text">
           League Order が n01 の記録から集計。平均は n01 の各試合の合計の通算 (Σ得点 × 3 ÷ Σダーツ数) で、100+・上がり圏・180・High Out・最短 Leg は{gap ? '' : ` ${stats?.games ?? zeroOne.length} 試合の`}投擲記録から (ブル決着の Leg を除く)。上がり圏はラウンド単位 (n01 はダブルへの本数を記録しないため)。
-          {throws.kind === 'ready' && throws.failed ? ` ${throws.failed} 試合の記録を読めませんでした。` : ''}
+          {ready?.failed ? ` ${ready.failed} 試合の記録を読めませんでした。` : ''}
           {stats && stats.ambiguous ? ` 同じ名前の選手がいて投げた人を判別できないラウンド ${stats.ambiguous} 件は、誰の成績にも数えていません。` : ''}
         </p>
       </div>

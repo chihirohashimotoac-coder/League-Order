@@ -363,6 +363,41 @@ test.describe('watching without a team (リーグ・大会を見る)', () => {
     await expect(sheet.getByTestId('player-forms')).toHaveCount(0);
   });
 
+  test('only the fixtures fail: the team shows no official record (never 0 wins), the figures from a whole game list stay', async ({ page }) => {
+    await serveN01Canned(page, undefined, (operation) => (operation === 'league/schedule/get' ? { result: -1, error: 'not found' } : null));
+    await watchWithoutTeam(page);
+    await page.getByRole('tab', { name: 'スタッツ' }).click();
+    await page.getByTestId('stats-tab').getByRole('button', { name: 'A1', exact: true }).click();
+    await page.getByTestId('player-card').getByRole('button', { name: 'Arrows' }).click();
+    const sheet = page.getByTestId('team-sheet');
+    await expect(sheet).toContainText('公式の戦績 —');
+    await expect(sheet).not.toContainText('0勝');
+    await expect(sheet.getByTestId('team-sheet-fixtures-note')).toContainText('日程を取得できませんでした');
+    await expect(sheet.getByTestId('player-forms')).toContainText('A1');
+    await expect(sheet.getByTestId('team-sheet-games-note')).toHaveCount(0);
+  });
+
+  test('a season past 3,000 games and the team list failing too: the player page shows no Singles average or trend, the games stay', async ({ page }) => {
+    const filler = (n: number): unknown => ({ ...(c001Rows()[3] as object), mid: `fill_${n}`, tmid: `${TDID}_lg_0_zfill_AAAA_BBBB`, startTime: 1_700_000_000 + n });
+    await serveN01Canned(page, undefined, (operation, q) => {
+      if (operation !== 'match/list' || q.get('tdid') !== TDID || q.get('startTime__gte')) return null;
+      if (q.get('tmid__regex') !== '_lg_') return { result: -1, error: 'not found' }; // 新しい順のチームの一覧
+      const skip = Number(q.get('skip') ?? 0);
+      const count = Number(q.get('count'));
+      const head = skip === 0 ? c001Rows() : [];
+      return list([...head, ...Array.from({ length: count - head.length }, (_, i) => filler(skip + head.length + i))]);
+    });
+    await watchWithoutTeam(page);
+    await page.getByRole('tab', { name: 'スタッツ' }).click();
+    await page.getByTestId('stats-tab').getByRole('button', { name: 'A1', exact: true }).click();
+    await page.getByTestId('player-card').getByTestId('open-player-page').click();
+    const stats = page.getByTestId('player-season-stats');
+    await expect(stats).toContainText('Singles 01 平均— (シーズンの全試合を取得できていない');
+    await expect(page.getByTestId('player-trend-note')).toContainText('シーズンの全試合を取得できていない');
+    await expect(page.getByTestId('player-history').locator('li')).not.toHaveCount(0);
+    await expect(page.getByTestId('history-incomplete')).toContainText('履歴は取得範囲の参考値');
+  });
+
   test('a failed read says so and offers a retry, never an empty season', async ({ page }) => {
     await page.route(`${N01_API_BASE_URL}/**`, (route) => route.abort('internetdisconnected'));
     await watchWithoutTeam(page);
