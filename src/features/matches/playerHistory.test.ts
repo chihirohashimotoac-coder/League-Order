@@ -129,6 +129,12 @@ describe('Codex 監査 (1 回目) の指摘', () => {
     expect(history.reasons.join()).toContain('新しい順の一覧を取得できませんでした');
     expect(history.reasons.join()).toContain('読めない行が 2 件');
   });
+
+  it('古い順の一覧が途中のページで止まったときは、取得エラーだけを出し「上限まで」とは言わない (Codex 監査 4 回目)', () => {
+    const history = playerHistory(season, 'a1', { season: { games: rows([sg(1, 1_800_000_000)]), truncated: true, error: 'timeout (100 件まで取得)' }, newest: 'failed' });
+    expect(history.reasons.join()).toContain('シーズン一覧 (古い順) も取得できませんでした (timeout (100 件まで取得))');
+    expect(history.reasons.join()).not.toContain('上限');
+  });
 });
 
 it('出場が 1 件も拾えなくても、同時刻の境目の不確かさは理由に出す (Codex 監査 2 回目)', () => {
