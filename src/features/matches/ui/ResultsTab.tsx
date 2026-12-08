@@ -11,7 +11,7 @@ import { headToHead, linkOrder, percent, teamProfile } from '../insights';
 import type { WatchLink } from '../watchLink';
 import { closeWatchLink, pushWatchLink, replaceWatchLink, watchLinkUrl } from '../watchLink';
 import type { SeasonData } from './useMatchContext';
-import { formatClock, formatRate } from './useMatchContext';
+import { formatClock, formatRate, seasonGamesGap } from './useMatchContext';
 import { LiveReturn, MatchBar, MatchHead, UnitChips, UnitHead, useCardLive } from './MatchParts';
 import { useScreenWake } from './useScreenWake';
 import { LiveSheet } from './LiveSheet';
@@ -477,7 +477,9 @@ function Insights({ card, data, registered }: { card: MatchCard; data: SeasonDat
   }, [store.teamOrders, card]);
   const a = teamProfile(data.season, data.cards, data.games, card.teams[0].id);
   const b = teamProfile(data.season, data.cards, data.games, card.teams[1].id);
-  const structures = [...new Set([...Object.keys(a.byStructure), ...Object.keys(b.byStructure)])];
+  // 一部の試合だけから種別勝率・平均を出さない (公式の戦績・直接対戦はそのまま)。
+  const gap = seasonGamesGap(data);
+  const structures = gap ? [] : [...new Set([...Object.keys(a.byStructure), ...Object.keys(b.byStructure)])];
   const h2h = headToHead([data.season], { tournamentId: card.tournamentId, ourId: card.teams[0].id, theirId: card.teams[1].id, ourName: card.teams[0].name, theirName: card.teams[1].name });
   const group = data.standings?.find((entry) => entry.divisionIndex === card.divisionIndex);
   const check = group ? checkReproduction(data.season.pointRule, group, data.cards.filter((entry) => entry.divisionIndex === card.divisionIndex)) : null;
@@ -542,15 +544,20 @@ function Insights({ card, data, registered }: { card: MatchCard; data: SeasonDat
                 </tr>
               ))}
               <tr>
-                <td className="num">{formatRate(a.singles01)}</td>
+                <td className="num">{gap ? '—' : formatRate(a.singles01)}</td>
                 <th scope="row" className="center">
                   Singles 01 平均
                 </th>
-                <td className="num">{formatRate(b.singles01)}</td>
+                <td className="num">{gap ? '—' : formatRate(b.singles01)}</td>
               </tr>
             </tbody>
           </table>
         </div>
+        {gap ? (
+          <p className="small-text muted" data-testid="intel-games-note">
+            {gap}種別勝率・平均は表示しません。
+          </p>
+        ) : null}
         <p className="small-text" data-testid="intel-h2h">
           このシーズンの直接対戦 (公式): {h2h.length ? h2h.map((row) => `${row.ours}-${row.theirs}`).join(' ・ ') : 'なし'}
         </p>
@@ -587,14 +594,22 @@ function Insights({ card, data, registered }: { card: MatchCard; data: SeasonDat
 }
 
 function MatchTrail({ card, data }: { card: MatchCard; data: SeasonData }): React.JSX.Element | null {
+  const gap = seasonGamesGap(data);
   const steps = useMemo(() => {
+    if (gap) return null;
     const exclude = new Set(card.games.flatMap((entry) => (entry.game ? [entry.game.mid] : [])));
     const schedule = slotsFor(data.season, card.divisionIndex);
     const { chance } = slotChances(data.season, data.cards, data.games, [card.teams[0].id, card.teams[1].id], exclude, schedule);
     const results = card.games.flatMap((entry) => (entry.winner !== null && entry.game?.finished ? [{ schid: entry.slot.schid, winner: entry.winner, endedAt: entry.game.updateTime }] : []));
     return outlookTrail(schedule, chance, results);
-  }, [card, data]);
+  }, [card, data, gap]);
   const labels = new Map(card.games.map((entry) => [entry.slot.schid, entry.slot.label]));
+  if (!steps)
+    return (
+      <p className="muted small-text" data-testid="card-trail-note">
+        勝率の推移 (予測): — {gap}
+      </p>
+    );
   return (
     <CardTrail
       steps={steps}

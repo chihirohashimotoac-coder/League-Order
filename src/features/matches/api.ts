@@ -42,9 +42,11 @@ import { LEAGUE_LIST_PARAMS, LIGHT_LEAGUE_LIST_PARAMS, ONLINE_LIST_PARAMS, TOURN
 
 export const MATCHES_DEFAULT_MAX_REQUESTS = 120;
 export const MATCHES_TIMEOUT_MS = 12_000;
-/** Pages of `match/list` read per season (a league season is well under 1,000 games). */
+/** `match/list` の 1 ページの行数と、大会・チームの一覧で読む最大ページ数。 */
 export const MATCH_ROWS_PAGE = 100;
 export const MATCH_ROWS_MAX_PAGES = 10;
+/** リーグのシーズン一覧 (`seasonGames`) で読む最大ページ数。大きいリーグ (TDO) は 1 シーズン約 2,400 試合。 */
+export const SEASON_ROWS_MAX_PAGES = 30;
 /** Pages of today's board read at most (newest first): 500 games in 18 hours. */
 export const TODAY_MAX_PAGES = 5;
 
@@ -56,7 +58,7 @@ export const LIST_LIMITS = {
   /** A competition's games, oldest first (`competitionGames`): the newest are the ones left out. */
   competition: { games: MATCH_ROWS_PAGE * MATCH_ROWS_MAX_PAGES, order: 'oldest' },
   /** A league season's games, oldest first (`seasonGames`). */
-  season: { games: MATCH_ROWS_PAGE * MATCH_ROWS_MAX_PAGES, order: 'oldest' },
+  season: { games: MATCH_ROWS_PAGE * SEASON_ROWS_MAX_PAGES, order: 'oldest' },
   /** Today's league games, newest first (`todayGames`): the earliest of the night are left out. */
   today: { games: MATCH_ROWS_PAGE * TODAY_MAX_PAGES, order: 'newest' },
 } as const;
@@ -263,33 +265,54 @@ export class MatchesApi {
   /**
    * Every league game of a season (`tmid` containing `_lg_`), oldest first. Pages are read
    * until one comes back short; a page none of whose rows can be read stops the list and is
-   * reported, never filled in.
+   * reported, never filled in. `SEASON_ROWS_MAX_PAGES` ページすべてが満杯なら、上限の次の 1 件だけを
+   * 読んで終端を確かめる (その先があれば `truncated`)。読み込みの失敗 (通信回数の上限・タイムアウト・
+   * 中断など) は、1 ページ目なら例外、2 ページ目以降 (終端の確認を含む) なら読めた分を `truncated` と
+   * `failedAfter` (理由) 付きで返す: 個々の試合は見せ、全試合としては扱わない。
    */
-  async seasonGames(tournamentId: string, options: { live?: boolean } = {}): Promise<GameList> {
+  async seasonGames(tournamentId: string, options: { live?: boolean } = {}): Promise<GameList & { failedAfter?: string }> {
+    const params = (skip: number, count: number): Record<string, string> => {
+      const out: Record<string, string> = { tdid: tournamentId, tmid__regex: '_lg_', sort: 'startTime', order: 'asc', count: String(count), fields: GAME_FIELDS };
+      if (options.live) out.live = '1';
+      if (skip > 0) out.skip = String(skip);
+      return out;
+    };
+    const readPage = (skip: number, count: number): Promise<RowsPage> =>
+      this.read('match/list', options.live ? this.fresh('match/list', params(skip, count)) : this.memoised('match/list', params(skip, count)), parseGameRows);
     const games: GameRow[] = [];
     let unreadable = 0;
     let unsure = false;
     let previous: GameRow[] = [];
-    for (let page = 0; page < MATCH_ROWS_MAX_PAGES; page += 1) {
-      const params: Record<string, string> = {
-        tdid: tournamentId,
-        tmid__regex: '_lg_',
-        sort: 'startTime',
-        order: 'asc',
-        count: String(MATCH_ROWS_PAGE),
-        fields: GAME_FIELDS,
-      };
-      if (options.live) params.live = '1';
-      if (page > 0) params.skip = String(page * MATCH_ROWS_PAGE);
-      const request = options.live ? this.fresh('match/list', params) : this.memoised('match/list', params);
-      const result = await this.read('match/list', request, parseGameRows);
+    const seen = new Set<string>();
+    const stopped = (error: unknown): GameList & { failedAfter: string } => ({ games, unreadable, truncated: true, unsure, failedAfter: error instanceof Error ? error.message : String(error) });
+    for (let page = 0; page < SEASON_ROWS_MAX_PAGES; page += 1) {
+      let result: RowsPage;
+      try {
+        result = await readPage(page * MATCH_ROWS_PAGE, MATCH_ROWS_PAGE);
+      } catch (error) {
+        if (page === 0) throw error;
+        return stopped(error);
+      }
       if (page > 0 && tiedAtBoundary(previous, result.games)) unsure = true;
       previous = result.games;
-      games.push(...result.games);
+      for (const game of result.games) {
+        // 古い順の一覧で前のページの試合がまた来た: ページ間で並びが入れ替わり、別の試合が抜けた可能性がある。
+        // 二重には数えず、全試合とは言わない (unsure)。
+        if (seen.has(game.mid)) unsure = true;
+        else games.push(game);
+        seen.add(game.mid);
+      }
       unreadable += result.unreadable;
       if (result.rows < MATCH_ROWS_PAGE) return { games, unreadable, truncated: false, unsure };
     }
-    return { games, unreadable, truncated: true, unsure };
+    // すべてのページが満杯: 上限の先に 1 件もなければ全試合。
+    let after: RowsPage;
+    try {
+      after = await readPage(SEASON_ROWS_MAX_PAGES * MATCH_ROWS_PAGE, 1);
+    } catch (error) {
+      return stopped(error);
+    }
+    return { games, unreadable, truncated: after.rows > 0, unsure };
   }
 
   /**

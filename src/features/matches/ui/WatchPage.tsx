@@ -15,7 +15,7 @@ import { shortTitles } from '../titles';
 import type { WatchLink } from '../watchLink';
 import { closeWatchLink, currentWatchDepth, pushWatchLink, replaceWatchLink, returnToWatchEntry, shareLinkUrl, takeRequestedWatchTab, useWatchLink, watchLinkUrl } from '../watchLink';
 import type { SeasonData } from './useMatchContext';
-import { formatClock, formatRate, seasonStatsSource, usePlayerStats, useRegisteredTeamMap, useSeasonData, useSeasons } from './useMatchContext';
+import { formatClock, formatRate, seasonGamesGap, seasonStatsSource, usePlayerStats, useRegisteredTeamMap, useSeasonData, useSeasons } from './useMatchContext';
 import { RankingFooter, RankingSearch, matchesQuery, rankThenSearch } from './rankingList';
 import { ColumnLabel, SORTS, allColumns, defaultColumns, knownSort, sortAscending, sortLabel as labelOfSort, sortValue } from './statsColumns';
 import type { SortId } from './statsColumns';
@@ -539,7 +539,8 @@ export default function WatchPage({ initialTab, onNavigate }: { initialTab: Watc
                 {registered.length ? ` ・ 登録チーム ${registered.map((id) => data.value.season.teams.get(id)).join('・')}` : ''}
               </p>
             ) : null}
-            <ListCoverage state={{ truncated: data.value.truncated, unreadable: data.value.unreadableGames, unsure: data.value.unsureGames }} kind="season" />
+            {/* 途中のページで止まった一覧は上限の案内ではなく、取得エラー (再試行) として出す。 */}
+            <ListCoverage state={{ truncated: data.value.truncated && !data.value.gamesError, unreadable: data.value.unreadableGames, unsure: data.value.unsureGames }} kind="season" />
             {/* 日程・試合一覧はスタッツ以外のタブが使う: 読み込み中・取得エラーはそこにだけ出す (スタッツ・選手検索は止めない)。 */}
             {tab !== 'stats' && data.value.pending ? (
               <p className="muted small-text" role="status">
@@ -1028,8 +1029,10 @@ function TeamSheet({
   versus?: string | null;
   onCard?: (key: string) => void;
 }): React.JSX.Element {
+  // 試合一覧がシーズンの全試合でなければ、種別勝率・メンバーの成績・起用傾向は出さない。
+  const gap = seasonGamesGap(data);
   const profile = teamProfile(data.season, data.cards, data.games, teamId);
-  const forms = playerForms(data.season, data.games, teamId);
+  const forms = gap ? [] : playerForms(data.season, data.games, teamId);
   const cards = data.cards.filter((card) => card.teams.some((t) => t.id === teamId));
   // 次戦のカードは ID (lsid + 相手チームの tpid) で決める。名前では探さない。
   const nextCard = versus ? (cards.find((card) => card.lsid === versus) ?? null) : null;
@@ -1055,19 +1058,28 @@ function TeamSheet({
           <strong>{data.season.title}</strong>
           <span className="tag">{data.season.status === 30 ? '開催中' : data.season.status === 40 ? '終了' : 'シーズン'}</span>
         </p>
-        {data.pending || data.gamesError ? (
-          <p className="small-text" role={data.gamesError ? 'alert' : 'status'} data-testid="team-sheet-games-note">
-            {data.pending ? '日程・試合一覧を読み込み中です。' : `試合一覧を取得できませんでした (${data.gamesError})。`}戦績・対戦・出場傾向は、試合一覧を読めてから表示します。
+        {data.pending ? (
+          <p className="small-text" role="status" data-testid="team-sheet-games-note">
+            日程・試合一覧を読み込み中です。戦績・対戦・出場傾向は、読み込めてから表示します。
           </p>
         ) : (
         <>
         <p className="small-text">
           {registered.includes(teamId) ? '登録チーム ・ ' : ''}
-          {profile.cards.w}勝 {profile.cards.d}分 {profile.cards.l}敗 (公式) ・{' '}
-          {Object.entries(profile.byStructure)
-            .map(([kind, record]) => `${STRUCTURE_LABEL[kind] ?? kind} ${percent(record)}`)
-            .join(' ・ ')}
+          {/* 公式の戦績・対戦は日程とシーズン本体から。日程を読めなければ 0 勝などを出さない。 */}
+          {data.fixturesError ? '公式の戦績 —' : `${profile.cards.w}勝 ${profile.cards.d}分 ${profile.cards.l}敗 (公式)`} ・{' '}
+          {gap
+            ? '種別勝率 —'
+            : Object.entries(profile.byStructure)
+                .map(([kind, record]) => `${STRUCTURE_LABEL[kind] ?? kind} ${percent(record)}`)
+                .join(' ・ ')}
         </p>
+        {data.fixturesError ? (
+          <p className="small-text" role="alert" data-testid="team-sheet-fixtures-note">
+            日程を取得できませんでした ({data.fixturesError})。公式の戦績と対戦結果は表示できません。
+          </p>
+        ) : (
+        <>
         <h3 className="section-mini">対戦</h3>
         <ul className="plain small-text">
           {cards.map((card) => {
@@ -1075,11 +1087,19 @@ function TeamSheet({
             const other = card.teams[1 - side];
             return (
               <li key={card.key}>
-                {card.title}: vs {other.name} {card.official ? `${card.official[side]}-${card.official[1 - side]}` : card.state === 'scheduled' ? '未開催' : '集計中'}
+                {card.title}: vs {other.name} {card.official ? `${card.official[side]}-${card.official[1 - side]}` : gap ? '—' : card.state === 'scheduled' ? '未開催' : '集計中'}
               </li>
             );
           })}
         </ul>
+        </>
+        )}
+        {gap ? (
+          <p className="small-text" role={data.gamesError ? 'alert' : 'status'} data-testid="team-sheet-games-note">
+            {gap}種別勝率・メンバーの成績・起用傾向は表示しません{data.fixturesError ? '' : ' (公式の戦績と対戦結果は上のとおり)'}。
+          </p>
+        ) : (
+        <>
         <h3 className="section-mini">{versus ? '過去の出場傾向 (今季の実績) ・ メンバー' : `メンバー (${data.season.title} の試合から)`}</h3>
         <div className="table-scroll">
           <table className="players-form small-text" data-testid="player-forms">
@@ -1118,6 +1138,8 @@ function TeamSheet({
         </div>
         <p className="muted small-text">League Order が {data.season.title} の試合記録から集計 (5 試合未満は参考値)。選手はこのシーズンのメンバー ID で区別し、名前だけで統合しません。</p>
         <UsageTable teamId={teamId} data={data} onPlayer={onPlayer} />
+        </>
+        )}
         </>
         )}
         {versus ? (

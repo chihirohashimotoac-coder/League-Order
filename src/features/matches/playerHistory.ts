@@ -125,7 +125,8 @@ export function playerHistory(
     reasons.push('新しい順の一覧を取得できませんでした。表示はシーズン一覧 (古い順) で確認できた範囲です。');
     if (sources.season.pending) reasons.push('シーズン一覧 (古い順) はまだ読み込み中です。');
     if (sources.season.error) reasons.push(`シーズン一覧 (古い順) も取得できませんでした (${sources.season.error})。`);
-    if (sources.season.truncated) reasons.push('シーズン一覧は古い順の上限までしか読めていません。より新しい出場がある可能性があります。');
+    // 途中のページで止まった一覧 (取得エラーあり) は、上限に届いたとは言わない。
+    else if (sources.season.truncated) reasons.push('シーズン一覧は古い順の上限までしか読めていません。より新しい出場がある可能性があります。');
     if (sources.season.unsure) reasons.push('シーズン一覧のページの境目が同じ開始時刻でした。');
     if (sources.season.unreadable) reasons.push(`シーズン一覧に読めない行が ${sources.season.unreadable} 件ありました。`);
   } else {
