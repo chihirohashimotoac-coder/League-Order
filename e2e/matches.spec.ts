@@ -2,8 +2,8 @@ import { expect, test, type Page } from '@playwright/test';
 import { pinFixtureClock, serveN01 } from './n01Server';
 import { N01_API_BASE_URL } from '../src/integrations/n01/endpoints';
 import { fakeWakeLock, setPageHidden, wakeHeld, wakeRecord } from './wakeLockFake';
-import { LGID, TDID, liveBody, tournamentDoc } from '../src/features/matches/testFixtures';
-import { officialC001, serveN01Canned } from './cannedN01';
+import { LGID, TDID, list, liveBody, tournamentDoc } from '../src/features/matches/testFixtures';
+import { c001Rows, officialC001, serveN01Canned, today } from './cannedN01';
 
 /**
  * The 2026-11 update in a real browser: the appearance-count questions, ATDO's caps applied
@@ -284,6 +284,61 @@ test.describe('watching without a team (リーグ・大会を見る)', () => {
     await page.getByRole('tab', { name: 'ライブ', exact: true }).click();
     await expect(page.getByTestId('followed-now')).toContainText('A1');
     await noSidewaysScroll(page);
+  });
+
+  test('a season past 3,000 games: no season figure or prediction from the part read; official results and the games stay', async ({ page }) => {
+    // n01 がシーズンに 3,001 試合以上を返す: 30 ページ (3,000 件) を読んでも、その先に 1 件ある。
+    const filler = (n: number): unknown => ({ ...(c001Rows()[3] as object), mid: `fill_${n}`, tmid: `${TDID}_lg_0_zfill_AAAA_BBBB`, startTime: 1_700_000_000 + n });
+    const log = await serveN01Canned(
+      page,
+      () => liveBody({ mid: 'c003_db01', schid: 'db01', title: 'Test League A Division ダブルス1', sets: [1, 0] }),
+      (operation, q) => {
+        if (operation !== 'match/list' || q.get('tdid') !== TDID || q.get('tmid__regex') !== '_lg_' || q.get('startTime__gte')) return null;
+        const skip = Number(q.get('skip') ?? 0);
+        const count = Number(q.get('count'));
+        const head = skip === 0 ? [...c001Rows(), ...today()] : [];
+        return list([...head, ...Array.from({ length: count - head.length }, (_, i) => filler(skip + head.length + i))]);
+      },
+    );
+    await watchWithoutTeam(page);
+    // ライブ: 予測は出さず、理由を出す。
+    const focus = page.getByTestId('focus-card');
+    await expect(focus.getByTestId('game-tab')).toHaveCount(5);
+    await expect(focus.getByTestId('estimate-note')).toContainText('シーズンの全試合を取得できていない');
+    await expect(focus.getByTestId('estimate')).toHaveCount(0);
+    // 日程・結果: 公式の結果・直接対戦と個々の試合は見られる。種別勝率・平均・勝率の推移は「—」と理由。
+    await page.getByRole('tab', { name: '日程・結果' }).click();
+    await page.getByTestId('match-card').filter({ hasText: '結果確定' }).first().click();
+    const detail = page.getByTestId('match-detail');
+    await expect(detail).toContainText('公式結果 (n01)');
+    await detail.getByTestId('game-tab').nth(3).click();
+    await expect(detail.getByTestId('game-view')).toContainText('High Out');
+    await expect(detail.getByTestId('card-trail-note')).toContainText('シーズンの全試合を取得できていない');
+    await expect(detail.getByTestId('card-trail')).toHaveCount(0);
+    await expect(detail.getByTestId('intel-opponent')).toContainText('対戦 (公式)');
+    await expect(detail.getByTestId('intel-games-note')).toContainText('シーズンの全試合を取得できていない');
+    await expect(detail.getByTestId('intel-h2h')).toContainText('3-2');
+    // チーム: 公式の戦績と対戦は出し、種別勝率・メンバーの成績・起用傾向は出さない。
+    await detail.locator('.focus-head').getByRole('button').first().click();
+    const sheet = page.getByTestId('team-sheet');
+    await expect(sheet).toContainText('1勝 0分 0敗 (公式) ・ 種別勝率 —');
+    await expect(sheet.getByTestId('team-sheet-games-note')).toContainText('シーズンの全試合を取得できていない');
+    await expect(sheet.getByTestId('player-forms')).toHaveCount(0);
+    await expect(sheet.getByTestId('slot-usage')).toHaveCount(0);
+    await noSidewaysScroll(page);
+    await page.getByRole('button', { name: '閉じる' }).click();
+    // 選手カード: シーズンの数字は「—」(0 にしない)。投擲記録も読まない。
+    await page.getByRole('tab', { name: 'スタッツ' }).click();
+    await page.getByTestId('stats-tab').getByRole('button', { name: 'A1', exact: true }).click();
+    const card = page.getByTestId('player-card');
+    await expect(card.getByTestId('player-card-games-note')).toContainText('シーズンの全試合を取得できていない');
+    await expect(card.locator('.pc-big')).toHaveText('—');
+    await expect(card.locator('.pc-grid dd').first()).toHaveText('—');
+    // 1 シーズン 31 回 (30 ページ + 終端の 1 件) で止まり、終端の確認は 1 件だけ読む。
+    const seasonReads = log.filter((entry) => entry.startsWith('match/list?') && entry.includes('tmid__regex=_lg_') && !entry.includes('startTime__gte'));
+    expect(seasonReads).toHaveLength(31);
+    expect(seasonReads.filter((entry) => entry.includes('skip=3000')).map((entry) => /[?&]count=1(&|$)/u.test(entry))).toEqual([true]);
+    expect(log.some((entry) => entry.startsWith('match/throws?') && entry.includes('fill_'))).toBe(false);
   });
 
   test('a failed read says so and offers a retry, never an empty season', async ({ page }) => {

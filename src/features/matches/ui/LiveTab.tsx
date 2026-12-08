@@ -16,7 +16,7 @@ import { useHarimaruLive } from '../../harimaru/useHarimaruLive';
 import { outlookTrail, slotChances } from '../cardTrail';
 import { checkReproduction, projectMany } from '../standings';
 import type { SeasonData } from './useMatchContext';
-import { formatClock, seasonStatsSource, useFollowed, useTodayBoard } from './useMatchContext';
+import { formatClock, seasonGamesGap, seasonStatsSource, useFollowed, useTodayBoard } from './useMatchContext';
 import { GameView } from './GameView';
 import { CardTrail, shortSlot } from './CardTrail';
 import { LiveSheet } from './LiveSheet';
@@ -564,6 +564,8 @@ function FocusCard({
       : null;
   const trail = outlookTrail(schedule, chance, results, liveGame);
   const outlook = trail[trail.length - 1].outlook;
+  // 一部の試合だけから予測しない (試合一覧が読み込み中・失敗・上限で打ち切り)。
+  const gap = seasonGamesGap(data);
 
   // Standings if every card of this division today ended as it stands.
   const group = data.standings?.find((entry) => entry.divisionIndex === card.divisionIndex);
@@ -774,6 +776,11 @@ function FocusCard({
         }
       />
 
+      {gap ? (
+        <p className="muted small-text" data-testid="estimate-note">
+          参考予測: — {gap}
+        </p>
+      ) : (
       <details className="outlook" data-testid="outlook">
         <summary data-testid="estimate">
           <span>
@@ -787,6 +794,7 @@ function FocusCard({
         </p>
         <CardTrail steps={trail} names={names} labelOf={(schid) => slotLabel(data.season, schid)} basis="このシーズンの種別ごとの勝率 (このカードを除く) から計算した参考値です。" />
       </details>
+      )}
 
       {events.length > 0 ? (
         <div className="events" data-testid="events">

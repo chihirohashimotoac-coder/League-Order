@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from 'vitest';
-import { MatchesApi, MatchBudgetError } from './api';
+import { LIST_LIMITS, MatchesApi, MatchBudgetError } from './api';
 import type { AnalyticsOperation, AnalyticsTransport } from '../analytics/api/readApi';
 import { N01Error } from '../../integrations/n01/client';
 import { buildCards, cardScore } from './cards';
@@ -7,6 +7,7 @@ import { parseFixtures, parseGameDetail, parseGameRows, parseLive, parseSeasonDo
 import { checkReproduction, projectStandings } from './standings';
 import { headToHead, linkOrder, percent, playerForms, teamProfile } from './insights';
 import { LivePoller } from './livePoller';
+import { RequestGovernor } from './governor';
 import type { LiveStatus } from './livePoller';
 import type { LiveState } from './parse';
 import { TDID, c001Rows, fixtures, gameRow, list, liveBody, side, tournamentDoc } from './testFixtures';
@@ -394,6 +395,69 @@ describe('the read adapter', () => {
     const capped = new MatchesApi({ transport, maxRequests: 1 });
     await capped.season(TDID).catch(() => undefined);
     await expect(capped.fixtures(TDID)).rejects.toBeInstanceOf(MatchBudgetError);
+  });
+
+  describe('a season of n games (30 pages × 100 = 3,000 at most)', () => {
+    /** n01 serving a season of `total` games, oldest first, honouring skip / count. */
+    function season(total: number, fail?: (skip: number) => Error | null) {
+      const template = c001Rows()[3] as Record<string, unknown>;
+      const rows = Array.from({ length: total }, (_, i) => ({ ...template, mid: `m${i}`, startTime: 1_800_000_000 + i, updateTime: (1_800_000_000 + i) * 1000 }));
+      return fake((_, params) => {
+        const skip = Number(params.skip ?? 0);
+        const error = fail?.(skip);
+        if (error) throw error;
+        return list(rows.slice(skip, skip + Number(params.count)));
+      });
+    }
+    // Its own governor: 31 reads per case would wait on the app-wide one (150 / min) across cases.
+    const api = (transport: AnalyticsTransport, maxRequests?: number): MatchesApi => new MatchesApi({ transport, maxRequests, governor: new RequestGovernor(1_000) });
+
+    it.each([
+      [0, 0, false, 1],
+      [630, 630, false, 7],
+      [999, 999, false, 10],
+      [1000, 1000, false, 11],
+      [1001, 1001, false, 11],
+      [1174, 1174, false, 12],
+      [2379, 2379, false, 24],
+      [2450, 2450, false, 25],
+      [2999, 2999, false, 30],
+      [3000, 3000, false, 31],
+      [3001, 3000, true, 31],
+      [5000, 3000, true, 31],
+    ])('%i games → %i read, truncated %s, %i requests', async (total, read, truncated, requests) => {
+      const { transport, calls } = season(total);
+      const result = await api(transport).seasonGames(TDID);
+      expect(result.games).toHaveLength(read);
+      expect(new Set(result.games.map((game) => game.mid)).size).toBe(read);
+      expect(result).toMatchObject({ truncated, unsure: false, unreadable: 0 });
+      expect(calls).toHaveLength(requests);
+    });
+
+    it('confirms the end of exactly 3,000 games with one more row, never adding it', async () => {
+      const { transport, calls } = season(3000);
+      await api(transport).seasonGames(TDID);
+      expect(calls.at(-1)?.params).toMatchObject({ skip: '3000', count: '1' });
+      expect(calls.slice(0, -1).every((call) => call.params.count === '100')).toBe(true);
+    });
+
+    it('never yields a list when a page fails, the budget runs out or the read is aborted', async () => {
+      const down = season(2450, (skip) => (skip === 1200 ? new N01Error('network', 'down') : null));
+      await expect(api(down.transport).seasonGames(TDID)).rejects.toBeInstanceOf(N01Error);
+      const aborted = season(2450, (skip) => (skip === 2400 ? new N01Error('aborted', 'aborted') : null));
+      await expect(api(aborted.transport).seasonGames(TDID)).rejects.toMatchObject({ kind: 'aborted' });
+      const endFails = season(3000, (skip) => (skip === 3000 ? new N01Error('timeout', 'slow') : null));
+      await expect(api(endFails.transport).seasonGames(TDID)).rejects.toMatchObject({ kind: 'timeout' });
+      const short = season(2450);
+      await expect(api(short.transport, 20).seasonGames(TDID)).rejects.toBeInstanceOf(MatchBudgetError);
+      expect(short.calls).toHaveLength(20);
+    });
+
+    it('the season reads 3,000 at most; the other lists keep their caps', () => {
+      expect(LIST_LIMITS.season.games).toBe(3000);
+      expect(LIST_LIMITS.competition.games).toBe(1000);
+      expect(LIST_LIMITS.today.games).toBe(500);
+    });
   });
 
   it('refuses a host that is not n01', () => {

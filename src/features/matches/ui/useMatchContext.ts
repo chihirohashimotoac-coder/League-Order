@@ -77,6 +77,17 @@ export interface SeasonData {
   fixturesError?: string | null;
 }
 
+/**
+ * 試合一覧がシーズンの全試合でない理由 (読み込み中・取得失敗・上限で打ち切り)。null なら全試合そろっている。
+ * 一部の試合だけからシーズン全体の成績 (種別勝率・平均・起用・予測) を出さないための判定。
+ */
+export function seasonGamesGap(data: SeasonData): string | null {
+  if (data.pending) return '試合一覧を読み込み中です。';
+  if (data.gamesError) return `試合一覧を取得できませんでした (${data.gamesError})。`;
+  if (data.truncated) return 'シーズンの全試合を取得できていないため、成績を表示できません。';
+  return null;
+}
+
 export function useSeasonData(api: MatchesApi | null, tournamentId: string | null): Load<SeasonData> {
   const [state, setState] = useState<Load<SeasonData>>({ kind: 'loading' });
   useEffect(() => {

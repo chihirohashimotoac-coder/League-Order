@@ -15,7 +15,7 @@ import { shortTitles } from '../titles';
 import type { WatchLink } from '../watchLink';
 import { closeWatchLink, currentWatchDepth, pushWatchLink, replaceWatchLink, returnToWatchEntry, shareLinkUrl, takeRequestedWatchTab, useWatchLink, watchLinkUrl } from '../watchLink';
 import type { SeasonData } from './useMatchContext';
-import { formatClock, formatRate, seasonStatsSource, usePlayerStats, useRegisteredTeamMap, useSeasonData, useSeasons } from './useMatchContext';
+import { formatClock, formatRate, seasonGamesGap, seasonStatsSource, usePlayerStats, useRegisteredTeamMap, useSeasonData, useSeasons } from './useMatchContext';
 import { RankingFooter, RankingSearch, matchesQuery, rankThenSearch } from './rankingList';
 import { ColumnLabel, SORTS, allColumns, defaultColumns, knownSort, sortAscending, sortLabel as labelOfSort, sortValue } from './statsColumns';
 import type { SortId } from './statsColumns';
@@ -1064,9 +1064,11 @@ function TeamSheet({
         <p className="small-text">
           {registered.includes(teamId) ? '登録チーム ・ ' : ''}
           {profile.cards.w}勝 {profile.cards.d}分 {profile.cards.l}敗 (公式) ・{' '}
-          {Object.entries(profile.byStructure)
-            .map(([kind, record]) => `${STRUCTURE_LABEL[kind] ?? kind} ${percent(record)}`)
-            .join(' ・ ')}
+          {data.truncated
+            ? '種別勝率 —'
+            : Object.entries(profile.byStructure)
+                .map(([kind, record]) => `${STRUCTURE_LABEL[kind] ?? kind} ${percent(record)}`)
+                .join(' ・ ')}
         </p>
         <h3 className="section-mini">対戦</h3>
         <ul className="plain small-text">
@@ -1080,6 +1082,12 @@ function TeamSheet({
             );
           })}
         </ul>
+        {data.truncated ? (
+          <p className="small-text" role="status" data-testid="team-sheet-games-note">
+            {seasonGamesGap(data)}種別勝率・メンバーの成績・起用傾向は、一部の試合だけからは集計しません (公式の戦績と対戦結果は上のとおり)。
+          </p>
+        ) : (
+        <>
         <h3 className="section-mini">{versus ? '過去の出場傾向 (今季の実績) ・ メンバー' : `メンバー (${data.season.title} の試合から)`}</h3>
         <div className="table-scroll">
           <table className="players-form small-text" data-testid="player-forms">
@@ -1118,6 +1126,8 @@ function TeamSheet({
         </div>
         <p className="muted small-text">League Order が {data.season.title} の試合記録から集計 (5 試合未満は参考値)。選手はこのシーズンのメンバー ID で区別し、名前だけで統合しません。</p>
         <UsageTable teamId={teamId} data={data} onPlayer={onPlayer} />
+        </>
+        )}
         </>
         )}
         {versus ? (

@@ -42,9 +42,11 @@ import { LEAGUE_LIST_PARAMS, LIGHT_LEAGUE_LIST_PARAMS, ONLINE_LIST_PARAMS, TOURN
 
 export const MATCHES_DEFAULT_MAX_REQUESTS = 120;
 export const MATCHES_TIMEOUT_MS = 12_000;
-/** Pages of `match/list` read per season (a league season is well under 1,000 games). */
+/** Rows of one `match/list` page, and the pages a competition / team list reads at most. */
 export const MATCH_ROWS_PAGE = 100;
 export const MATCH_ROWS_MAX_PAGES = 10;
+/** Pages a league season reads at most: a large league (TDO) has about 2,400 games a season. */
+export const SEASON_ROWS_MAX_PAGES = 30;
 /** Pages of today's board read at most (newest first): 500 games in 18 hours. */
 export const TODAY_MAX_PAGES = 5;
 
@@ -56,7 +58,7 @@ export const LIST_LIMITS = {
   /** A competition's games, oldest first (`competitionGames`): the newest are the ones left out. */
   competition: { games: MATCH_ROWS_PAGE * MATCH_ROWS_MAX_PAGES, order: 'oldest' },
   /** A league season's games, oldest first (`seasonGames`). */
-  season: { games: MATCH_ROWS_PAGE * MATCH_ROWS_MAX_PAGES, order: 'oldest' },
+  season: { games: MATCH_ROWS_PAGE * SEASON_ROWS_MAX_PAGES, order: 'oldest' },
   /** Today's league games, newest first (`todayGames`): the earliest of the night are left out. */
   today: { games: MATCH_ROWS_PAGE * TODAY_MAX_PAGES, order: 'newest' },
 } as const;
@@ -263,33 +265,34 @@ export class MatchesApi {
   /**
    * Every league game of a season (`tmid` containing `_lg_`), oldest first. Pages are read
    * until one comes back short; a page none of whose rows can be read stops the list and is
-   * reported, never filled in.
+   * reported, never filled in. After `SEASON_ROWS_MAX_PAGES` full pages, one more read (the
+   * row after the cap) tells a season of exactly that many games from a longer one, which is
+   * `truncated`. A failed read (budget, timeout, abort …) throws: the list is never complete.
    */
   async seasonGames(tournamentId: string, options: { live?: boolean } = {}): Promise<GameList> {
+    const params = (skip: number, count: number): Record<string, string> => {
+      const out: Record<string, string> = { tdid: tournamentId, tmid__regex: '_lg_', sort: 'startTime', order: 'asc', count: String(count), fields: GAME_FIELDS };
+      if (options.live) out.live = '1';
+      if (skip > 0) out.skip = String(skip);
+      return out;
+    };
+    const readPage = (skip: number, count: number): Promise<RowsPage> =>
+      this.read('match/list', options.live ? this.fresh('match/list', params(skip, count)) : this.memoised('match/list', params(skip, count)), parseGameRows);
     const games: GameRow[] = [];
     let unreadable = 0;
     let unsure = false;
     let previous: GameRow[] = [];
-    for (let page = 0; page < MATCH_ROWS_MAX_PAGES; page += 1) {
-      const params: Record<string, string> = {
-        tdid: tournamentId,
-        tmid__regex: '_lg_',
-        sort: 'startTime',
-        order: 'asc',
-        count: String(MATCH_ROWS_PAGE),
-        fields: GAME_FIELDS,
-      };
-      if (options.live) params.live = '1';
-      if (page > 0) params.skip = String(page * MATCH_ROWS_PAGE);
-      const request = options.live ? this.fresh('match/list', params) : this.memoised('match/list', params);
-      const result = await this.read('match/list', request, parseGameRows);
+    for (let page = 0; page < SEASON_ROWS_MAX_PAGES; page += 1) {
+      const result = await readPage(page * MATCH_ROWS_PAGE, MATCH_ROWS_PAGE);
       if (page > 0 && tiedAtBoundary(previous, result.games)) unsure = true;
       previous = result.games;
       games.push(...result.games);
       unreadable += result.unreadable;
       if (result.rows < MATCH_ROWS_PAGE) return { games, unreadable, truncated: false, unsure };
     }
-    return { games, unreadable, truncated: true, unsure };
+    // Every page came back full: whole only if nothing lies past the cap.
+    const after = await readPage(SEASON_ROWS_MAX_PAGES * MATCH_ROWS_PAGE, 1);
+    return { games, unreadable, truncated: after.rows > 0, unsure };
   }
 
   /**

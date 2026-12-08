@@ -8,7 +8,7 @@ import { playerHistory } from './playerHistory';
 
 /**
  * 選手ページの「直近の出場」(2026-11-30): 新しい順の一覧で最新を確定する。
- * 観戦のシーズン一覧は古い順に 1,000 件までなので、その末尾は最新ではない。
+ * 観戦のシーズン一覧は古い順に 3,000 件までなので、その末尾は最新ではない。
  */
 
 const season = parseSeasonDocument(tournamentDoc(), TDID);
@@ -35,25 +35,25 @@ function server(all: unknown[]): { transport: AnalyticsTransport; calls: Record<
 const governor = () => new RequestGovernor(10_000, () => 0, async () => undefined);
 
 describe('teamGamesNewest + playerHistory', () => {
-  it('大きいシーズン: 古い順の上限 (1,000 件) より新しい位置の終了試合を最新として選ぶ', async () => {
-    // 1,200 ゲーム。本人 (a1) の最新は 1,150 番目 — 古い順 1,000 件の外。
-    const all = Array.from({ length: 1200 }, (_, i) => sg(i, 1_800_000_000 + i * 60, { a1: i % 50 === 0 }));
+  it('大きいシーズン: 古い順の上限 (3,000 件) より新しい位置の終了試合を最新として選ぶ', async () => {
+    // 3,200 ゲーム。本人 (a1) の最新は 3,150 番目 — 古い順 3,000 件の外。
+    const all = Array.from({ length: 3200 }, (_, i) => sg(i, 1_800_000_000 + i * 60, { a1: i % 50 === 0 }));
     const { transport, calls } = server(all);
     const api = new MatchesApi({ transport, governor: governor(), pollGovernor: governor() });
     const seasonList = await api.seasonGames(TDID);
     expect(seasonList.truncated).toBe(true);
     const fromSeasonOnly = playerHistory(season, 'a1', { season: seasonList, newest: 'failed' });
-    expect(fromSeasonOnly.latest?.mid).toBe('g950');
+    expect(fromSeasonOnly.latest?.mid).toBe('g2950');
     expect(fromSeasonOnly.state).toBe('partial');
     const newest = await api.teamGamesNewest(TDID, 'AAAA');
     // チームの ID で絞り、新しい順に読む。
     expect(calls.at(-1)).toMatchObject({ tmid__regex: '_AAAA', order: 'desc' });
     const history = playerHistory(season, 'a1', { season: seasonList, newest });
-    expect(history.latest?.mid).toBe('g1150');
+    expect(history.latest?.mid).toBe('g3150');
     // 上限 (5 ページ) で止まっても、最新は読んだ範囲の内側なので確定。
     expect(newest.truncated).toBe(true);
     expect(history.state).toBe('confirmed');
-    expect(history.appearances.slice(0, 2).map((entry) => entry.mid)).toEqual(['g1150', 'g1100']);
+    expect(history.appearances.slice(0, 2).map((entry) => entry.mid)).toEqual(['g3150', 'g3100']);
   });
 
   it('同じ開始時刻・重複・進行中・日付欠損: 1 件ずつ、進行中は数えず、日付なしは最後に理由付きで', () => {
