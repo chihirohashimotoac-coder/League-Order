@@ -1,6 +1,6 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { Icon } from '../../components/icons';
-import { ARRANGE_APP_URL } from './config';
+import { ARRANGE_APP_URL, ARRANGE_ORIGIN } from './config';
 
 /** How long the app may take before the page offers a reload and the standalone app. */
 export const SLOW_LOAD_MS = 12_000;
@@ -16,8 +16,9 @@ export const SLOW_LOAD_MS = 12_000;
 export default function ArrangePage({ hidden = false }: { hidden?: boolean }): React.JSX.Element {
   const [attempt, setAttempt] = useState(0);
   const [loaded, setLoaded] = useState(false);
-  // Loaded, but not the app (an error page in its place, e.g. a missing deployment).
+  // Loaded, but the app did not start (an error page in its place, or its scripts failed).
   const [broken, setBroken] = useState(false);
+  const startWatch = useRef<number | undefined>(undefined);
   const [slow, setSlow] = useState(false);
   const [offline, setOffline] = useState(() => typeof navigator !== 'undefined' && navigator.onLine === false);
 
@@ -26,8 +27,50 @@ export default function ArrangePage({ hidden = false }: { hidden?: boolean }): R
     setBroken(false);
     setSlow(false);
     const timer = window.setTimeout(() => setSlow(true), SLOW_LOAD_MS);
-    return () => window.clearTimeout(timer);
+    return () => {
+      window.clearTimeout(timer);
+      window.clearInterval(startWatch.current);
+    };
   }, [attempt]);
+
+  /**
+   * The frame loaded: in production both apps are on the same origin, so League Order waits for
+   * 01 Arrangement Support's root to fill (the app started). No root, an unreadable page (the
+   * browser's own error page) or a root still empty after `SLOW_LOAD_MS` is a failure. Another
+   * origin (a custom build setting) cannot be looked into and is taken as loaded.
+   */
+  const onFrameLoad = (frame: HTMLIFrameElement): void => {
+    window.clearInterval(startWatch.current);
+    let doc: Document | null = null;
+    try {
+      doc = frame.contentDocument;
+    } catch {
+      doc = null;
+    }
+    const fail = (): void => {
+      setLoaded(true);
+      setBroken(true);
+    };
+    if (doc === null) {
+      if (ARRANGE_ORIGIN === window.location.origin) fail();
+      else setLoaded(true);
+      return;
+    }
+    const root = doc.getElementById('root');
+    if (root === null) return fail();
+    const loadedAt = Date.now();
+    const check = (): void => {
+      if (root.childElementCount > 0) {
+        window.clearInterval(startWatch.current);
+        setLoaded(true);
+      } else if (Date.now() - loadedAt >= SLOW_LOAD_MS) {
+        window.clearInterval(startWatch.current);
+        fail();
+      }
+    };
+    check();
+    if (root.childElementCount === 0) startWatch.current = window.setInterval(check, 200);
+  };
 
   useEffect(() => {
     const update = (): void => setOffline(navigator.onLine === false);
@@ -83,18 +126,7 @@ export default function ArrangePage({ hidden = false }: { hidden?: boolean }): R
           className="arrange-frame"
           title="01 Arrangement Support"
           src={ARRANGE_APP_URL}
-          onLoad={(event) => {
-            setLoaded(true);
-            // Same origin in production (both apps on the same GitHub Pages host): an error page
-            // has no app root. Another origin cannot be looked into, and is taken as loaded.
-            let doc: Document | null = null;
-            try {
-              doc = event.currentTarget.contentDocument;
-            } catch {
-              doc = null;
-            }
-            setBroken(doc !== null && doc.getElementById('root') === null);
-          }}
+          onLoad={(event) => onFrameLoad(event.currentTarget)}
           data-testid="arrange-frame"
         />
       </div>

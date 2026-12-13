@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { ARRANGE_ORIGIN } from './config';
-import { EngineError, READY_TIMEOUT_MS, REQUEST_TIMEOUT_MS, dropEngine, engineGeneration, requestEngine, resetEngineForTests } from './engineClient';
+import { EngineError, READY_TIMEOUT_MS, REQUEST_TIMEOUT_MS, dropEngine, dropIdleEngine, engineGeneration, requestEngine, resetEngineForTests } from './engineClient';
 
 const ENGINE = { name: '01ArrangementSupport', appVersion: 'v1.8.0', commit: 'abc', protocolVersion: 1 };
 
@@ -109,6 +109,8 @@ describe('engine client (01 Arrangement Support protocol v1)', () => {
     first.reply({ protocol: 'oas-engine', type: 'ready', engine: ENGINE, supportedVersions: [1] });
     await flush();
     const before = engineGeneration();
+    dropIdleEngine(); // requests are waiting: kept
+    expect(engineGeneration()).toBe(before);
     dropEngine();
     await expect(a).rejects.toMatchObject({ code: 'UNAVAILABLE' });
     await expect(b).rejects.toMatchObject({ code: 'UNAVAILABLE' });

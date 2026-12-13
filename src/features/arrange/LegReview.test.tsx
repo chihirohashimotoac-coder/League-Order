@@ -101,6 +101,22 @@ describe('アレンジ評価 (Leg 履歴)', () => {
     expect(screen.getByTestId('leg-review').textContent).toContain('R1 ・ 判定不能');
   });
 
+  it('an unknown reason code shows a dash, and a finished leg without a visit says so', async () => {
+    const odd = { id: '0:0:5', status: 'not-evaluated', reason: 'toString', noteJa: null, start: null, outcome: null, alternatives: [], improvementJa: null };
+    requestEngine.mockResolvedValue({ data: { rounds: [...fixture.results.filter((r) => r.id !== '0:0:5'), odd] }, engine: ENGINE });
+    render(<LegReview leg={LEG} names={['青木', '加藤']} at={(side) => side} />);
+    open();
+    await flush();
+    expect(screen.getByTestId('leg-review').textContent).toContain('R5 ・ 40 → —');
+    cleanup();
+
+    render(<LegReview leg={{ ...LEG, throws: [] }} names={['青木', '加藤']} at={(side) => side} />);
+    open();
+    await flush();
+    expect(screen.getByTestId('leg-review-no-record').textContent).toContain('投擲の記録が無い');
+    expect(requestEngine).toHaveBeenCalledTimes(1);
+  });
+
   it('is hidden when turned off in the settings', () => {
     saveArrangeReviewEnabled(false);
     render(<LegReview leg={LEG} names={['青木', '加藤']} at={(side) => side} />);

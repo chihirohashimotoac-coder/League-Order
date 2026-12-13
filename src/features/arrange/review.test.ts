@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import type { ThrowLeg } from '../matches/parse';
 import fixture from './legReview.fixture.json';
-import { parseLegReview, parseRoundReview, roundsKey, roundsOfLeg } from './review';
+import { afterInconsistent, parseLegReview, parseRoundReview, roundsKey, roundsOfLeg, type RoundReview } from './review';
 
 /** A finished 01 leg from visits [side, round, score, left, darts?, finish?]. */
 function leg(visits: [0 | 1, number, number, number, number?, boolean?][], extra: Partial<ThrowLeg> = {}): ThrowLeg {
@@ -46,16 +46,22 @@ describe('rounds sent for evaluation', () => {
     expect(JSON.stringify(rounds)).not.toMatch(/名前|oid/u);
   });
 
-  it('never guesses a start: after a missing visit, or without the leg start', () => {
+  it('never guesses a start: after a missing visit, or without the leg start, the rest of the side is skipped', () => {
     const gap = roundsOfLeg(leg([
       [0, 1, 180, 321],
       [0, 2, 140, 181],
       [0, 4, 81, 40],
       [0, 5, 40, 0, 1, true],
     ]));
-    expect(gap.skipped).toEqual([{ id: '0:0:4', side: 0, round: 4, reason: 'GAP' }]);
-    expect(gap.rounds.map((round) => round.id)).toEqual(['0:0:1', '0:0:2', '0:0:5']);
-    expect(gap.rounds[2]).toMatchObject({ start: 40, scored: 40, left: 0 });
+    expect(gap.rounds.map((round) => round.id)).toEqual(['0:0:1', '0:0:2']);
+    expect(gap.skipped).toEqual([
+      { id: '0:0:4', side: 0, round: 4, reason: 'GAP' },
+      { id: '0:0:5', side: 0, round: 5, reason: 'GAP' },
+    ]);
+
+    // A missing round number (read as 0) or a repeated one breaks the chain too.
+    expect(roundsOfLeg(leg([[0, 0, 180, 321], [0, 2, 140, 181]])).skipped.map((entry) => entry.reason)).toEqual(['ABOVE_RANGE', 'NO_START']);
+    expect(roundsOfLeg(leg([[0, 1, 180, 321], [0, 1, 100, 221], [0, 2, 21, 200]])).rounds.map((round) => round.id)).toEqual(['0:0:1']);
 
     const noStart = roundsOfLeg(leg([[0, 1, 180, 321], [1, 1, 60, 41]], { start: null }));
     expect(noStart.skipped).toEqual([
@@ -64,19 +70,43 @@ describe('rounds sent for evaluation', () => {
     ]);
   });
 
-  it('after a visit that does not add up, the next start is unknown (a bust keeps the chain)', () => {
+  it('after a visit that does not add up, the rest of the side is unknown (a bust keeps the chain)', () => {
+    const bust = roundsOfLeg(leg([[0, 1, 180, 321], [0, 2, 0, 321], [0, 3, 100, 221]]));
+    expect(bust.rounds.map((round) => round.id)).toEqual(['0:0:1', '0:0:2', '0:0:3']);
+    expect(bust.rounds[2]).toMatchObject({ start: 321, scored: 100, left: 221 });
+
     const { rounds, skipped } = roundsOfLeg(leg([
       [0, 1, 180, 321],
       [0, 2, 100, 200],
       [0, 3, 60, 140],
-      [0, 4, 0, 140],
-      [0, 5, 100, 40],
+      [0, 4, 100, 40],
     ]));
-    // R2 is sent (01 Arrangement Support says it does not add up); R3 has no sure start.
-    expect(rounds.map((round) => round.id)).toEqual(['0:0:1', '0:0:2', '0:0:4', '0:0:5']);
-    expect(skipped).toEqual([{ id: '0:0:3', side: 0, round: 3, reason: 'AFTER_INCONSISTENT' }]);
-    expect(rounds[2]).toMatchObject({ start: 140, scored: 0, left: 140 });
-    expect(rounds[3]).toMatchObject({ start: 140, scored: 100, left: 40 });
+    // R2 is sent (01 Arrangement Support says it does not add up); after it, no start is sure.
+    expect(rounds.map((round) => round.id)).toEqual(['0:0:1', '0:0:2']);
+    expect(skipped.map((entry) => [entry.id, entry.reason])).toEqual([
+      ['0:0:3', 'AFTER_INCONSISTENT'],
+      ['0:0:4', 'AFTER_INCONSISTENT'],
+    ]);
+  });
+
+  it('an answer that a visit does not add up (an impossible score) hides the later visits of that side', () => {
+    const { rounds } = roundsOfLeg(leg([[0, 1, 200, 301], [0, 2, 179, 122], [0, 3, 82, 40], [1, 1, 100, 401]]));
+    const reviews = new Map([[rounds[1].id, { reason: 'INCONSISTENT' } as RoundReview]]);
+    expect(afterInconsistent(rounds, reviews)).toEqual([{ id: '0:0:3', side: 0, round: 3, reason: 'AFTER_INCONSISTENT' }]);
+  });
+
+  it('a finish without its darts, or one that does not fit the leg, is never evaluated', () => {
+    const noDarts = leg([[0, 1, 180, 321], [0, 2, 151, 170]]);
+    noDarts.throws.push({ kind: '01', side: 0, round: 3, score: 170, left: 0, darts: 3, dartsMissing: true, finish: true, member: null });
+    expect(roundsOfLeg(noDarts).skipped).toEqual([{ id: '0:0:3', side: 0, round: 3, reason: 'NO_DARTS' }]);
+
+    // The loser's finish, a second finish, or a visit after the finish: the whole leg is withheld.
+    const loser = roundsOfLeg(leg([[0, 1, 180, 321], [1, 1, 100, 401], [0, 2, 321, 0, 3, true]], { winner: 1 }));
+    expect(loser.rounds).toEqual([]);
+    expect(new Set(loser.skipped.map((entry) => entry.reason))).toEqual(new Set(['LEG_MISMATCH']));
+    expect(roundsOfLeg(leg([[0, 1, 100, 40], [0, 2, 40, 0, 1, true], [0, 3, 0, 0]], { start: [140, 501] })).rounds).toEqual([]);
+    // Ended without a finish (a round limit): the visits are evaluated, nothing claims a finish.
+    expect(roundsOfLeg(leg([[0, 1, 180, 321], [1, 1, 100, 401]], { winner: 1 })).rounds).toHaveLength(2);
   });
 
   it('sends nothing for an unfinished leg or a leg decided at the bull', () => {
@@ -119,6 +149,16 @@ describe('the engine’s answer', () => {
     expect(parseLegReview(swap(3, { ...third, start: { ...third.start, left: third.start!.left + 1 } }), fixture.rounds)).toBeNull();
     expect(parseLegReview(swap(3, { ...third, outcome: { ...third.outcome, left: third.outcome!.left + 1 } }), fixture.rounds)).toBeNull();
     expect(parseLegReview(swap(3, { ...third, outcome: { ...third.outcome, finished: true } }), fixture.rounds)).toBeNull();
+    // A finish sent with left 1 is not answered by a finish with left 0.
+    const sent = fixture.rounds.map((round) => (round.id === '0:0:5' ? { ...round, left: 1 } : round));
+    expect(parseLegReview(fixture.results, sent)).toBeNull();
+  });
+
+  it('each status comes with its own fields', () => {
+    const third = fixture.results[3];
+    expect(parseRoundReview({ ...third, reason: 'OUT_OF_RANGE' })).toBeNull();
+    expect(parseRoundReview({ ...third, status: 'not-evaluated', reason: 'ZERO_SCORE' })).toBeNull();
+    expect(parseRoundReview({ ...third, outcome: null })).toBeNull();
   });
 
   it('accepts an answer without the optional tier label', () => {

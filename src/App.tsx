@@ -74,7 +74,7 @@ export function App(): React.JSX.Element {
   const toast = useToast();
   // A link to a card or a game (new tab, reload) opens 観戦 straight away.
   const [page, setPage] = useState<Page>(() => (readWatchLink() ? 'watch' : 'home'));
-  const arrangeReturn = useArrangeHistory(page, setPage);
+  const leaveArrange = useArrangeHistory(page, setPage);
   // Once opened, アレンジ練習 stays loaded (hidden) so what was typed survives other screens.
   const [arrangeKept, setArrangeKept] = useState(false);
   if (page === 'arrange' && !arrangeKept) setArrangeKept(true);
@@ -676,12 +676,12 @@ export function App(): React.JSX.Element {
     const viewerPage: Page = page === 'result' ? 'setup' : page === 'players' || page === 'formats' || page === 'pairs' || page === 'history' ? 'more' : page;
     const watching = viewerPage === 'watch' || viewerPage === 'live' || viewerPage === 'matches';
     const viewerTitle = watching ? (store.settings.watch?.title ?? PAGE_TITLES.watch) : viewerPage === 'home' ? 'ホーム' : PAGE_TITLES[viewerPage];
-    const viewerBack = viewerPage === 'arrange' ? arrangeReturn() : viewerPage === 'settings' ? BACK_TARGETS[viewerPage] : undefined;
+    const viewerBack = viewerPage === 'settings' || viewerPage === 'arrange' ? BACK_TARGETS[viewerPage] : undefined;
     return (
       <div className={['app viewer-shell', viewerPage === 'arrange' ? 'is-arrange' : ''].filter(Boolean).join(' ')}>
         <header className="app-header">
           {viewerBack ? (
-            <button type="button" className="btn icon ghost header-back" onClick={() => setPage(viewerBack)} aria-label="戻る">
+            <button type="button" className="btn icon ghost header-back" onClick={() => (viewerPage === 'arrange' ? leaveArrange() : setPage(viewerBack))} aria-label="戻る">
               <Icon name="chevronLeft" size={24} />
             </button>
           ) : (
@@ -758,8 +758,7 @@ export function App(): React.JSX.Element {
   const hasActionBar =
     page === 'setup' || page === 'result' || page === 'players' || page === 'formats';
   const wide = page === 'arrange' || page === 'home' || page === 'setup' || page === 'result' || page === 'analytics' || page === 'matches' || page === 'live' || page === 'watch';
-  // アレンジ練習 returns to where it was opened from (home, the menu or 観戦).
-  const backTarget = page === 'arrange' ? arrangeReturn() : BACK_TARGETS[page];
+  const backTarget = BACK_TARGETS[page];
   const activeTab = TAB_FOR_PAGE[page] ?? page;
   const teamName = store.activeTeam?.name ?? 'チーム未設定';
   const title = page === 'home' ? (store.activeTeam?.name ?? PAGE_TITLES.home) : PAGE_TITLES[page];
@@ -772,7 +771,8 @@ export function App(): React.JSX.Element {
           <button
             type="button"
             className="btn icon ghost header-back"
-            onClick={() => setPage(backTarget)}
+            // アレンジ練習 returns to where it was opened from (home, the menu or a 観戦 card).
+            onClick={() => (page === 'arrange' ? leaveArrange() : setPage(backTarget))}
             aria-label="戻る"
           >
             <Icon name="chevronLeft" size={24} />

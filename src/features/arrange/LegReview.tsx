@@ -2,7 +2,7 @@ import { useState } from 'react';
 import { Icon } from '../../components/icons';
 import type { ThrowLeg } from '../matches/parse';
 import { useArrangeReviewEnabled } from './preference';
-import type { RoundInput, RoundReview, SkippedRound } from './review';
+import { afterInconsistent, type RoundInput, type RoundReview, type SkippedRound } from './review';
 import { useLegReview } from './useLegReview';
 
 const SKIP_NOTE: Record<SkippedRound['reason'], string> = {
@@ -10,14 +10,16 @@ const SKIP_NOTE: Record<SkippedRound['reason'], string> = {
   NO_START: '開始の残りが記録に無いため判定できません。',
   GAP: '前のラウンドの記録が欠けているため、開始の残りが分からず判定できません。',
   AFTER_INCONSISTENT: '前のラウンドの記録のつじつまが合わないため、開始の残りが分からず判定できません。',
+  NO_DARTS: '上がりの本数が記録に無いため判定できません。',
+  LEG_MISMATCH: '上がりの記録が Leg の結果と合わないため、この Leg は判定できません。',
 };
 
-/** Why a visit was not evaluated, in a few words for its row header. */
-const NOT_EVALUATED_SHORT: Record<string, string> = {
-  INCONSISTENT: '記録の整合なし',
-  ZERO_SCORE: '0 点 (BUST か無得点)',
-  OUT_OF_RANGE: '対象外',
-};
+/** Why a visit was not evaluated, in a few words for its row header (an unknown code shows '—'). */
+const NOT_EVALUATED_SHORT = new Map<string, string>([
+  ['INCONSISTENT', '記録の整合なし'],
+  ['ZERO_SCORE', '0 点 (BUST か無得点)'],
+  ['OUT_OF_RANGE', '対象外'],
+]);
 
 function errorText(code: string, message: string): string {
   if (code === 'TIMEOUT' || code === 'UNAVAILABLE') {
@@ -39,9 +41,15 @@ export function LegReview({ leg, names, at }: { leg: ThrowLeg; names: [string, s
   const enabled = useArrangeReviewEnabled();
   const [open, setOpen] = useState(false);
   const { rounds, skipped, state, retry } = useLegReview(enabled ? leg : null, open);
-  if (!enabled || (rounds.length === 0 && skipped.length === 0)) return null;
+  // A finished 01 leg without a single visit in the record still says why nothing is shown.
+  const noRecord = rounds.length === 0 && skipped.length === 0 && leg.ended && !leg.bull;
+  if (!enabled || (rounds.length === 0 && skipped.length === 0 && !noRecord)) return null;
   // With nothing to send (every visit skipped), the panel needs no engine.
   const reviews = state.status === 'done' ? state.reviews : rounds.length === 0 ? new Map<string, RoundReview>() : null;
+  const late = state.status === 'done' ? afterInconsistent(rounds, state.reviews) : [];
+  const lateIds = new Set(late.map((entry) => entry.id));
+  const shownRounds = rounds.filter((round) => !lateIds.has(round.id));
+  const shownSkipped = [...skipped, ...late];
 
   return (
     <details className="disclosure leg-review" onToggle={(event) => setOpen(event.currentTarget.open)} data-testid="leg-review">
@@ -70,9 +78,13 @@ export function LegReview({ leg, names, at }: { leg: ThrowLeg; names: [string, s
             </button>
           </p>
         ) : null}
-        {reviews
-          ? ([0, 1] as const).map((card) => <SideReview key={card} name={names[card]} side={at(card)} rounds={rounds} skipped={skipped} reviews={reviews} />)
-          : null}
+        {noRecord ? (
+          <p className="muted" data-testid="leg-review-no-record">
+            この Leg は投擲の記録が無いため判定できません。
+          </p>
+        ) : reviews ? (
+          ([0, 1] as const).map((card) => <SideReview key={card} name={names[card]} side={at(card)} rounds={shownRounds} skipped={shownSkipped} reviews={reviews} />)
+        ) : null}
         {state.status === 'done' ? (
           <p className="tiny muted" style={{ marginBottom: 0 }} data-testid="leg-review-engine">
             評価: 01 Arrangement Support {state.engine.appVersion} ({state.engine.commit.slice(0, 7)}) ・ Double Out・セパレートブルとして評価
@@ -143,7 +155,7 @@ function RoundRow({ round, input, review }: { round: number; input: RoundInput; 
     <details className="leg-review-round">
       <summary>
         <span>
-          R{round} ・ {input.start} → {outcome ? (outcome.finished ? 'アガリ' : outcome.left) : (NOT_EVALUATED_SHORT[review.reason ?? ''] ?? '—')}
+          R{round} ・ {input.start} → {outcome ? (outcome.finished ? 'アガリ' : outcome.left) : (NOT_EVALUATED_SHORT.get(review.reason ?? '') ?? '—')}
         </span>
         {badges.map((badge) => (
           <span key={badge} className="badge small">

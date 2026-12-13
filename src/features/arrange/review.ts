@@ -20,16 +20,18 @@ export interface RoundInput {
   finished: boolean;
 }
 
-/** A visit that is not sent: what it started from cannot be read from the record. */
+/** A visit that is not sent (or whose answer is not shown): its start cannot be read from the record. */
 export interface SkippedRound {
   id: string;
   side: 0 | 1;
   round: number;
   /**
-   * `ABOVE_RANGE`: the start is unknown but certainly above 350 (out of range either way).
-   * `AFTER_INCONSISTENT`: the previous visit does not add up, so its left is no sure start.
+   * `NO_START` / `GAP`: the leg's start or an earlier visit is missing. `AFTER_INCONSISTENT`: an
+   * earlier visit does not add up. `ABOVE_RANGE`: the start is unknown but certainly above 350
+   * (out of range either way). `NO_DARTS`: a finish without its number of darts. `LEG_MISMATCH`:
+   * the record's finish does not match the leg (its winner, or the last visit).
    */
-  reason: 'NO_START' | 'GAP' | 'ABOVE_RANGE' | 'AFTER_INCONSISTENT';
+  reason: 'NO_START' | 'GAP' | 'ABOVE_RANGE' | 'AFTER_INCONSISTENT' | 'NO_DARTS' | 'LEG_MISMATCH';
 }
 
 /** 01 Arrangement Support evaluates visits from 350 or below (its SETUP range). */
@@ -37,44 +39,69 @@ const EVALUATED_UP_TO = 350;
 
 export const roundId = (leg: number, side: 0 | 1, round: number): string => `${leg}:${side}:${round}`;
 
+/** A finish that does not fit the leg: more than one, by the loser, or with a visit after it. */
+function finishMismatch(leg: ThrowLeg, visits: LiveThrow01[]): boolean {
+  const finishes = visits.filter((visit) => visit.finish);
+  if (finishes.length === 0) return false; // ended without a finish (a round limit): nothing claims one
+  const [finish] = finishes;
+  if (finishes.length > 1) return true;
+  if ((leg.winner === 0 || leg.winner === 1) && finish.side !== leg.winner) return true;
+  return visits.some((visit) => visit !== finish && (visit.round > finish.round || (visit.side === finish.side && visit.round === finish.round)));
+}
+
 /**
  * The visits of a finished 01 leg, in order, each with the score it started from (the leg's
- * start, then the previous visit's left). After a missing visit (a gap in the round numbers), after
- * a visit that does not add up (start − scored ≠ left; a bust keeps the start with 0 scored), or
- * without the leg's start, a visit's start is unknown and it is skipped, never guessed.
- * Unfinished legs and legs decided at the bull give nothing.
+ * start, then the previous visit's left). A side's chain stops at the first thing the record
+ * cannot vouch for — no start, a missing or repeated round number, a visit that does not add up
+ * (start − scored ≠ left; a bust keeps the start with 0 scored), a finish without its darts — and
+ * every later visit of that side is skipped, never guessed. A finish that does not fit the leg
+ * skips the whole leg. Unfinished legs and legs decided at the bull give nothing.
  */
 export function roundsOfLeg(leg: ThrowLeg): { rounds: RoundInput[]; skipped: SkippedRound[] } {
   const rounds: RoundInput[] = [];
   const skipped: SkippedRound[] = [];
   if (!leg.ended || leg.bull) return { rounds, skipped };
+  const all = leg.throws.filter((entry): entry is LiveThrow01 => entry.kind === '01');
+  const mismatch = finishMismatch(leg, all);
   for (const side of [0, 1] as const) {
-    const visits = leg.throws.filter((entry): entry is LiveThrow01 => entry.kind === '01' && entry.side === side).sort((a, b) => a.round - b.round);
+    const visits = all.filter((entry) => entry.side === side).sort((a, b) => a.round - b.round);
     let before: number | null = leg.start?.[side] ?? null;
-    let unsure: SkippedRound['reason'] = 'NO_START';
+    let broken: SkippedRound['reason'] | null = mismatch ? 'LEG_MISMATCH' : before === null ? 'NO_START' : null;
     let expected = 1;
     for (const visit of visits) {
       const id = roundId(leg.index, side, visit.round);
-      if (visit.round !== expected) {
-        before = null;
-        unsure = visit.round === 1 ? 'NO_START' : 'GAP';
-      }
+      if (!broken && visit.round !== expected) broken = expected === 1 ? 'NO_START' : 'GAP';
+      if (!broken && visit.finish && visit.dartsMissing) broken = 'NO_DARTS';
       expected = visit.round + 1;
-      // The start is at least score + left (or left, after a bust): above 350 it needs no guess.
-      if (before === null) skipped.push({ id, side, round: visit.round, reason: visit.score + visit.left > EVALUATED_UP_TO ? 'ABOVE_RANGE' : unsure });
-      else {
-        rounds.push({ id, start: before, scored: visit.score, left: visit.left, darts: visit.darts, finished: visit.finish });
-        // 01 Arrangement Support says why this one is not evaluated; the next one has no sure start.
-        if (before - visit.score !== visit.left) {
-          before = null;
-          unsure = 'AFTER_INCONSISTENT';
-          continue;
-        }
+      if (broken || before === null) {
+        // The start is at least score + left (or left, after a bust): above 350 it needs no guess.
+        const reason = broken !== 'LEG_MISMATCH' && visit.score + visit.left > EVALUATED_UP_TO ? 'ABOVE_RANGE' : (broken ?? 'NO_START');
+        skipped.push({ id, side, round: visit.round, reason });
+        continue;
       }
+      rounds.push({ id, start: before, scored: visit.score, left: visit.left, darts: visit.darts, finished: visit.finish });
+      // 01 Arrangement Support says why this one is not evaluated; the next ones have no sure start.
+      if (before - visit.score !== visit.left) broken = 'AFTER_INCONSISTENT';
       before = visit.left;
     }
   }
   return { rounds, skipped };
+}
+
+/**
+ * After a visit 01 Arrangement Support found not to add up (an impossible score, say), the later
+ * visits of that side started from a left nobody can vouch for: their answers are not shown.
+ */
+export function afterInconsistent(rounds: readonly RoundInput[], reviews: ReadonlyMap<string, RoundReview>): SkippedRound[] {
+  const out: SkippedRound[] = [];
+  const brokenSides = new Set<string>();
+  for (const round of rounds) {
+    const [leg, side, number] = round.id.split(':');
+    const key = `${leg}:${side}`;
+    if (brokenSides.has(key)) out.push({ id: round.id, side: Number(side) as 0 | 1, round: Number(number), reason: 'AFTER_INCONSISTENT' });
+    else if (reviews.get(round.id)?.reason === 'INCONSISTENT') brokenSides.add(key);
+  }
+  return out;
 }
 
 /** A short, stable fingerprint of the rounds (two 32-bit hashes): a corrected record is a new request. */
@@ -165,6 +192,13 @@ export function parseRoundReview(value: unknown): RoundReview | null {
   if (!Array.isArray(value.alternatives)) return null;
   const alternatives = value.alternatives.filter((a): a is Rec => isRec(a) && str(a.routeText) && int(a.leave) && (a.tierJa === undefined || str(a.tierJa)) && typeof a.tenpai === 'boolean' && str(a.gradeLabel));
   if (alternatives.length !== value.alternatives.length) return null;
+  // Each status with its own fields: evaluated = a start and an outcome, no reason; not evaluated =
+  // a reason, no outcome, nothing to compare.
+  const fits =
+    value.status === 'evaluated'
+      ? value.reason === null && start !== null && outcome !== null
+      : value.reason !== null && outcome === null && alternatives.length === 0 && value.improvementJa === null;
+  if (!fits) return null;
   return {
     id: value.id,
     status: value.status,
@@ -180,8 +214,7 @@ export function parseRoundReview(value: unknown): RoundReview | null {
 /** A review that answers this round: the same start, and the same left and finish when evaluated. */
 function answers(review: RoundReview, round: RoundInput): boolean {
   if (review.start !== null && review.start.left !== round.start) return false;
-  if (review.outcome !== null && (review.outcome.finished !== round.finished || review.outcome.left !== (round.finished ? 0 : round.left))) return false;
-  return review.status === 'evaluated' ? review.start !== null && review.outcome !== null : review.reason !== null;
+  return review.outcome === null || (review.outcome.finished === round.finished && review.outcome.left === round.left);
 }
 
 /** The whole answer: one review per round sent, in any order; `null` when it does not match. */

@@ -1,5 +1,5 @@
 import { useSyncExternalStore } from 'react';
-import { EngineError, dropEngine, requestEngine, type EngineInfo } from '../arrange/engineClient';
+import { EngineError, dropIdleEngine, requestEngine, type EngineInfo } from '../arrange/engineClient';
 import type { StandardRoute } from './standardRoutes.generated';
 import { STANDARD_ROUTES_COMMIT } from './standardRoutes.generated';
 import { BUNDLED_ROUTES, type RouteTableData } from './checkout';
@@ -45,7 +45,9 @@ function parseEntries(value: unknown, maxDarts: number, withSecond: boolean): Re
     const left = Number(key);
     if (!Number.isInteger(left) || left < 2 || left > 170 || !isRec(entry)) return null;
     if (!isRoute(entry.route, maxDarts, left) || !SOURCES.has(entry.source as StandardRoute['source']) || typeof entry.review !== 'string') return null;
-    const second = withSecond && isRec(entry.second) && isRoute(entry.second.route, 3, left) && (entry.second.grade === 'S' || entry.second.grade === 'A')
+    // The other candidate: a different route, graded S or A (otherwise none is shown).
+    const second = withSecond && isRec(entry.second) && isRoute(entry.second.route, 3, left) && (entry.second.grade === 'S' || entry.second.grade === 'A') &&
+      entry.second.route.join(' ') !== entry.route.join(' ')
       ? { route: entry.second.route, grade: entry.second.grade as 'S' | 'A' }
       : undefined;
     out[left] = { route: entry.route, source: entry.source as StandardRoute['source'], review: entry.review, ...(second ? { second } : {}) };
@@ -53,18 +55,18 @@ function parseEntries(value: unknown, maxDarts: number, withSecond: boolean): Re
   return out;
 }
 
-/** The same leaves as the bundled table: a table missing some would hide their routes. */
-const sameLeaves = (table: Record<number, unknown>, bundled: Record<number, unknown>): boolean => {
-  const keys = Object.keys(bundled);
-  return Object.keys(table).length === keys.length && keys.every((key) => key in table);
-};
+/**
+ * Every leaf of the bundled table is there: a table missing some would hide their routes. A newer
+ * 01 Arrangement Support may add leaves (each still checked above).
+ */
+const hasLeaves = (table: Record<number, unknown>, bundled: Record<number, unknown>): boolean => Object.keys(bundled).every((key) => key in table);
 
 /** A table from the engine (or storage), checked field by field; `null` when anything is off. */
 export function parseRouteTable(value: unknown): RouteTableData | null {
   if (!isRec(value)) return null;
   const three = parseEntries(value.three, 3, true);
   const two = parseEntries(value.two, 2, false);
-  return three && two && sameLeaves(three, BUNDLED_ROUTES.three) && sameLeaves(two, BUNDLED_ROUTES.two) ? { three, two } : null;
+  return three && two && hasLeaves(three, BUNDLED_ROUTES.three) && hasLeaves(two, BUNDLED_ROUTES.two) ? { three, two } : null;
 }
 
 function readStored(): RouteTable | null {
@@ -101,15 +103,19 @@ export function useRouteTable(): RouteTable {
 }
 
 let refreshing: Promise<void> | null = null;
-/** When the last fetch failed, on this device (every tab): offline, the engine is not loaded again at once. */
-export const ROUTE_TABLE_FAILED_KEY = 'league-order:standard-routes-failed-at';
-export const ROUTE_TABLE_RETRY_MS = 10 * 60 * 1000;
+/**
+ * When a tab of this device last asked the engine (success or not), written before asking: the
+ * table is asked for at most once a day on this device, whichever tab opens the live sheet.
+ */
+export const ROUTE_TABLE_ASKED_KEY = 'league-order:standard-routes-asked-at';
+/** The same, for this tab (when storage is blocked). */
+let askedHere = -Infinity;
 
-function failedAt(): number {
+function askedAt(): number {
   try {
-    return Number(window.localStorage.getItem(ROUTE_TABLE_FAILED_KEY)) || -Infinity;
+    return Math.max(askedHere, Number(window.localStorage.getItem(ROUTE_TABLE_ASKED_KEY)) || -Infinity);
   } catch {
-    return -Infinity;
+    return askedHere;
   }
 }
 
@@ -117,6 +123,7 @@ const isFresh = (table: RouteTable | null, now: number): table is RouteTable => 
 
 /** Fetches the latest table from the engine when the held one is a day old (or bundled). */
 export function refreshRouteTable(now = Date.now()): Promise<void> {
+  if (refreshing) return refreshing;
   if (isFresh(currentRouteTable(), now)) return Promise.resolve();
   // Another tab may have fetched it meanwhile.
   const stored = readStored();
@@ -125,9 +132,16 @@ export function refreshRouteTable(now = Date.now()): Promise<void> {
     listeners.forEach((listener) => listener());
     return Promise.resolve();
   }
-  if (now - failedAt() < ROUTE_TABLE_RETRY_MS) return Promise.resolve();
-  // A day-old engine may be an older 01 Arrangement Support: load the latest one.
-  if (!refreshing) dropEngine();
+  if (now - askedAt() < ROUTE_TABLE_REFRESH_MS) return Promise.resolve();
+  askedHere = now;
+  try {
+    window.localStorage.setItem(ROUTE_TABLE_ASKED_KEY, String(now));
+  } catch {
+    // Storage blocked: this tab still asks once a day at most (`askedHere`).
+  }
+  // A day-old engine may be an older 01 Arrangement Support: load the latest one, unless an
+  // evaluation is waiting on it (then this answer comes from the loaded one).
+  dropIdleEngine();
   refreshing ??= requestEngine('standard-routes', `routes-${now}`)
     .then(({ data, engine }) => {
       const table = parseRouteTable(data.table);
@@ -141,12 +155,7 @@ export function refreshRouteTable(now = Date.now()): Promise<void> {
       listeners.forEach((listener) => listener());
     })
     .catch(() => {
-      // Keep what is held; try again after a while.
-      try {
-        window.localStorage.setItem(ROUTE_TABLE_FAILED_KEY, String(now));
-      } catch {
-        // Storage blocked: every refresh tries again, as before.
-      }
+      // Keep what is held; asked again a day later.
     })
     .finally(() => {
       refreshing = null;
@@ -158,5 +167,6 @@ export function refreshRouteTable(now = Date.now()): Promise<void> {
 export function resetRouteTableForTests(): void {
   current = null;
   refreshing = null;
-  window.localStorage.removeItem(ROUTE_TABLE_FAILED_KEY);
+  askedHere = -Infinity;
+  window.localStorage.removeItem(ROUTE_TABLE_ASKED_KEY);
 }

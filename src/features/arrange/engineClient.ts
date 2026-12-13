@@ -80,6 +80,11 @@ export function dropEngine(): void {
   if (current) drop(current);
 }
 
+/** `dropEngine`, but only when no request is waiting: an evaluation on screen is never cut off. */
+export function dropIdleEngine(): void {
+  if (inFlight.size === 0) dropEngine();
+}
+
 function connect(): Promise<Connection> {
   if (connecting) return connecting;
   connecting = new Promise<Connection>((resolve, reject) => {

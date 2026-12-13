@@ -478,6 +478,8 @@ export interface LiveThrow01 {
   score: number;
   left: number;
   darts: number;
+  /** `darts` is not in the record (3 is assumed); n01 gives the count on finishing visits. */
+  dartsMissing?: true;
   finish: boolean;
   member: string | null;
   /** The thrower's team member id (`member.oid`), team events only. */
@@ -600,7 +602,8 @@ function liveThrow(value: unknown, cricket: boolean): LiveThrow | null {
   const score = num(value.score);
   const left = num(value.left);
   if (score === null || left === null) return null;
-  return { kind: '01', side: value.p, round, score, left, darts: num(value.darts) ?? 3, finish: num(value.finish) === 1, member, memberId };
+  const darts = num(value.darts);
+  return { kind: '01', side: value.p, round, score, left, darts: darts ?? 3, ...(darts === null ? { dartsMissing: true as const } : {}), finish: num(value.finish) === 1, member, memberId };
 }
 
 export function parseLiveLeg(value: unknown, cricket: boolean): LiveLeg | null {

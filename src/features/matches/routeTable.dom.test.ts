@@ -5,7 +5,7 @@ import type * as EngineClient from '../arrange/engineClient';
 const requestEngine = vi.fn();
 vi.mock('../arrange/engineClient', async (original) => ({ ...(await original<typeof EngineClient>()), requestEngine }));
 
-const { ROUTE_TABLE_FAILED_KEY, ROUTE_TABLE_RETRY_MS, ROUTE_TABLE_REFRESH_MS, ROUTE_TABLE_STORAGE_KEY, currentRouteTable, parseRouteTable, refreshRouteTable, resetRouteTableForTests } = await import('./routeTable');
+const { ROUTE_TABLE_ASKED_KEY, ROUTE_TABLE_REFRESH_MS, ROUTE_TABLE_STORAGE_KEY, currentRouteTable, parseRouteTable, refreshRouteTable, resetRouteTableForTests } = await import('./routeTable');
 const { checkoutCandidates, checkoutRoute: route } = await import('./checkout');
 const checkoutRoute = (left: number): string[] | null => route(left, 3, currentRouteTable());
 
@@ -63,10 +63,14 @@ describe('route table (bundled copy, then the latest from 01 Arrangement Support
     requestEngine.mockRejectedValueOnce(new Error('offline'));
     await refreshRouteTable(1);
     expect(currentRouteTable().origin.kind).toBe('bundled');
-    // Offline, opening the live sheet again (in any tab) does not reload the engine at once.
-    await refreshRouteTable(1 + ROUTE_TABLE_RETRY_MS - 1);
+    // Asked at most once a day on this device, whichever tab opens the live sheet.
+    await refreshRouteTable(1 + ROUTE_TABLE_REFRESH_MS - 1);
     expect(requestEngine).toHaveBeenCalledTimes(1);
-    expect(localStorage.getItem(ROUTE_TABLE_FAILED_KEY)).toBe('1');
+    expect(localStorage.getItem(ROUTE_TABLE_ASKED_KEY)).toBe('1');
+    resetRouteTableForTests();
+    localStorage.setItem(ROUTE_TABLE_ASKED_KEY, '5'); // another tab is asking
+    await refreshRouteTable(6);
+    expect(requestEngine).toHaveBeenCalledTimes(1);
     resetRouteTableForTests();
 
     const broken = engineTable();
@@ -82,7 +86,18 @@ describe('route table (bundled copy, then the latest from 01 Arrangement Support
     await refreshRouteTable(3);
     expect(checkoutRoute(121)).toEqual(['T20', 'S11', 'BULL']);
 
+    // A newer table may add a leaf; a second candidate equal to the standard route is not shown.
+    const table = engineTable();
+    const extra = { ...table, two: { ...table.two, 2: { route: ['D1'], source: 'derived-two-dart-v2', review: 'none' } }, three: { ...table.three, 40: { ...STANDARD_ROUTES[40], second: { route: [...STANDARD_ROUTES[40].route], grade: 'S' } } } };
+    requestEngine.mockResolvedValueOnce({ data: { table: extra }, engine: ENGINE });
+    resetRouteTableForTests();
+    await refreshRouteTable(4);
+    expect(currentRouteTable().origin.kind).toBe('engine');
+    expect(checkoutCandidates(40)).toHaveLength(1);
+    expect(parseRouteTable(extra)?.three[40].second).toBeUndefined();
+
     requestEngine.mockResolvedValueOnce({ data: { table: { three: {}, two: {} } }, engine: ENGINE });
+    localStorage.removeItem(ROUTE_TABLE_STORAGE_KEY);
     resetRouteTableForTests(); // a broken answer counts as a failure: start afresh
     await refreshRouteTable(3);
     expect(currentRouteTable().origin.kind).toBe('bundled');
