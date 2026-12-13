@@ -58,8 +58,8 @@ interface Connection {
   /** Removes the iframe and its listener; every request still waiting on it fails at once. */
   close: () => void;
   engine: EngineInfo;
-  /** The published commit this engine was loaded for (`null`: not known then). */
-  loadedFor: string | null;
+  /** The commit of the engine that answered `ready` (compared with the published one). */
+  loadedFor: string;
   /** Replaced by a newer engine: closed once its last request is answered. */
   retiring: boolean;
   send: (message: Rec) => void;
@@ -168,7 +168,9 @@ function connect(latest: Published | null): Promise<Connection> {
         }
         settled = true;
         window.clearTimeout(timer);
-        current = { close, engine, loadedFor: latest?.commit ?? null, retiring: false, send, waiters };
+        // The commit the engine names, not the one asked for: a service worker that answered from
+        // its cache (a slow network) hands back an older one, loaded again on the next request.
+        current = { close, engine, loadedFor: engine.commit, retiring: false, send, waiters };
         resolve(current);
         return;
       }

@@ -172,6 +172,29 @@ describe('engine client (01 Arrangement Support protocol v1)', () => {
     expect(fetchMock).toHaveBeenCalledTimes(2);
   });
 
+  it('an older engine than the published one (a slow network, the service worker answered from its cache) is loaded again on the next request', async () => {
+    published = { ...published, appVersion: 'v1.8.1', commit: 'def' };
+    const stale = requestEngine('evaluate-rounds', 'stale');
+    await flush();
+    const first = engineFrame();
+    expect(first.frame.src).toMatch(/engine\.html\?v=def$/u);
+    first.reply({ protocol: 'oas-engine', type: 'ready', engine: ENGINE, supportedVersions: [1] });
+    await flush();
+    first.reply({ protocol: 'oas-engine', version: 1, type: 'result', requestId: 'stale', engine: ENGINE, rounds: [] });
+    await expect(stale).resolves.toMatchObject({ engine: { commit: 'abc' }, latest: false });
+
+    const retry = requestEngine('evaluate-rounds', 'retry');
+    await flush();
+    expect(first.frame.isConnected).toBe(false);
+    const second = engineFrame();
+    expect(second.frame.src).toMatch(/engine\.html\?v=def$/u);
+    const NEW = { ...ENGINE, appVersion: 'v1.8.1', commit: 'def' };
+    second.reply({ protocol: 'oas-engine', type: 'ready', engine: NEW, supportedVersions: [1] });
+    await flush();
+    second.reply({ protocol: 'oas-engine', version: 1, type: 'result', requestId: 'retry', engine: NEW, rounds: [] });
+    await expect(retry).resolves.toMatchObject({ engine: { commit: 'def' }, latest: true });
+  });
+
   it('offline, the engine at hand answers and says it could not be checked', async () => {
     published = null;
     const pending = requestEngine('evaluate-rounds', 'off');
