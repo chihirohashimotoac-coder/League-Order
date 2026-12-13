@@ -92,6 +92,8 @@ export interface SeasonDocument {
   updateTime: number | null;
   /** `dynamic_avg`: n01's stats page then shows a Dynamic 平均 column. */
   dynamicAvg?: boolean;
+  /** `softdarts`: 1 → true (soft), 0 → false (steel), missing → `null` (never guessed from the title). */
+  softdarts?: boolean | null;
 }
 
 function slotsOf(schedule: unknown): SeasonSlot[] {
@@ -200,6 +202,7 @@ export function parseSeasonDocument(raw: unknown, tournamentId: string): SeasonD
     url: typeof body.url === 'string' && body.url.startsWith('https://n01darts.com/') ? body.url : null,
     teamGames: isTeamEvent(t),
     dynamicAvg: num(t.dynamic_avg) === 1,
+    softdarts: num(t.softdarts) === 1 ? true : num(t.softdarts) === 0 ? false : null,
     teams,
     divisions,
     slots,

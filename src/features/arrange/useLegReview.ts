@@ -16,10 +16,13 @@ export type LegReviewState =
  * checks first that the engine is the published one, and the engine answers a request it has
  * already answered without working it out again. Failures are shown by the panel; the rest of
  * the game view does not depend on them.
+ *
+ * `rulesKey` names the rules the leg is evaluated under (`matchRules.evaluationGate`): it is part of
+ * the request, so changing or clearing the rules drops every earlier answer, one still on its way included.
  */
-export function useLegReview(leg: ThrowLeg | null, open: boolean): { rounds: RoundInput[]; skipped: SkippedRound[]; state: LegReviewState; retry: () => void } {
-  const { rounds, skipped } = useMemo(() => (leg ? roundsOfLeg(leg) : { rounds: [], skipped: [] }), [leg]);
-  const requestId = rounds.length ? `leg-${roundsKey(rounds)}` : null;
+export function useLegReview(leg: ThrowLeg | null, open: boolean, rulesKey: string | null): { rounds: RoundInput[]; skipped: SkippedRound[]; state: LegReviewState; retry: () => void } {
+  const { rounds, skipped } = useMemo(() => (leg && rulesKey ? roundsOfLeg(leg) : { rounds: [], skipped: [] }), [leg, rulesKey]);
+  const requestId = rounds.length && rulesKey ? `leg-${rulesKey}-${roundsKey(rounds)}` : null;
   // Tagged with the request it answers, so a corrected record never shows the earlier answer.
   const [tagged, setState] = useState<{ requestId: string | null; state: LegReviewState }>({ requestId: null, state: { status: 'idle' } });
   const [attempt, setAttempt] = useState(0);

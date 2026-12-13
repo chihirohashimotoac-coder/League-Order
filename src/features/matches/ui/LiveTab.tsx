@@ -18,6 +18,7 @@ import { checkReproduction, projectMany } from '../standings';
 import type { SeasonData } from './useMatchContext';
 import { formatClock, seasonGamesGap, seasonStatsSource, useFollowed, useTodayBoard } from './useMatchContext';
 import { GameView } from './GameView';
+import { seasonRuleContext } from '../../arrange/matchRules';
 import { CardTrail, shortSlot } from './CardTrail';
 import { LiveSheet } from './LiveSheet';
 import { LiveReturn, UnitChips, UnitHead } from './MatchParts';
@@ -756,6 +757,7 @@ function FocusCard({
             flip={flipOf(selectedGame)}
             liveLeg={live && live.mid === selectedGame.mid && !live.gameEnded ? live.leg : null}
             openPlayedLeg
+            rules={seasonRuleContext(data.season, slotOf(data.season, selectedGame.schid))}
           />
         </section>
       ) : null}

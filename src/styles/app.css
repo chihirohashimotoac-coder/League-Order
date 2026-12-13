@@ -10817,3 +10817,47 @@ html:has(.arrange-page:not([hidden])) body {
 .leg-review-reasons .is-negative {
   color: var(--color-text-muted);
 }
+
+/* 試合のルール (公式確認済み・利用者による指定・未確認・非対応) と、その指定。 */
+.rule-status {
+  margin: 0 0 var(--space-2);
+  padding: 8px 10px;
+  border: 1px solid var(--color-border);
+  border-radius: 8px;
+}
+
+.rule-picker {
+  display: grid;
+  gap: 8px;
+  margin: 8px 0 0;
+  padding: 0;
+  border: 0;
+  min-width: 0;
+}
+
+.rule-picker legend {
+  padding: 0;
+  margin-bottom: 2px;
+}
+
+.rule-picker label {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.rule-picker label > span {
+  flex: 0 0 4.5em;
+}
+
+/* 指で選びやすい高さ (44px) を保ち、狭い画面でも横にはみ出さない。 */
+.rule-picker select {
+  flex: 1 1 auto;
+  min-width: 0;
+  min-height: 44px;
+}
+
+.rule-picker .btn {
+  justify-self: start;
+  min-height: 44px;
+}
