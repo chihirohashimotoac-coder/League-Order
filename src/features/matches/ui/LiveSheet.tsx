@@ -1,10 +1,11 @@
-import { useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import type { MatchesApi } from '../api';
 import type { LiveState, LiveThrow } from '../parse';
 import { withLiveLeg } from '../parse';
 import { gameStats } from '../gameStats';
-import { checkoutRoute, freshLegChance, legChance, liveEstimateScope, shrunkAverage } from '../checkout';
+import { checkoutCandidates, freshLegChance, legChance, liveEstimateScope, shrunkAverage } from '../checkout';
 import { useGameLegs } from './useGameLegs';
+import { refreshRouteTable, useRouteTable } from '../routeTable';
 import { LegsStatusLine } from './LegsStatusLine';
 import { raceChance } from '../probability';
 import { CricketGrid, ZeroOneGrid } from './ScoreGrid';
@@ -140,7 +141,14 @@ export function LiveSheet({
     const visits = [...all.flatMap((entry) => (entry.index === leg?.index ? [] : entry.throws)), ...mine].filter((entry): entry is Extract<LiveThrow, { kind: '01' }> => entry.side === side && entry.kind === '01').slice(-3);
     return visits.length === 3 ? visits.reduce((sum, entry) => sum + entry.score, 0) / 3 : null;
   };
-  const route = !cricket && left && thrower !== null ? checkoutRoute(left[thrower]) : null;
+  const routeTable = useRouteTable();
+  useEffect(() => {
+    if (!cricket) void refreshRouteTable();
+  }, [cricket]);
+  const candidates = !cricket && left && thrower !== null ? checkoutCandidates(left[thrower], routeTable) : [];
+  const route = candidates[0]?.route ?? null;
+  const second = candidates[1] ?? null;
+  const tableVersion = routeTable.origin.kind === 'engine' ? routeTable.origin.engine.appVersion : '同梱版';
 
   return (
     <section className="n01-sheet" aria-label="ライブスコア" data-testid="live-board">
@@ -349,7 +357,12 @@ export function LiveSheet({
             {route && thrower !== null ? (
               <p className="ns-route" data-testid="checkout-route">
                 基準ルート ({names[thrower]} 残り {left![thrower]}): <strong>{route.join(' ')}</strong>
-                <span className="muted small-text"> ・ 01 Arrangement Support の基準ルート</span>
+                {second ? (
+                  <span data-testid="checkout-route-second">
+                    {' '}・ 別案 <strong>{second.route.join(' ')}</strong> <span className="muted small-text">(推奨度 {second.grade})</span>
+                  </span>
+                ) : null}
+                <span className="muted small-text"> ・ 01 Arrangement Support の基準ルート ({tableVersion})</span>
               </p>
             ) : !cricket && left && thrower !== null && left[thrower] <= 170 && left[thrower] > 1 ? (
               <p className="ns-route muted">残り {left[thrower]} は 3 本で上がれない数字です (セットアップ)。</p>

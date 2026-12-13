@@ -1,0 +1,77 @@
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { STANDARD_ROUTES, STANDARD_ROUTES_TWO_DARTS } from './standardRoutes.generated';
+import type * as EngineClient from '../arrange/engineClient';
+
+const requestEngine = vi.fn();
+vi.mock('../arrange/engineClient', async (original) => ({ ...(await original<typeof EngineClient>()), requestEngine }));
+
+const { ROUTE_TABLE_RETRY_MS, ROUTE_TABLE_REFRESH_MS, ROUTE_TABLE_STORAGE_KEY, currentRouteTable, parseRouteTable, refreshRouteTable, resetRouteTableForTests } = await import('./routeTable');
+const { checkoutCandidates, checkoutRoute: route } = await import('./checkout');
+const checkoutRoute = (left: number): string[] | null => route(left, 3, currentRouteTable());
+
+const ENGINE = { appVersion: 'v1.9.0', commit: 'def', protocolVersion: 1 };
+const engineTable = () => {
+  // A newer table from the engine: 121's standard route changed.
+  const three = { ...STANDARD_ROUTES, 121: { route: ['T17', 'T10', 'D20'], source: 'excel-first-candidate', review: 'none' } };
+  return { three, two: STANDARD_ROUTES_TWO_DARTS };
+};
+
+beforeEach(() => {
+  localStorage.clear();
+  resetRouteTableForTests();
+  requestEngine.mockReset();
+});
+afterEach(() => resetRouteTableForTests());
+
+describe('route table (bundled copy, then the latest from 01 Arrangement Support)', () => {
+  it('starts from the bundled table and shows a second candidate only when graded S or A', () => {
+    expect(currentRouteTable().origin.kind).toBe('bundled');
+    expect(checkoutCandidates(121)).toEqual([
+      { route: ['T20', 'S11', 'BULL'], grade: 'standard' },
+      { route: ['T11', 'T16', 'D20'], grade: 'S' },
+    ]);
+    expect(checkoutCandidates(100)).toHaveLength(1);
+    expect(checkoutCandidates(169)).toEqual([]);
+    // Every bundled second route adds up and ends on a double or the bull (checked by the parser).
+    expect(parseRouteTable({ three: STANDARD_ROUTES, two: STANDARD_ROUTES_TWO_DARTS })).not.toBeNull();
+    expect(Object.values(STANDARD_ROUTES).filter((entry) => entry.second).length).toBeGreaterThan(100);
+  });
+
+  it('takes the engine’s table, keeps it on the device and fetches again only after a day', async () => {
+    requestEngine.mockResolvedValue({ data: { table: engineTable() }, engine: ENGINE });
+    await refreshRouteTable(1_000);
+    expect(checkoutRoute(121)).toEqual(['T17', 'T10', 'D20']);
+    expect(currentRouteTable().origin).toMatchObject({ kind: 'engine', engine: ENGINE });
+    await refreshRouteTable(1_000 + ROUTE_TABLE_REFRESH_MS - 1);
+    expect(requestEngine).toHaveBeenCalledTimes(1);
+
+    resetRouteTableForTests(); // a new session reads it back from storage
+    expect(checkoutRoute(121)).toEqual(['T17', 'T10', 'D20']);
+    await refreshRouteTable(1_000 + ROUTE_TABLE_REFRESH_MS);
+    expect(requestEngine).toHaveBeenCalledTimes(2);
+  });
+
+  it('keeps what it holds when the engine fails or sends a broken table', async () => {
+    requestEngine.mockRejectedValueOnce(new Error('offline'));
+    await refreshRouteTable(1);
+    expect(currentRouteTable().origin.kind).toBe('bundled');
+    // Offline, opening the live sheet again does not reload the engine at once.
+    await refreshRouteTable(1 + ROUTE_TABLE_RETRY_MS - 1);
+    expect(requestEngine).toHaveBeenCalledTimes(1);
+    resetRouteTableForTests();
+
+    const broken = engineTable();
+    requestEngine.mockResolvedValueOnce({ data: { table: { ...broken, three: { ...broken.three, 121: { route: ['T20', 'T20', 'D20'], source: 'excel-first-candidate', review: 'none' } } } }, engine: ENGINE });
+    await refreshRouteTable(2);
+    expect(checkoutRoute(121)).toEqual(['T20', 'S11', 'BULL']);
+
+    requestEngine.mockResolvedValueOnce({ data: { table: { three: {}, two: {} } }, engine: ENGINE });
+    resetRouteTableForTests(); // a broken answer counts as a failure: start afresh
+    await refreshRouteTable(3);
+    expect(currentRouteTable().origin.kind).toBe('bundled');
+
+    localStorage.setItem(ROUTE_TABLE_STORAGE_KEY, '{"table":1}');
+    resetRouteTableForTests();
+    expect(currentRouteTable().origin.kind).toBe('bundled');
+  });
+});
