@@ -10669,3 +10669,126 @@ body {
   font-variant-numeric: tabular-nums;
   color: var(--color-text-secondary);
 }
+
+/* ------------------------------------------------- アレンジ練習 (01 Arrangement Support) */
+
+/* The embedded app scrolls itself: the page is exactly the space between header and tab bar,
+   so there is one scroll area, not two. */
+.app.is-arrange {
+  height: 100vh;
+  height: 100dvh;
+  overflow: hidden;
+}
+
+.app.is-arrange .app-main {
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  padding: var(--space-2) var(--space-2) calc(var(--nav-height) + var(--safe-bottom));
+}
+
+.app.is-arrange .page-view {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  min-height: 0;
+}
+
+.arrange-page {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  gap: var(--space-2);
+  min-height: 0;
+}
+
+.arrange-toolbar {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+}
+
+/* One line on a phone: the label gives way to the two actions. */
+.arrange-toolbar > .grow {
+  min-width: 0;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+
+.arrange-toolbar > .btn {
+  flex-shrink: 0;
+}
+
+.arrange-frame-wrap {
+  position: relative;
+  flex: 1;
+  min-height: 0;
+  border: 1px solid var(--color-border);
+  border-radius: 12px;
+  overflow: hidden;
+  background: var(--color-surface-1);
+}
+
+.arrange-frame {
+  display: block;
+  width: 100%;
+  height: 100%;
+  border: 0;
+}
+
+.arrange-loading {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+}
+
+/* 01 Arrangement Support's evaluation engine: loaded out of sight, never shown. */
+.arrange-engine-frame {
+  position: fixed;
+  width: 0;
+  height: 0;
+  border: 0;
+  visibility: hidden;
+}
+
+/* ------------------------------------------------- アレンジ評価 (試合の Leg 履歴) */
+
+.leg-review {
+  margin-top: var(--space-3);
+}
+
+.leg-review-side + .leg-review-side {
+  margin-top: var(--space-3);
+}
+
+.leg-review-rounds > li + li {
+  margin-top: 4px;
+}
+
+.leg-review-round > summary {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  cursor: pointer;
+  padding: 4px 0;
+}
+
+.leg-review-detail {
+  padding: 2px 0 8px 12px;
+  border-left: 2px solid var(--color-border);
+}
+
+.leg-review-detail p {
+  margin: 4px 0;
+}
+
+.leg-review-reasons {
+  margin: 0;
+  padding-left: 18px;
+}
+
+.leg-review-reasons .is-negative {
+  color: var(--color-text-muted);
+}

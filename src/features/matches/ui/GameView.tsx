@@ -10,6 +10,7 @@ import { CricketGrid, ZeroOneGrid } from './ScoreGrid';
 import { FinishChances, RaceChart, hasRaceChart } from './LegCharts';
 import { LegsStatusLine } from './LegsStatusLine';
 import { legDarts, shortName } from './legLabel';
+import { LegReview } from '../../arrange/LegReview';
 
 /**
  * One game, the way n01's match Details and score sheet show it — and side by side.
@@ -188,6 +189,8 @@ export function GameView({
             <p className="muted small-text">まだ投げた記録がありません。</p>
           )}
           {leg ? <ScoreSheet leg={leg} cricket={cricket} names={names} at={at} mark={focus && focus.leg === leg.index ? { side: focus.n01Side, round: focus.round } : null} /> : null}
+          {/* アレンジ評価: 終了した 01 の Leg を、全 Leg を読めたときだけ (途中の記録から確定評価を出さない)。 */}
+          {leg && !cricket && history.complete && leg.ended ? <LegReview key={leg.index} leg={leg} names={names} at={at} /> : null}
           {/* 進行中のゲーム: チャートはスコア表の直後。 */}
           {!finished ? chart : null}
         </div>

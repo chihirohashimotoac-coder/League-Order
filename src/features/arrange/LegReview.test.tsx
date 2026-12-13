@@ -1,0 +1,89 @@
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { act, cleanup, fireEvent, render, screen } from '@testing-library/react';
+import type * as EngineClient from './engineClient';
+import type { ThrowLeg } from '../matches/parse';
+import fixture from './legReview.fixture.json';
+
+const requestEngine = vi.fn();
+vi.mock('./engineClient', async (original) => ({ ...(await original<typeof EngineClient>()), requestEngine }));
+const { EngineError } = await import('./engineClient');
+const { LegReview } = await import('./LegReview');
+const { clearLegReviewsForTests } = await import('./useLegReview');
+const { saveArrangeReviewEnabled } = await import('./preference');
+
+const ENGINE = { appVersion: 'v1.8.0', commit: 'aa12f54abcdef', protocolVersion: 1 };
+const visits: [0 | 1, number, number, number, number?, boolean?][] = [
+  [0, 1, 180, 321], [1, 1, 100, 401], [0, 2, 140, 181], [1, 2, 0, 401], [0, 3, 60, 121], [1, 3, 140, 261], [0, 4, 81, 40], [1, 4, 100, 161], [0, 5, 40, 0, 1, true],
+];
+const LEG: ThrowLeg = {
+  index: 0, first: 0, ended: true, winner: 0, thrower: null, round: null, member: null, left: null, start: [501, 501], numbers: null, marks: null, points: null, bull: false, dartsTotal: null,
+  throws: visits.map(([side, round, score, left, darts, finish]) => ({ kind: '01', side, round, score, left, darts: darts ?? 3, finish: !!finish, member: null })),
+};
+
+const flush = async (): Promise<void> => {
+  await act(async () => {
+    for (let i = 0; i < 6; i += 1) await Promise.resolve();
+  });
+};
+const open = (): void => {
+  const details = screen.getByTestId('leg-review') as HTMLDetailsElement;
+  details.open = true;
+  fireEvent(details, new Event('toggle'));
+};
+
+beforeEach(() => {
+  localStorage.clear();
+  saveArrangeReviewEnabled(true);
+  clearLegReviewsForTests();
+  requestEngine.mockReset();
+});
+afterEach(cleanup);
+
+describe('アレンジ評価 (Leg 履歴)', () => {
+  it('asks the engine only when opened, then shows each visit from 350 or below and the engine version', async () => {
+    requestEngine.mockResolvedValue({ data: { rounds: fixture.results }, engine: ENGINE });
+    render(<LegReview leg={LEG} names={['青木', '加藤']} at={(side) => side} />);
+    expect(requestEngine).not.toHaveBeenCalled();
+    open();
+    await flush();
+    expect(requestEngine).toHaveBeenCalledTimes(1);
+    const [, , body] = requestEngine.mock.calls[0] as [string, string, { rules: unknown; rounds: unknown[] }];
+    expect(body.rules).toEqual({ out: 'double', bull: 'separate' });
+    expect(body.rounds).toEqual(fixture.rounds);
+    const text = screen.getByTestId('leg-review').textContent ?? '';
+    expect(text).toContain('R2 ・ 321 → 181');
+    expect(text).toContain('R5 ・ 40 → アガリ');
+    expect(text).toContain('チェックアウト機会');
+    expect(text).toContain('351 以上から始まったラウンド (1 件) は対象外です。');
+    expect(text).not.toContain('R1 ・ 501');
+    expect(text).not.toMatch(/判断ミス|GOOD DECISION|判断精度/u);
+    expect(screen.getByTestId('leg-review-engine').textContent).toContain('v1.8.0 (aa12f54)');
+  });
+
+  it('shows a failure with a retry, and the rest stays as it is', async () => {
+    requestEngine.mockRejectedValueOnce(new EngineError('TIMEOUT', '評価エンジンから応答がありませんでした。'));
+    render(<LegReview leg={LEG} names={['青木', '加藤']} at={(side) => side} />);
+    open();
+    await flush();
+    expect(screen.getByTestId('leg-review-error').textContent).toContain('評価できませんでした');
+    requestEngine.mockResolvedValue({ data: { rounds: fixture.results }, engine: ENGINE });
+    fireEvent.click(screen.getByRole('button', { name: '再試行' }));
+    await flush();
+    expect(screen.queryByTestId('leg-review-error')).toBeNull();
+    expect(screen.getByTestId('leg-review-engine')).toBeTruthy();
+  });
+
+  it('a malformed answer is not shown as an evaluation', async () => {
+    requestEngine.mockResolvedValue({ data: { rounds: fixture.results.slice(1) }, engine: ENGINE });
+    render(<LegReview leg={LEG} names={['青木', '加藤']} at={(side) => side} />);
+    open();
+    await flush();
+    expect(screen.getByTestId('leg-review-error').textContent).toContain('応答を読めません');
+  });
+
+  it('is hidden when turned off in the settings', () => {
+    saveArrangeReviewEnabled(false);
+    render(<LegReview leg={LEG} names={['青木', '加藤']} at={(side) => side} />);
+    expect(screen.queryByTestId('leg-review')).toBeNull();
+  });
+});

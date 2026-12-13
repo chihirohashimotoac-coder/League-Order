@@ -27,6 +27,7 @@ import {
   type UndoableAction,
   type UndoableState,
 } from './state/orderSession';
+import { useArrangeHistory } from './features/arrange/useArrangeHistory';
 import { BACK_TARGETS, PAGE_TITLES, TAB_FOR_PAGE, TABS, type Page } from './navigation';
 import { onUpdateAvailable } from './pwa';
 import { ConfirmDialog, EmptyState, STATE_META, StatusBadge, useOtherDialogOpen, useToast } from './components/ui';
@@ -55,6 +56,7 @@ import { readWatchLink, replaceWatchLink, useWatchLink } from './features/matche
 const AnalyticsEntry = lazy(() => import('./features/analytics/ui/AnalyticsEntry'));
 // MATCH RESULTS / LIVE MATCH: loaded only when opened, like analytics.
 const MatchesEntry = lazy(() => import('./features/matches/ui/MatchesEntry'));
+const ArrangePage = lazy(() => import('./features/arrange/ArrangePage'));
 
 /**
  * Application shell.
@@ -72,6 +74,7 @@ export function App(): React.JSX.Element {
   const toast = useToast();
   // A link to a card or a game (new tab, reload) opens 観戦 straight away.
   const [page, setPage] = useState<Page>(() => (readWatchLink() ? 'watch' : 'home'));
+  useArrangeHistory(page, setPage);
   const watchLink = useWatchLink();
   const [session, setSession] = useState<UndoableState | null>(null);
   const [diagnostics, setDiagnostics] = useState<Diagnostic[]>([]);
@@ -665,9 +668,9 @@ export function App(): React.JSX.Element {
     const viewerPage: Page = page === 'result' ? 'setup' : page === 'players' || page === 'formats' || page === 'pairs' || page === 'history' ? 'more' : page;
     const watching = viewerPage === 'watch' || viewerPage === 'live' || viewerPage === 'matches';
     const viewerTitle = watching ? (store.settings.watch?.title ?? PAGE_TITLES.watch) : viewerPage === 'home' ? 'ホーム' : PAGE_TITLES[viewerPage];
-    const viewerBack = viewerPage === 'settings' ? BACK_TARGETS.settings : undefined;
+    const viewerBack = viewerPage === 'settings' || viewerPage === 'arrange' ? BACK_TARGETS[viewerPage] : undefined;
     return (
-      <div className="app viewer-shell">
+      <div className={['app viewer-shell', viewerPage === 'arrange' ? 'is-arrange' : ''].filter(Boolean).join(' ')}>
         <header className="app-header">
           {viewerBack ? (
             <button type="button" className="btn icon ghost header-back" onClick={() => setPage(viewerBack)} aria-label="戻る">
@@ -686,7 +689,7 @@ export function App(): React.JSX.Element {
             チームを登録
           </button>
         </header>
-        <main className={['app-main', watching || viewerPage === 'analytics' || viewerPage === 'home' ? 'wide' : ''].filter(Boolean).join(' ')}>
+        <main className={['app-main', watching || viewerPage === 'analytics' || viewerPage === 'home' || viewerPage === 'arrange' ? 'wide' : ''].filter(Boolean).join(' ')}>
           {applyUpdate ? (
             <div className="notice info">
               <Icon name="refresh" size={18} />
@@ -711,6 +714,11 @@ export function App(): React.JSX.Element {
             {viewerPage === 'setup' ? <ViewerOrder onRegister={register} onNavigate={setPage} /> : null}
             {viewerPage === 'more' ? <MorePage onNavigate={setPage} onShowChangelog={() => setShowChangelog(true)} onRegister={register} /> : null}
             {viewerPage === 'settings' ? <SettingsPage /> : null}
+            {viewerPage === 'arrange' ? (
+              <Suspense fallback={<p className="small-text muted">読み込み中…</p>}>
+                <ArrangePage />
+              </Suspense>
+            ) : null}
           </div>
         </main>
         <TabBar active={TAB_FOR_PAGE[viewerPage] ?? viewerPage} onSelect={setPage} />
@@ -745,7 +753,7 @@ export function App(): React.JSX.Element {
 
   const hasActionBar =
     page === 'setup' || page === 'result' || page === 'players' || page === 'formats';
-  const wide = page === 'home' || page === 'setup' || page === 'result' || page === 'analytics' || page === 'matches' || page === 'live' || page === 'watch';
+  const wide = page === 'arrange' || page === 'home' || page === 'setup' || page === 'result' || page === 'analytics' || page === 'matches' || page === 'live' || page === 'watch';
   const backTarget = BACK_TARGETS[page];
   const activeTab = TAB_FOR_PAGE[page] ?? page;
   const teamName = store.activeTeam?.name ?? 'チーム未設定';
@@ -753,7 +761,7 @@ export function App(): React.JSX.Element {
   const stateMeta = STATE_META[lifecycle];
 
   return (
-    <div className="app">
+    <div className={['app', page === 'arrange' ? 'is-arrange' : ''].filter(Boolean).join(' ')}>
       <header className="app-header">
         {backTarget ? (
           <button
@@ -794,7 +802,7 @@ export function App(): React.JSX.Element {
           .filter(Boolean)
           .join(' ')}
       >
-        <Breadcrumbs page={page} onNavigate={setPage} />
+        {page === 'arrange' ? null : <Breadcrumbs page={page} onNavigate={setPage} />}
         {applyUpdate ? (
           <div className="notice info">
             <Icon name="refresh" size={18} />
@@ -899,6 +907,11 @@ export function App(): React.JSX.Element {
         ) : null}
         {page === 'settings' ? <SettingsPage /> : null}
         {page === 'more' ? <MorePage onNavigate={setPage} onShowChangelog={() => setShowChangelog(true)} /> : null}
+        {page === 'arrange' ? (
+          <Suspense fallback={<p className="small-text muted">読み込み中…</p>}>
+            <ArrangePage />
+          </Suspense>
+        ) : null}
         {page === 'analytics' ? (
           <Suspense fallback={<p className="small-text muted">読み込み中…</p>}>
             <AnalyticsEntry onNavigate={setPage} />

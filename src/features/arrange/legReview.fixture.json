@@ -1,0 +1,431 @@
+{
+  "rounds": [
+    {
+      "id": "0:0:1",
+      "start": 501,
+      "scored": 180,
+      "left": 321,
+      "darts": 3,
+      "finished": false
+    },
+    {
+      "id": "0:0:2",
+      "start": 321,
+      "scored": 140,
+      "left": 181,
+      "darts": 3,
+      "finished": false
+    },
+    {
+      "id": "0:0:3",
+      "start": 181,
+      "scored": 60,
+      "left": 121,
+      "darts": 3,
+      "finished": false
+    },
+    {
+      "id": "0:0:4",
+      "start": 121,
+      "scored": 81,
+      "left": 40,
+      "darts": 3,
+      "finished": false
+    },
+    {
+      "id": "0:0:5",
+      "start": 40,
+      "scored": 40,
+      "left": 0,
+      "darts": 1,
+      "finished": true
+    },
+    {
+      "id": "0:1:1",
+      "start": 501,
+      "scored": 100,
+      "left": 401,
+      "darts": 3,
+      "finished": false
+    },
+    {
+      "id": "0:1:2",
+      "start": 401,
+      "scored": 0,
+      "left": 401,
+      "darts": 3,
+      "finished": false
+    },
+    {
+      "id": "0:1:3",
+      "start": 401,
+      "scored": 140,
+      "left": 261,
+      "darts": 3,
+      "finished": false
+    },
+    {
+      "id": "0:1:4",
+      "start": 261,
+      "scored": 100,
+      "left": 161,
+      "darts": 3,
+      "finished": false
+    }
+  ],
+  "results": [
+    {
+      "id": "0:0:1",
+      "status": "not-evaluated",
+      "reason": "OUT_OF_RANGE",
+      "noteJa": "351 以上からのラウンドは、アレンジ評価の対象外です（このアプリの SETUP は 350 まで）。",
+      "start": {
+        "left": 501,
+        "phase": "above-range",
+        "checkoutChance": false,
+        "minDarts": null,
+        "recommended": null
+      },
+      "outcome": null,
+      "alternatives": [],
+      "improvementJa": null
+    },
+    {
+      "id": "0:0:2",
+      "status": "evaluated",
+      "reason": null,
+      "noteJa": null,
+      "start": {
+        "left": 321,
+        "phase": "setup",
+        "checkoutChance": false,
+        "minDarts": null,
+        "recommended": {
+          "kind": "setup",
+          "routeText": "T20 → T20 → T20",
+          "leave": 141,
+          "gradeLabel": "最上位の候補"
+        }
+      },
+      "outcome": {
+        "finished": false,
+        "left": 181,
+        "tenpai": false,
+        "bogey": false,
+        "tier": "out-of-range",
+        "tierJa": "170 超え・次のラウンドでは上がれない",
+        "profile": null,
+        "profileJa": null,
+        "standardRoute": null,
+        "reasons": [
+          {
+            "label": "170超え",
+            "summary": "181 残りは 170 を超えており、次ラウンドでは上がれません。",
+            "polarity": "negative"
+          }
+        ]
+      },
+      "alternatives": [
+        {
+          "routeText": "T20 → T20 → T20",
+          "leave": 141,
+          "tier": "playable",
+          "tierJa": "テンパイ",
+          "tenpai": true,
+          "gradeLabel": "最上位の候補"
+        },
+        {
+          "routeText": "T20 → T20 → T19",
+          "leave": 144,
+          "tier": "playable",
+          "tierJa": "テンパイ",
+          "tenpai": true,
+          "gradeLabel": "非常に良い代替"
+        },
+        {
+          "routeText": "T20 → T20 → T18",
+          "leave": 147,
+          "tier": "playable",
+          "tierJa": "テンパイ",
+          "tenpai": true,
+          "gradeLabel": "非常に良い代替"
+        }
+      ],
+      "improvementJa": "開始時の 321 からは、次のラウンドに 3 本で上がれる残し（テンパイ）を作る得点も届く範囲でした。この記録では 181 が残っています。記録に狙いが無いため、判断によるものか着弾によるものかは区別できません。"
+    },
+    {
+      "id": "0:0:3",
+      "status": "evaluated",
+      "reason": null,
+      "noteJa": null,
+      "start": {
+        "left": 181,
+        "phase": "setup",
+        "checkoutChance": false,
+        "minDarts": null,
+        "recommended": {
+          "kind": "setup",
+          "routeText": "T20 → T20 → S19",
+          "leave": 42,
+          "gradeLabel": "最上位の候補"
+        }
+      },
+      "outcome": {
+        "finished": false,
+        "left": 121,
+        "tenpai": true,
+        "bogey": false,
+        "tier": "playable",
+        "tierJa": "テンパイ",
+        "profile": "THREE_DART",
+        "profileJa": "次の3本で上がれる",
+        "standardRoute": "T20 → S11 → D-BULL",
+        "reasons": [
+          {
+            "label": "テンパイ",
+            "summary": "次ラウンドに 121 を残し、3 本でのチェックアウトが可能です。",
+            "polarity": "positive"
+          },
+          {
+            "label": "上がりに D-BULL が要る",
+            "summary": "121 残りは基準ルートが D-BULL を要求します。",
+            "polarity": "negative"
+          }
+        ]
+      },
+      "alternatives": [
+        {
+          "routeText": "T20 → T20 → S19",
+          "leave": 42,
+          "tier": "good",
+          "tierJa": "テンパイ（2 本でも上がれる）",
+          "tenpai": true,
+          "gradeLabel": "最上位の候補"
+        },
+        {
+          "routeText": "T20 → T20 → S18",
+          "leave": 43,
+          "tier": "good",
+          "tierJa": "テンパイ（2 本でも上がれる）",
+          "tenpai": true,
+          "gradeLabel": "非常に良い代替"
+        },
+        {
+          "routeText": "T20 → T20 → S17",
+          "leave": 44,
+          "tier": "good",
+          "tierJa": "テンパイ（2 本でも上がれる）",
+          "tenpai": true,
+          "gradeLabel": "非常に良い代替"
+        }
+      ],
+      "improvementJa": null
+    },
+    {
+      "id": "0:0:4",
+      "status": "evaluated",
+      "reason": null,
+      "noteJa": null,
+      "start": {
+        "left": 121,
+        "phase": "checkout",
+        "checkoutChance": true,
+        "minDarts": 3,
+        "recommended": {
+          "kind": "checkout",
+          "routeText": "T20 → S11 → D-BULL",
+          "leave": null,
+          "gradeLabel": "基準ルート"
+        }
+      },
+      "outcome": {
+        "finished": false,
+        "left": 40,
+        "tenpai": true,
+        "bogey": false,
+        "tier": "good",
+        "tierJa": "テンパイ（2 本でも上がれる）",
+        "profile": "DIRECT_DOUBLE",
+        "profileJa": "次の1本目からダブルを狙える",
+        "standardRoute": "D20",
+        "reasons": [
+          {
+            "label": "テンパイ",
+            "summary": "次ラウンドに 40 を残し、3 本でのチェックアウトが可能です。",
+            "polarity": "positive"
+          },
+          {
+            "label": "2本でも上がれる",
+            "summary": "40 残りは 2 本でも上がれます。",
+            "polarity": "positive"
+          },
+          {
+            "label": "良いダブルで終われる",
+            "summary": "40 残りは扱いやすいダブルで終われます。",
+            "polarity": "positive"
+          }
+        ]
+      },
+      "alternatives": [],
+      "improvementJa": null
+    },
+    {
+      "id": "0:0:5",
+      "status": "evaluated",
+      "reason": null,
+      "noteJa": null,
+      "start": {
+        "left": 40,
+        "phase": "checkout",
+        "checkoutChance": true,
+        "minDarts": 1,
+        "recommended": {
+          "kind": "checkout",
+          "routeText": "D20",
+          "leave": null,
+          "gradeLabel": "基準ルート"
+        }
+      },
+      "outcome": {
+        "finished": true,
+        "left": 0,
+        "tenpai": null,
+        "bogey": false,
+        "tier": null,
+        "tierJa": null,
+        "profile": null,
+        "profileJa": null,
+        "standardRoute": null,
+        "reasons": []
+      },
+      "alternatives": [],
+      "improvementJa": null
+    },
+    {
+      "id": "0:1:1",
+      "status": "not-evaluated",
+      "reason": "OUT_OF_RANGE",
+      "noteJa": "351 以上からのラウンドは、アレンジ評価の対象外です（このアプリの SETUP は 350 まで）。",
+      "start": {
+        "left": 501,
+        "phase": "above-range",
+        "checkoutChance": false,
+        "minDarts": null,
+        "recommended": null
+      },
+      "outcome": null,
+      "alternatives": [],
+      "improvementJa": null
+    },
+    {
+      "id": "0:1:2",
+      "status": "not-evaluated",
+      "reason": "OUT_OF_RANGE",
+      "noteJa": "351 以上からのラウンドは、アレンジ評価の対象外です（このアプリの SETUP は 350 まで）。",
+      "start": {
+        "left": 401,
+        "phase": "above-range",
+        "checkoutChance": false,
+        "minDarts": null,
+        "recommended": null
+      },
+      "outcome": null,
+      "alternatives": [],
+      "improvementJa": null
+    },
+    {
+      "id": "0:1:3",
+      "status": "not-evaluated",
+      "reason": "OUT_OF_RANGE",
+      "noteJa": "351 以上からのラウンドは、アレンジ評価の対象外です（このアプリの SETUP は 350 まで）。",
+      "start": {
+        "left": 401,
+        "phase": "above-range",
+        "checkoutChance": false,
+        "minDarts": null,
+        "recommended": null
+      },
+      "outcome": null,
+      "alternatives": [],
+      "improvementJa": null
+    },
+    {
+      "id": "0:1:4",
+      "status": "evaluated",
+      "reason": null,
+      "noteJa": null,
+      "start": {
+        "left": 261,
+        "phase": "setup",
+        "checkoutChance": false,
+        "minDarts": null,
+        "recommended": {
+          "kind": "setup",
+          "routeText": "T20 → T20 → T20",
+          "leave": 81,
+          "gradeLabel": "最上位の候補"
+        }
+      },
+      "outcome": {
+        "finished": false,
+        "left": 161,
+        "tenpai": true,
+        "bogey": false,
+        "tier": "premium",
+        "tierJa": "テンパイ（狙って作りたい残り）",
+        "profile": "THREE_DART",
+        "profileJa": "次の3本で上がれる",
+        "standardRoute": "T20 → T17 → D-BULL",
+        "reasons": [
+          {
+            "label": "テンパイ",
+            "summary": "次ラウンドに 161 を残し、3 本でのチェックアウトが可能です。",
+            "polarity": "positive"
+          },
+          {
+            "label": "重要な好残り",
+            "summary": "161 は狙って作りたい残りです。",
+            "polarity": "positive"
+          },
+          {
+            "label": "0・1・4・7",
+            "summary": "161 は下一桁が 0 / 1 / 4 / 7 です。",
+            "polarity": "positive"
+          },
+          {
+            "label": "上がりに D-BULL が要る",
+            "summary": "161 残りは基準ルートが D-BULL を要求します。",
+            "polarity": "negative"
+          }
+        ]
+      },
+      "alternatives": [
+        {
+          "routeText": "T20 → T20 → T20",
+          "leave": 81,
+          "tier": "good",
+          "tierJa": "テンパイ（2 本でも上がれる）",
+          "tenpai": true,
+          "gradeLabel": "最上位の候補"
+        },
+        {
+          "routeText": "T20 → T20 → T19",
+          "leave": 84,
+          "tier": "good",
+          "tierJa": "テンパイ（2 本でも上がれる）",
+          "tenpai": true,
+          "gradeLabel": "非常に良い代替"
+        },
+        {
+          "routeText": "T20 → T20 → T18",
+          "leave": 87,
+          "tier": "good",
+          "tierJa": "テンパイ（2 本でも上がれる）",
+          "tenpai": true,
+          "gradeLabel": "非常に良い代替"
+        }
+      ],
+      "improvementJa": null
+    }
+  ]
+}

@@ -11,6 +11,7 @@ import { BarChart } from '../components/motion';
 import { ChangelogSheet } from '../components/ChangelogSheet';
 import { THEMES, useTheme, type ThemeId } from '../components/theme';
 import { saveHarimaruEnabled, useHarimaruEnabled } from '../features/harimaru/preference';
+import { saveArrangeReviewEnabled, useArrangeReviewEnabled } from '../features/arrange/preference';
 
 // The opponent term is not a custom weight: it only means something with opponent data,
 // which the opponent-optimised preset brings along.
@@ -47,6 +48,7 @@ export function SettingsPage(): React.JSX.Element {
   const settings = store.settings;
   const [theme, setTheme] = useTheme();
   const harimaru = useHarimaruEnabled();
+  const arrangeReview = useArrangeReviewEnabled();
   const n01 = settings.n01 ?? DEFAULT_N01_SETTINGS;
 
   const update = (change: Partial<AppSettings>): void => store.saveSettings({ ...settings, ...change });
@@ -154,6 +156,31 @@ export function SettingsPage(): React.JSX.Element {
         </label>
         <p className="tiny muted" style={{ marginBottom: 0 }}>
           ホーム画面のカードの余白を、小さなキャラクターが歩いたり眠ったりします。見た目だけの設定で、オーダー・データ・共有画像には影響せず、バックアップにも含まれません。端末の「視差効果を減らす／動きを減らす」設定がオンのときは表示しません。
+        </p>
+      </Accordion>
+
+      <Accordion
+        group="settings"
+        kicker="ARRANGE"
+        icon="target"
+        title="アレンジ評価"
+        note={`${arrangeReview ? '表示する' : '表示しない'} ・ この端末だけに保存`}
+      >
+        <label className="check-row">
+          <input
+            type="checkbox"
+            checked={arrangeReview}
+            onChange={(event) => {
+              if (!saveArrangeReviewEnabled(event.target.checked)) {
+                toast.show('この端末に保存できませんでした。再読み込みすると元の設定に戻ります。', 'error');
+              }
+            }}
+            data-testid="arrange-review-toggle"
+          />
+          <span className="small-text">試合の Leg 履歴にアレンジ評価を表示する</span>
+        </label>
+        <p className="tiny muted" style={{ marginBottom: 0 }}>
+          終了した 01 の Leg で、各ラウンドの残し方と結果を 01 Arrangement Support が評価します (開いたときだけ)。League Order の試合はすべて Double Out・セパレートブルとして評価します。記録に狙いは無いため、判断の良し悪しは評価しません。オーダー・データには影響せず、バックアップにも含まれません。
         </p>
       </Accordion>
 

@@ -67,6 +67,15 @@ export function ViewerHome({ onRegister, onNavigate }: ViewerActions): React.JSX
           観戦を開く
         </button>
       </Card>
+      <Card kicker="PRACTICE" title="アレンジ練習">
+        <p className="small-text" style={{ marginTop: 0 }}>
+          01 Arrangement Support で、アレンジ・残し方を練習できます。
+        </p>
+        <button type="button" className="btn" onClick={() => onNavigate('arrange')} data-testid="viewer-arrange">
+          <Icon name="target" size={18} />
+          アレンジ練習を開く
+        </button>
+      </Card>
       <Card kicker="TEAM" title="チームを登録すると">
         <ul className="plain-list small-text" style={{ marginBottom: 12 }}>
           <li>オーダーの作成・保存・確定</li>

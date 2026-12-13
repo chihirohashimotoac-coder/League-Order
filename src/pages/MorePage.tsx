@@ -34,6 +34,7 @@ export function MorePage({
     {
       title: 'アプリ',
       entries: [
+        { key: 'arrange', icon: 'target', title: 'アレンジ練習', meta: '01 Arrangement Support ・ アレンジ・残し方の練習', onSelect: () => onNavigate('arrange') },
         { key: 'settings', icon: 'settings', title: '設定 / バックアップ', meta: '重み調整・JSON 入出力', onSelect: () => onNavigate('settings') },
         { key: 'changelog', icon: 'info', title: '更新履歴', meta: `v${__APP_VERSION__} ・ アプリの変更点`, onSelect: onShowChangelog },
       ],

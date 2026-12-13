@@ -15,6 +15,7 @@ export const PAGES = [
   'live',
   'watch',
   'more',
+  'arrange',
 ] as const;
 
 export type Page = (typeof PAGES)[number];
@@ -38,6 +39,7 @@ export const PAGE_TITLES: Record<Page, string> = {
   live: '観戦',
   watch: '観戦',
   more: 'その他',
+  arrange: 'アレンジ練習',
 };
 
 /**
@@ -63,6 +65,7 @@ export const TAB_FOR_PAGE: Partial<Record<Page, Page>> = {
   pairs: 'more',
   history: 'more',
   settings: 'more',
+  arrange: 'more',
 };
 
 /** Pages reached from another screen rather than from the tab bar. */
@@ -72,6 +75,7 @@ export const BACK_TARGETS: Partial<Record<Page, Page>> = {
   pairs: 'more',
   history: 'more',
   settings: 'more',
+  arrange: 'more',
   result: 'setup',
 };
 
@@ -147,6 +151,9 @@ export const MENU_GROUPS: { title: string; kicker: string; entries: MenuEntry[] 
   {
     title: 'アプリ',
     kicker: 'APP',
-    entries: [{ page: 'settings', label: '設定 / バックアップ', icon: 'settings', note: '重み・JSON 入出力' }],
+    entries: [
+      { page: 'arrange', label: 'アレンジ練習', icon: 'target', note: '01 Arrangement Support' },
+      { page: 'settings', label: '設定 / バックアップ', icon: 'settings', note: '重み・JSON 入出力' },
+    ],
   },
 ];

@@ -108,6 +108,13 @@ export function HomePage({
       onSelect: () => onNavigate('history'),
     },
     {
+      key: 'arrange',
+      icon: 'target',
+      title: 'アレンジ練習',
+      meta: '01 Arrangement Support',
+      onSelect: () => onNavigate('arrange'),
+    },
+    {
       key: 'settings',
       icon: 'settings',
       title: '設定 / バックアップ',
