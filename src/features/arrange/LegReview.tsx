@@ -114,7 +114,6 @@ function RuleStatus({ verdict, context }: { verdict: RuleVerdict; context: GameR
           </button>
         ) : null}
       </p>
-      {verdict.kind === 'unknown' && verdict.reason === 'PARTIAL' ? <p className="tiny muted" style={{ margin: '4px 0 0' }}>{verdict.note}</p> : null}
       {verdict.scope && !picker ? <p className="tiny muted" style={{ margin: '4px 0 0' }}>適用範囲: {verdict.scope.label}</p> : null}
       {picker ?? (verdict.kind === 'unknown' ? <p className="tiny muted">この試合はルールを指定できません。</p> : null)}
     </div>
@@ -164,11 +163,11 @@ function RulePicker({
       <legend className="tiny">{fixedOut || fixedBull ? '公式文書に無い項目を指定' : 'この試合のルールを指定'}</legend>
       <label>
         <span>上がり方</span>
-        {fixedOut ? <span data-testid="rule-out-fixed">{OUT_LABELS[fixedOut]} (公式)</span> : select('rule-out', OUT_LABELS, out, (next) => save(next, bull, share))}
+        {fixedOut ? <strong data-testid="rule-out-fixed">{OUT_LABELS[fixedOut]} (公式)</strong> : select('rule-out', OUT_LABELS, out, (next) => save(next, bull, share))}
       </label>
       <label>
         <span>ブル</span>
-        {fixedBull ? <span data-testid="rule-bull-fixed">{BULL_LABELS[fixedBull]} (公式)</span> : select('rule-bull', BULL_LABELS, bull, (next) => save(out, next, share))}
+        {fixedBull ? <strong data-testid="rule-bull-fixed">{BULL_LABELS[fixedBull]} (公式)</strong> : select('rule-bull', BULL_LABELS, bull, (next) => save(out, next, share))}
       </label>
       {scopes.shared ? (
         <label className="rule-share">

@@ -90,7 +90,7 @@ describe('アレンジ評価 (Leg 履歴)', () => {
     expect(screen.getByTestId('leg-review').textContent).toMatch(/評価対象外 \(ルール未確認\)/u);
     open();
     expect(screen.getByTestId('rule-official-part').textContent).toMatch(/公式ルール確認済み.*ダブルアウト.*TDOリーグ競技規則/u);
-    expect(screen.getByTestId('rule-status').textContent).toMatch(/ブルの得点.*明記がありません/u);
+    expect(screen.getByTestId('leg-review-rules').textContent).toMatch(/ブルの得点.*明記がありません/u);
     expect(screen.getByTestId('rule-out-fixed').textContent).toContain('ダブルアウト (公式)');
     expect(screen.queryByTestId('rule-out')).toBeNull();
     expect((screen.getByTestId('rule-bull') as HTMLSelectElement).value).toBe('');
