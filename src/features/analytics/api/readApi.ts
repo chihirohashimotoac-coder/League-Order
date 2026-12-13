@@ -35,6 +35,8 @@ export const ANALYTICS_OPERATIONS = [
   'tournament/list',
   // 観戦の n01リーグ一覧 (features/matches/browse.ts): 公開の一覧 API の GET。
   'league/list',
+  // アレンジ評価のルール (features/arrange/matchRules.ts): JDO 大会の印 (`jdo`) を読むだけの公開 GET。
+  'league/get',
 ] as const;
 
 export type AnalyticsOperation = (typeof ANALYTICS_OPERATIONS)[number];

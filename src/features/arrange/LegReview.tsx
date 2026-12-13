@@ -8,12 +8,14 @@ import {
   BULL_LABELS,
   OUT_LABELS,
   evaluationGate,
+  isUnsaved,
   resolveRules,
   ruleScopes,
   saveUserRules,
   useStoredRules,
   type BullRule,
   type GameRuleContext,
+  type OfficialGame,
   type OfficialRuleSource,
   type OutRule,
   type RuleScope,
@@ -31,25 +33,36 @@ function blockedNote(verdict: RuleVerdict): string {
 
 /** Which items came from the rulebook and which from the user, for the panel's notes. */
 function basisText(verdict: RuleVerdict): string {
-  if (verdict.kind === 'official') return '公式ルール';
+  if (verdict.kind === 'official') return verdict.source.basis === 'owner' ? '公式ルール (オーナー確認)' : '公式ルール';
   if (verdict.kind !== 'user' || !verdict.official) return '利用者による指定';
   const of = (official: boolean): string => (official ? '公式ルール' : '利用者による指定');
   return `上がり方: ${of(verdict.official.source.out !== null)} / ブル: ${of(verdict.official.source.bull !== null)}`;
 }
 
 function SourceLine({ source }: { source: OfficialRuleSource }): React.JSX.Element {
+  const links = source.documents.map((doc) => (
+    <a key={doc.url} href={doc.url} target="_blank" rel="noreferrer noopener" style={{ marginRight: 6 }}>
+      {doc.title}
+    </a>
+  ));
   return (
-    <p className="tiny muted" style={{ margin: '4px 0 0' }}>
-      出典: {source.organization}{' '}
-      {source.documents.map((doc) => (
-        <a key={doc.url} href={doc.url} target="_blank" rel="noreferrer noopener" style={{ marginRight: 6 }}>
-          {doc.title}
-        </a>
-      ))}
-      (確認日 {source.checkedOn})
+    <p className="tiny muted" style={{ margin: '4px 0 0' }} data-testid="rule-source">
+      {source.basis === 'owner' ? (
+        <>
+          根拠: {source.organization} のルールとしてオーナーが確認 (確認日 {source.checkedOn})
+          {links.length ? <> ・ 入り方の出典: {links}</> : null}
+        </>
+      ) : (
+        <>
+          出典: {source.organization} {links}(確認日 {source.checkedOn})
+        </>
+      )}
     </p>
   );
 }
+
+/** The game format and in rule the source names, when it names this game's. */
+const gameText = (game: OfficialGame | null): string => (game ? ` ・ ${game.label} (${game.in === 'double' ? 'ダブルイン' : 'ストレートイン'})` : '');
 
 const rulesText = (out: OutRule | null, bull: BullRule | null): string => [out ? OUT_LABELS[out] : null, bull ? BULL_LABELS[bull] : null].filter(Boolean).join('・');
 
@@ -65,8 +78,9 @@ function RuleStatus({ verdict, context }: { verdict: RuleVerdict; context: GameR
     return (
       <div className="rule-status" data-testid="rule-status" data-kind={verdict.kind === 'official' ? 'official' : 'unsupported'}>
         <p style={{ margin: 0 }}>
-          <span className="badge small">{verdict.kind === 'official' ? '公式ルール確認済み' : '01AS 非対応のルール (公式)'}</span> {rulesText(source.out, source.bull)}
-          {verdict.kind === 'official' ? ` ・ ${verdict.game.label}` : ''}
+          <span className="badge small">{verdict.kind === 'official' ? (source.basis === 'owner' ? '公式ルール確認済み (オーナー確認)' : '公式ルール確認済み') : '01AS 非対応のルール (公式)'}</span>{' '}
+          {rulesText(source.out, source.bull)}
+          {verdict.kind === 'official' ? gameText(verdict.game) : ''}
         </p>
         <SourceLine source={source} />
       </div>
@@ -94,8 +108,11 @@ function RuleStatus({ verdict, context }: { verdict: RuleVerdict; context: GameR
       {official ? (
         <div data-testid="rule-official-part">
           <p style={{ margin: 0 }}>
-            <span className="badge small">公式ルール確認済み</span> {rulesText(official.source.out, official.source.bull)} ・ {official.game.label}
-            {official.game.in === 'double' ? ' (ダブルイン)' : ''}
+            <span className="badge small">
+              公式で確認済み: {[official.source.out ? '上がり方' : null, official.source.bull ? 'ブル' : null, official.game ? '入り方' : null].filter(Boolean).join('・')}
+            </span>{' '}
+            {rulesText(official.source.out, official.source.bull)}
+            {gameText(official.game)}
           </p>
           <SourceLine source={official.source} />
         </div>
@@ -116,6 +133,11 @@ function RuleStatus({ verdict, context }: { verdict: RuleVerdict; context: GameR
       </p>
       {verdict.scope && !picker ? <p className="tiny muted" style={{ margin: '4px 0 0' }}>適用範囲: {verdict.scope.label}</p> : null}
       {picker ?? (verdict.kind === 'unknown' ? <p className="tiny muted">この試合はルールを指定できません。</p> : null)}
+      {[scopes.match, scopes.shared].some((scope) => scope && isUnsaved(scope.key)) ? (
+        <p role="alert" className="tiny" style={{ margin: '4px 0 0' }} data-testid="rule-save-failed">
+          この端末に保存できませんでした。このタブを閉じると (再読み込みすると)、この指定は消えます。
+        </p>
+      ) : null}
     </div>
   );
 }
@@ -137,16 +159,17 @@ function RulePicker({
   fixedOut: OutRule | null;
   fixedBull: BullRule | null;
 }): React.JSX.Element {
-  // Shared only when the user says so: by default a choice is for this game alone.
-  const [share, setShare] = useState(current !== null && current.key === scopes.shared?.key);
-  const [failed, setFailed] = useState(false);
+  // Shared only when the user says so: by default a choice is for this game alone. A stored choice
+  // says where it is (another tab may move it); the box only remembers the wish before anything is chosen.
+  const [draftShare, setDraftShare] = useState(false);
+  const share = current ? current.key === scopes.shared?.key : draftShare;
   const target = share && scopes.shared ? scopes.shared : scopes.match!;
   const save = (nextOut: OutRule | null, nextBull: BullRule | null, toShared: boolean): void => {
     const to = toShared && scopes.shared ? scopes.shared : scopes.match!;
     const cleared = nextOut === null && nextBull === null;
     const changes: [string, { out: OutRule | null; bull: BullRule | null } | null][] = [[cleared ? (current?.key ?? to.key) : to.key, cleared ? null : { out: nextOut, bull: nextBull }]];
     if (!cleared && current && current.key !== to.key) changes.push([current.key, null]);
-    setFailed(!saveUserRules(changes));
+    saveUserRules(changes);
   };
   const select = <T extends string>(id: string, labels: Record<T, string>, value: T | null, onChange: (next: T | null) => void): React.JSX.Element => (
     <select value={value ?? ''} onChange={(event) => onChange((event.target.value || null) as T | null)} data-testid={id}>
@@ -175,8 +198,9 @@ function RulePicker({
             type="checkbox"
             checked={share}
             onChange={(event) => {
-              setShare(event.target.checked);
-              if (out !== null || bull !== null) save(out, bull, event.target.checked);
+              setDraftShare(event.target.checked);
+              // Moving a choice is the only way a shared one is removed: on this explicit untick.
+              if (current) save(out, bull, event.target.checked);
             }}
             data-testid="rule-share"
           />
@@ -186,11 +210,6 @@ function RulePicker({
       <p className="tiny muted" style={{ margin: 0 }} data-testid="rule-scope">
         適用範囲: {target.label}。ほかのシーズン・形式には引き継ぎません。この端末にだけ保存し、公式ルールの確認としては扱いません。評価できるのはダブルアウト・セパレートブルだけです。
       </p>
-      {failed ? (
-        <p role="alert" className="tiny" style={{ margin: 0 }} data-testid="rule-save-failed">
-          この端末に保存できませんでした。このタブを閉じると、この指定は消えます。
-        </p>
-      ) : null}
       {out !== null || bull !== null ? (
         <button type="button" className="btn small" onClick={() => save(null, null, share)} data-testid="rule-clear">
           指定を解除

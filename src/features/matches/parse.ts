@@ -150,6 +150,14 @@ export function teamDivision(season: Pick<SeasonDocument, 'divisions'>, teamId: 
   return season.divisions?.find((division) => division.teamIds.includes(teamId))?.index ?? null;
 }
 
+/** `league/get`: whether n01 marks the league as a JDO event (`league.jdo`, the season year). */
+export function parseLeagueJdo(raw: unknown): boolean {
+  const body = ok('league/get', raw);
+  if (!isRec(body.league)) throw new MatchSchemaError('league/get', 'league/get: リーグ (league) がありません。');
+  const jdo = body.league.jdo;
+  return typeof jdo === 'number' && Number.isInteger(jdo) && jdo > 0;
+}
+
 export function parseSeasonDocument(raw: unknown, tournamentId: string): SeasonDocument {
   const body = ok('tournament/get', raw);
   const t = isRec(body.tournament) ? body.tournament : null;

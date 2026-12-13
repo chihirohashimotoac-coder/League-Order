@@ -7,7 +7,7 @@ import type { AnalyticsOperation, AnalyticsTransport } from '../analytics/api/re
 import { parseStandings } from '../analytics/api/parse';
 import type { OfficialStandingGroup } from '../analytics/types';
 import type { CardOrder, Fixture, GameDetail, GameRow, LiveResponse, SeasonDocument, ThrowsResponse } from './parse';
-import { MatchSchemaError, parseFixtures, parseGameDetail, parseGameRows, parseLive, parseOrders, parseSeasonDocument, parseThrows } from './parse';
+import { MatchSchemaError, parseFixtures, parseLeagueJdo, parseGameDetail, parseGameRows, parseLive, parseOrders, parseSeasonDocument, parseThrows } from './parse';
 import { parsePlayerStats, parseTeamStats } from '../analytics/api/parse';
 import { parseRoster } from '../../integrations/n01/validation';
 import type { N01RosterPlayer } from '../../integrations/n01/types';
@@ -248,6 +248,14 @@ export class MatchesApi {
 
   seasons(leagueId: string): Promise<N01LeagueTournaments> {
     return this.read('league/tournament/list', this.memoised('league/tournament/list', { lgid: leagueId }), (raw) => parseLeagueTournaments(raw, leagueId));
+  }
+
+  /**
+   * Whether n01 marks the league as a JDO event (`league/get` → `league.jdo`, the season year): the
+   * rules of アレンジ評価 (matchRules) are never read from a title. Read once per league (memoised).
+   */
+  leagueIsJdo(leagueId: string): Promise<boolean> {
+    return this.read('league/get', this.memoised('league/get', { lgid: leagueId }), parseLeagueJdo);
   }
 
   season(tournamentId: string): Promise<SeasonDocument> {

@@ -3,7 +3,10 @@ import { describeN01Error } from '../../../integrations/n01/client';
 import type { MatchesApi } from '../api';
 import type { MatchesApiFactory } from '../environment';
 import type { GameRow, LiveState } from '../parse';
-import { gameRowOfLive } from '../parse';
+import { gameRowOfLive, parseLeagueTmid } from '../parse';
+import type { SeasonDocument } from '../parse';
+import { useArrangeReviewEnabled } from '../../arrange/preference';
+import { OFFICIAL_RULES, seasonRuleContext, type GameRuleContext } from '../../arrange/matchRules';
 import { LivePoller } from '../livePoller';
 import type { LiveStatus, LiveTarget } from '../livePoller';
 import { matchSetsView } from '../matchSets';
@@ -170,12 +173,42 @@ function useFollowedMatch(mid: string, factory: MatchesApiFactory): Followed {
   return { api, row, rowError, live, status, sets, setsError, setsLoading: archive.loading || liveList.loading, retrySets };
 }
 
+/**
+ * A game of an n01 competition opened on its own (注目選手の試合, a JDO tournament, ...) gets the
+ * rules context its card would give: the competition (memoised `tournament/get`), for a league card
+ * its division and game slot, and for a league no fixed rule names, n01's JDO mark (`league/get`).
+ * Read only while アレンジ評価 is on. Until read, or when it cannot be, the game has none (未確認).
+ */
+export function useLeagueRules(api: MatchesApi, row: GameRow | null): Omit<GameRuleContext, 'mid'> | null {
+  const enabled = useArrangeReviewEnabled();
+  const tmid = row?.tmid ?? null;
+  const tdid = tmid ? (/^(t_[A-Za-z0-9]+_\d+)_/u.exec(tmid)?.[1] ?? null) : null;
+  const division = tdid ? (parseLeagueTmid(tmid, tdid)?.divisionIndex ?? null) : null;
+  const [read, setRead] = useState<{ tdid: string; doc: SeasonDocument; jdo: boolean | null } | null>(null);
+  useEffect(() => {
+    if (!enabled || !tdid) return;
+    let live = true;
+    void (async () => {
+      const doc = await api.season(tdid);
+      const named = OFFICIAL_RULES.some((source) => source.leagueId !== null && source.leagueId === doc.leagueId);
+      const jdo = doc.leagueId && !named ? await api.leagueIsJdo(doc.leagueId).catch(() => null) : null;
+      if (live) setRead({ tdid, doc, jdo });
+    })().catch(() => undefined);
+    return () => {
+      live = false;
+    };
+  }, [api, enabled, tdid]);
+  if (!row || !tdid || read?.tdid !== tdid) return null;
+  return { ...seasonRuleContext(read.doc, division !== null ? row.schid : null, division), jdoEvent: read.jdo };
+}
+
 const legsText = (set: MatchSet): string => (set.legs ? `${set.legs[0]} - ${set.legs[1]}` : '— - —');
 
 
 function Inner({ initialMid, requestedMid, factory, onBack, onShown, knownMids, backLabel, shareUrl, extra }: { initialMid: string; requestedMid: string; factory: MatchesApiFactory; onBack: () => void; onShown: (mid: string) => void; knownMids: React.MutableRefObject<Set<string>>; backLabel: string; shareUrl?: (mid: string) => string; extra?: React.ReactNode }): React.JSX.Element {
   const followed = useFollowedMatch(initialMid, factory);
   const { api, row, rowError, live, status, sets, setsError, setsLoading, retrySets } = followed;
+  const leagueRules = useLeagueRules(api, row);
   /**
    * The set chosen by the viewer; `null` = the live set (followed as the match moves on);
    * `undefined` until the first live state says whether the page was opened on the set in play.
@@ -344,7 +377,17 @@ function Inner({ initialMid, requestedMid, factory, onBack, onShown, knownMids, 
         {liveOn && live ? (
           <LiveSheet key={live.mid} api={api} live={live} harimaruSource={harimaruSource} title={scid && shown ? shown.label : undefined} status={{ ...statusLine, updated }} />
         ) : (
-          <GameView key={shownMid} api={api} mid={shownMid} cricket={shown?.cricket ?? row.matchType === 'cricket'} finished={shown?.finished ?? row.finished} names={names} flip={false} openPlayedLeg />
+          <GameView
+            key={shownMid}
+            api={api}
+            mid={shownMid}
+            cricket={shown?.cricket ?? row.matchType === 'cricket'}
+            finished={shown?.finished ?? row.finished}
+            names={names}
+            flip={false}
+            openPlayedLeg
+            rules={shownMid === row.mid ? leagueRules : null}
+          />
         )}
       </section>
       {extra}
