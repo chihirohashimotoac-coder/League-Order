@@ -118,3 +118,34 @@ describe('ZeroOneGrid (n01 score sheet)', () => {
     expect(container.querySelector('td.sc.t140')?.textContent).toBe('5M +40');
   });
 });
+
+describe('round numbers a record should not have (§7)', () => {
+  // 2^32 makes `Array.from({ length })` throw at once (no memory is taken), so the check is safe before the fix too.
+  const broken = [2 ** 32, 1e15, -1, 0, 2.5, Number.NaN, Number.POSITIVE_INFINITY, undefined as unknown as number];
+
+  it('ZeroOneGrid: rows from 1 to the last good round only, in order, the rest of the record unchanged', () => {
+    for (const round of broken) {
+      const started = performance.now();
+      const { container } = render(<ZeroOneGrid leg={{ ...leg, throws: [...leg.throws, visit(1, round, 60, 0)] }} />);
+      expect(performance.now() - started).toBeLessThan(500);
+      expect(rows(container).map((row) => row[2])).toEqual(['', '3', '6', '9']);
+      expect(rows(container)[3].slice(0, 2)).toEqual(['x2', '']);
+      cleanup();
+    }
+  });
+
+  it('a duplicated round keeps one visit per side, as before', () => {
+    const { container } = render(<ZeroOneGrid leg={{ ...leg, throws: [...leg.throws, visit(1, 2, 0, 201)] }} />);
+    expect(rows(container)).toHaveLength(4);
+    expect(rows(container)[2].slice(3)).toEqual(['0', '201']);
+  });
+
+  it('CricketGrid: a broken round number adds no row', () => {
+    const hit = (side: 0 | 1, round: number): LiveThrow => ({ kind: 'cricket', side, round, hits: [{ number: 20, mark: 1 }], marks: 1, points: 0, darts: 3, member: null }) as LiveThrow;
+    for (const round of broken) {
+      const { container } = render(<CricketGrid leg={{ first: 0, throws: [hit(0, 1), hit(1, 1), hit(0, round)] }} />);
+      expect(container.querySelectorAll('tbody tr')).toHaveLength(1);
+      cleanup();
+    }
+  });
+});

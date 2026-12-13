@@ -1,4 +1,4 @@
-import type { LiveThrow01, ThrowLeg } from '../matches/parse';
+import { isRoundNumber, type LiveThrow01, type ThrowLeg } from '../matches/parse';
 import type { InRule } from './matchRules';
 
 /**
@@ -137,8 +137,8 @@ export function roundsOfLeg(leg: ThrowLeg, inRule: InRule | null = null): { roun
   if (!leg.ended || leg.bull) return { rounds, skipped };
   const all = leg.throws.filter((entry): entry is LiveThrow01 => entry.kind === '01');
   const sides: [RoundRecord[], RoundRecord[]] = [sideRecord(all, 0), sideRecord(all, 1)];
-  // A round number no leg has (not a whole number, negative, 1,000 or more): the record cannot be read.
-  const badRound = all.some((row) => !Number.isInteger(row.round) || row.round < 0 || row.round >= 1000);
+  // A round number no leg has (not a whole number, negative, above `MAX_ROUND`): the record cannot be read (0 is a gap).
+  const badRound = all.some((row) => row.round !== 0 && !isRoundNumber(row.round));
   const held: SkippedRound['reason'] | null =
     leg.unreadableThrows || badRound ? 'UNREADABLE' : legMismatch(leg, sides) ? 'LEG_MISMATCH' : inRule === 'double' && !firstScoresFitDoubleIn(sides) ? 'RULE_MISMATCH' : null;
   for (const side of [0, 1] as const) {

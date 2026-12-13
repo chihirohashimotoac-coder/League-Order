@@ -394,10 +394,13 @@ describe('SetMatchPage (アレンジ評価のルール、高3)', () => {
     return index === undefined ? set : { ...set, tmid: `${TDID}_lg_0_ab12_tA_tB`, schid: `sch${index}` };
   };
 
-  function leagueWorld(phase: number) {
+  function leagueWorld(phase: number, state = { seasonDown: false }) {
     const transport: AnalyticsTransport = {
       request: async (operation, params) => {
-        if (operation === 'tournament/get' && params.tdid === TDID) return season;
+        if (operation === 'tournament/get' && params.tdid === TDID) {
+          if (state.seasonDown) throw new Error('season down');
+          return season;
+        }
         const reply = setMatchReply(operation, params, phase, {}) as Record<string, unknown> | undefined;
         if (reply === undefined) return { result: -1, error: 'not found' };
         if (Array.isArray(reply.list)) return { ...reply, list: (reply.list as Record<string, unknown>[]).map(withGame) };
@@ -428,6 +431,37 @@ describe('SetMatchPage (アレンジ評価のルール、高3)', () => {
     await flush(10);
     await flush(10);
     expect(notes()[0]).toBe(first); // a 01 slot of the same league, like the first set
+    localStorage.clear();
+  });
+
+  it('§4.4: 大会・シーズンを取得できなければ保留し、再取得で評価に戻る', async () => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'setInterval', 'clearInterval'] });
+    saveArrangeReviewEnabled(true);
+    const state = { seasonDown: true };
+    render(<SetMatchPage mid={setMid(0)} factory={leagueWorld(LAST_PHASE, state)} onBack={() => undefined} onShown={() => undefined} />);
+    await flush(10);
+    await flush(10);
+    const note = () => screen.getAllByTestId('leg-review')[0].querySelector('.summary-note')?.textContent;
+    expect(note()).toBe('判定不能 (ルールを確定できません)');
+    const panel = screen.getAllByTestId('leg-review')[0] as HTMLDetailsElement;
+    panel.open = true;
+    fireEvent(panel, new Event('toggle'));
+    expect(screen.getByTestId('rule-source').textContent).toMatch(/取得できなかったため、評価を保留/u);
+    state.seasonDown = false;
+    fireEvent.click(screen.getByTestId('rule-retry'));
+    await flush(10);
+    await flush(10);
+    expect(note()).toBe('残し方・結果 (ルール確認済み・オーナー確認)');
+    localStorage.clear();
+  });
+
+  it('§4.1: 大会の情報が無い試合 (Light League) は、n01 の記録として標準ルールで評価する', async () => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'setInterval', 'clearInterval'] });
+    saveArrangeReviewEnabled(true);
+    open(world({ phase: LAST_PHASE }), setMid(1));
+    await flush(10);
+    await flush(10);
+    expect(screen.getAllByTestId('leg-review')[0].querySelector('.summary-note')?.textContent).toBe('残し方・結果 (標準ルール)');
     localStorage.clear();
   });
 });

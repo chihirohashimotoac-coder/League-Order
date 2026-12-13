@@ -13,7 +13,7 @@ import {
   inRuleOf,
   resolveRules,
   saveUserRules,
-  useStoredRules,
+  useStoredRule,
   type BullRule,
   type GameRuleContext,
   type InRule,
@@ -34,10 +34,11 @@ function basisText(verdict: RuleVerdict): string {
  * Where the rules come from — 標準ルールで評価 / ルール確認済み (オーナー確認) / 利用者指定 / 非対応ルール /
  * 判定不能 — and, when the user may settle them, the choice for this game (folded away for a standard game).
  */
-function RuleStatus({ verdict, mid, inRule }: { verdict: RuleVerdict; mid: string | null; inRule: { rule: InRule; label: string } | null }): React.JSX.Element {
+function RuleStatus({ verdict, mid, inRule, retry }: { verdict: RuleVerdict; mid: string | null; inRule: { rule: InRule; label: string } | null; retry?: () => void }): React.JSX.Element {
   const [editing, setEditing] = useState(false);
-  const choosable = mid !== null && verdict.kind !== 'owner' && (verdict.kind !== 'unknown' || verdict.choosable);
-  const chosen = verdict.kind === 'owner' ? null : verdict.rules;
+  const choosable = mid !== null && (verdict.kind !== 'unknown' || verdict.choosable);
+  const chosen = verdict.rules;
+  // Settled without a choice (the owner's confirmation, the standard): the choice is folded away until asked for.
   const open = choosable && (editing || verdict.kind === 'unknown' || verdict.kind === 'unsupported');
   const badge = { owner: 'ルール確認済み (オーナー確認)', user: '利用者指定', standard: '標準ルールで評価', unsupported: '非対応ルール', unknown: '判定不能' }[verdict.kind];
   return (
@@ -49,7 +50,7 @@ function RuleStatus({ verdict, mid, inRule }: { verdict: RuleVerdict; mid: strin
           <>
             {' '}
             <button type="button" className="btn small" onClick={() => setEditing(true)} data-testid="rule-edit">
-              {verdict.kind === 'standard' ? 'ルールが違う場合' : '変更'}
+              {verdict.kind === 'user' ? '変更' : 'ルールが違う場合'}
             </button>
           </>
         ) : null}
@@ -59,6 +60,14 @@ function RuleStatus({ verdict, mid, inRule }: { verdict: RuleVerdict; mid: strin
         {verdict.kind === 'standard' ? 'n01 の 01 ゲームをセパレートブル・ダブルアウトとして評価しています。' : null}
         {verdict.kind === 'user' ? 'この試合だけに、この端末で指定したルールです。' : null}
         {verdict.kind === 'unknown' ? verdict.note : null}
+        {verdict.kind === 'unknown' && retry ? (
+          <>
+            {' '}
+            <button type="button" className="btn small" onClick={retry} data-testid="rule-retry">
+              再取得
+            </button>
+          </>
+        ) : null}
       </p>
       {inRule ? (
         <p className="tiny muted" style={{ margin: '4px 0 0' }} data-testid="rule-in">
@@ -176,12 +185,12 @@ export function LegReview({
 }): React.JSX.Element | null {
   const enabled = useArrangeReviewEnabled();
   const [open, setOpen] = useState(false);
-  const stored = useStoredRules();
-  const verdict = resolveRules(rules, stored);
+  const mid = rules?.mid ?? null;
+  const own = useStoredRule(mid);
+  const verdict = resolveRules(rules, own, leg.start);
   const inRule = inRuleOf(rules, leg);
   const rulesKey = evaluationKey(verdict, inRule?.rule ?? null);
   const { rounds, skipped, state, retry } = useLegReview(enabled ? leg : null, open, rulesKey, inRule?.rule ?? null);
-  const mid = rules?.mid ?? null;
   if (!enabled || !leg.ended || leg.bull) return null;
   if (!rulesKey) {
     return (
@@ -198,7 +207,7 @@ export function LegReview({
           <p className="muted" style={{ marginTop: 0 }} data-testid="leg-review-rules">
             {verdict.kind === 'unsupported' ? '01 Arrangement Support が評価できるのは、ダブルアウト・セパレートブルの試合だけです。' : 'ルールを推測して評価することはしません。'}
           </p>
-          <RuleStatus key={verdict.kind} verdict={verdict} mid={mid} inRule={inRule} />
+          <RuleStatus key={verdict.kind} verdict={verdict} mid={mid} inRule={inRule} retry={rules?.retry} />
         </div>
       </details>
     );
@@ -227,7 +236,7 @@ export function LegReview({
         <p className="muted" style={{ marginTop: 0 }}>
           記録された得点と残りから、01 Arrangement Support が「残し方」と「結果」を評価します。記録に狙いは無いため、判断の良し悪しは評価しません。
         </p>
-        <RuleStatus key={verdict.kind} verdict={verdict} mid={mid} inRule={inRule} />
+        <RuleStatus key={verdict.kind} verdict={verdict} mid={mid} inRule={inRule} retry={rules?.retry} />
         {state.status === 'loading' ? (
           <p role="status" className="muted">
             評価中…

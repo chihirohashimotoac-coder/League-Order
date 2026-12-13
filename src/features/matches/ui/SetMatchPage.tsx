@@ -175,31 +175,33 @@ function useFollowedMatch(mid: string, factory: MatchesApiFactory): Followed {
 
 /**
  * The rules context of the game shown (any set of the match: each set is its own game, with its own
- * slot), for アレンジ評価. Its record is n01's; a game of a competition also gets the competition
- * (memoised `tournament/get`: soft or steel, the league) and, for a league card, its division's game
- * slot. While that is read the game's rules are not settled (`source: null`); when it cannot be read,
- * the game is known by its record only (n01). Read only while アレンジ評価 is on.
+ * slot), for アレンジ評価. Its record is n01's. A game of a competition (`tmid`) also gets the competition
+ * (memoised `tournament/get`: soft or steel, the league) and, for a league card, its division's game slot:
+ * while that is read the rules are held (`'loading'`); when it cannot be read they stay held (`'failed'`,
+ * with a retry) — a game with competition information is never judged without it. A game with none
+ * (n01 Online, Light League) is known by its record alone. Read only while アレンジ評価 is on.
  */
 export function useGameRules(api: MatchesApi, game: GameRow | null): Omit<GameRuleContext, 'mid'> | null {
   const enabled = useArrangeReviewEnabled();
   const tmid = game?.tmid ?? null;
   const tdid = tmid ? (/^(t_[A-Za-z0-9]+_\d+)_/u.exec(tmid)?.[1] ?? null) : null;
-  const [read, setRead] = useState<{ tdid: string; doc: SeasonDocument | null } | null>(null);
+  const [attempt, setAttempt] = useState(0);
+  const [read, setRead] = useState<{ tdid: string; attempt: number; doc: SeasonDocument | null } | null>(null);
   useEffect(() => {
     if (!enabled || !tdid) return;
     let live = true;
     api.season(tdid).then(
-      (doc) => live && setRead({ tdid, doc }),
-      () => live && setRead({ tdid, doc: null }),
+      (doc) => live && setRead({ tdid, attempt, doc }),
+      () => live && setRead({ tdid, attempt, doc: null }),
     );
     return () => {
       live = false;
     };
-  }, [api, enabled, tdid]);
+  }, [api, enabled, tdid, attempt]);
   if (!enabled || !game) return null;
   if (!tdid) return N01_GAME;
-  if (read?.tdid !== tdid) return { ...N01_GAME, source: null };
-  if (!read.doc) return N01_GAME;
+  if (read?.tdid !== tdid || read.attempt !== attempt) return { ...N01_GAME, held: 'loading' };
+  if (!read.doc) return { ...N01_GAME, held: 'failed', retry: () => setAttempt((n) => n + 1) };
   const division = parseLeagueTmid(tmid, tdid)?.divisionIndex ?? null;
   return seasonRuleContext(read.doc, division !== null ? game.schid : null, division);
 }
@@ -251,7 +253,9 @@ function Inner({ initialMid, requestedMid, factory, onBack, onShown, knownMids, 
   const shown = view.sets.find((set) => set.mid === shownMid) ?? null;
   // Each set is its own game (its own slot): the rules follow the set shown, not the one opened.
   const shownRow = sets?.find((set) => set.mid === shownMid) ?? (row?.mid === shownMid ? row : null);
-  const shownRules = useGameRules(api, shownRow);
+  const gameRules = useGameRules(api, shownRow);
+  // A set whose own row has not come (the list of sets still read, or failed): its competition is not known yet.
+  const shownRules: Omit<GameRuleContext, 'mid'> | null = shownRow ? gameRules : setsError ? { ...N01_GAME, held: 'failed', retry: retrySets } : { ...N01_GAME, held: 'loading' };
 
   // The address follows what is shown (a reload or a copied link opens the same set).
   const written = useRef<string | null>(null);

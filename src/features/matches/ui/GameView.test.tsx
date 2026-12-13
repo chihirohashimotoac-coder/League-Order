@@ -117,7 +117,7 @@ describe('GameView (アレンジ評価のルール)', () => {
     openReview();
     fireEvent.click(screen.getByTestId('rule-edit'));
     fireEvent.change(screen.getByTestId('rule-out'), { target: { value: 'master' } });
-    expect(Object.keys(JSON.parse(localStorage.getItem('league-order:arrange-rules')!).scopes)).toEqual(['match:g1']);
+    expect(Object.keys(localStorage).filter((key) => key.startsWith('league-order:arrange-rules:'))).toEqual(['league-order:arrange-rules:g1']);
     localStorage.clear();
   });
 

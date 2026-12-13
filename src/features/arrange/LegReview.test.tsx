@@ -41,7 +41,15 @@ const open = (): void => {
   details.open = true;
   fireEvent(details, new Event('toggle'));
 };
-const stored = (): string[] => Object.keys(JSON.parse(localStorage.getItem('league-order:arrange-rules') ?? '{"scopes":{}}').scopes);
+const KEY = 'league-order:arrange-rules:';
+const stored = (): string[] => Object.keys(localStorage).filter((key) => key.startsWith(KEY));
+const otherTab = (mid: string, value: string | null): void => {
+  act(() => {
+    if (value === null) localStorage.removeItem(KEY + mid);
+    else localStorage.setItem(KEY + mid, value);
+    window.dispatchEvent(new StorageEvent('storage', { key: KEY + mid }));
+  });
+};
 
 beforeEach(() => {
   localStorage.clear();
@@ -79,7 +87,7 @@ describe('アレンジ評価 (Leg 履歴)', () => {
     expect(requestEngine).toHaveBeenCalledTimes(1);
   });
 
-  it('ATDO・TDO・TDA はオーナー確認と示し、利用者の指定欄を出さない', async () => {
+  it('ATDO・TDO・TDA はオーナー確認と示し、指定欄は畳んでおく', async () => {
     answered();
     for (const [leagueId, name] of [['lg_l3hI_3397', 'ATDO'], ['lg_3qgW_6619', 'TDO'], ['lg_Ev9v_7379', 'TDA']]) {
       render(<LegReview leg={LEG} names={['青木', '加藤']} at={(side) => side} rules={{ ...OFFICIAL_SINGLES, leagueId }} />);
@@ -89,7 +97,7 @@ describe('アレンジ評価 (Leg 履歴)', () => {
       expect(screen.getByTestId('rule-status').dataset.kind).toBe('owner');
       expect(screen.getByTestId('rule-source').textContent).toMatch(new RegExp(`${name}.*オーナーが確認 \\(確認日 2026-12-13\\)`, 'u'));
       expect(screen.getByTestId('leg-review').textContent).not.toContain('公式ルール確認済み');
-      expect(screen.queryByTestId('rule-edit')).toBeNull();
+      expect(screen.getByTestId('rule-edit').textContent).toBe('ルールが違う場合');
       expect(screen.queryByTestId('rule-picker')).toBeNull();
       cleanup();
     }
@@ -139,7 +147,7 @@ describe('アレンジ評価 (Leg 履歴)', () => {
     expect(screen.getByTestId('rule-status').dataset.kind).toBe('user');
     expect(screen.getByTestId('rule-source').textContent).toContain('この試合だけに、この端末で指定したルールです。');
     expect(screen.getByTestId('leg-review-engine').textContent).toContain('(利用者指定)');
-    expect(stored()).toEqual(['match:m2']);
+    expect(stored()).toEqual([`${KEY}m2`]);
   });
 
   it('非対応ルールの指定で評価をやめ (前の結果を残さない)、解除で標準に戻る', async () => {
@@ -156,7 +164,7 @@ describe('アレンジ評価 (Leg 履歴)', () => {
     expect(screen.queryByTestId('rule-edit')).toBeNull(); // the choice stays open to be fixed
     fireEvent.click(screen.getByTestId('rule-clear'));
     expect(screen.getByTestId('leg-review').textContent).toContain('残し方・結果 (標準ルール)');
-    expect(localStorage.getItem('league-order:arrange-rules')).toBe('{"version":2,"scopes":{}}');
+    expect(stored()).toEqual([]);
   });
 
   it('標準ルールの試合で片方だけ指定しても、その選択を表示したまま残りを選べる', () => {
@@ -185,22 +193,52 @@ describe('アレンジ評価 (Leg 履歴)', () => {
     expect(screen.getByTestId('rule-status').dataset.kind).toBe('standard'); // the failed choice is not used
     expect((screen.getByTestId('rule-out') as HTMLSelectElement).value).toBe('');
     // Another tab chooses and then clears this game: the failed choice does not come back.
-    for (const scopes of [{ 'match:m2': { out: 'double', bull: 'separate', rev: '00000000000000bb' } }, {}]) {
-      act(() => {
-        localStorage.setItem('league-order:arrange-rules', JSON.stringify({ version: 2, scopes }));
-        window.dispatchEvent(new StorageEvent('storage', { key: 'league-order:arrange-rules' }));
-      });
-    }
+    otherTab('m2', JSON.stringify({ version: 3, out: 'double', bull: 'separate', rev: '00000000000000bb' }));
+    expect(screen.getByTestId('rule-status').dataset.kind).toBe('user'); // another tab's choice is followed
+    otherTab('m2', null);
     expect(screen.getByTestId('rule-status').dataset.kind).toBe('standard');
     expect(screen.getByTestId('leg-review').textContent).not.toContain('非対応ルール');
   });
 
-  it('利用者はオーナー確認のルールを上書きできない (保存済みの指定があっても)', () => {
+  it('§5: オーナー確認のリーグでも、その試合だけ例外を指定でき、解除で元に戻る', async () => {
     answered();
-    localStorage.setItem('league-order:arrange-rules', JSON.stringify({ version: 2, scopes: { 'match:m1': { out: 'master', bull: 'fat', rev: '00000000000000aa' } } }));
     render(<LegReview leg={LEG} names={['青木', '加藤']} at={(side) => side} rules={OFFICIAL_SINGLES} />);
     open();
+    await flush();
+    fireEvent.click(screen.getByTestId('rule-edit'));
+    fireEvent.change(screen.getByTestId('rule-bull'), { target: { value: 'fat' } });
+    expect(screen.getByTestId('leg-review').textContent).toContain('評価対象外 (非対応ルール)');
+    expect(screen.queryByTestId('leg-review-engine')).toBeNull();
+    expect(stored()).toEqual([`${KEY}m1`]);
+    fireEvent.click(screen.getByTestId('rule-clear'));
     expect(screen.getByTestId('rule-status').dataset.kind).toBe('owner');
+    expect(screen.getByTestId('leg-review').textContent).toContain('残し方・結果 (ルール確認済み・オーナー確認)');
+    cleanup();
+    // Another game of the same league keeps the owner's confirmation.
+    otherTab('m1', JSON.stringify({ version: 3, out: 'master', bull: null, rev: '00000000000000aa' }));
+    render(<LegReview leg={LEG} names={['青木', '加藤']} at={(side) => side} rules={{ ...OFFICIAL_SINGLES, mid: 'm9' }} />);
+    expect(screen.getByTestId('leg-review').textContent).toContain('ルール確認済み・オーナー確認');
+  });
+
+  it('§8.2: Leg の開始点がゲーム枠と違う記録は判定不能で、指定もできない', async () => {
+    render(<LegReview leg={{ ...LEG, start: [301, 301] }} names={['青木', '加藤']} at={(side) => side} rules={OFFICIAL_SINGLES} />);
+    open();
+    expect(screen.getByTestId('rule-source').textContent).toMatch(/開始点 \(301・301\).*\(501\).*矛盾/u);
+    expect(screen.queryByTestId('rule-picker')).toBeNull();
+    await flush();
+    expect(requestEngine).not.toHaveBeenCalled();
+  });
+
+  it('§4.4: 試合の情報の取得に失敗したら保留し、再取得を出す', async () => {
+    const retry = vi.fn();
+    render(<LegReview leg={LEG} names={['青木', '加藤']} at={(side) => side} rules={{ ...N01_ONLY, held: 'failed', retry }} />);
+    expect(screen.getByTestId('leg-review').textContent).toContain('判定不能');
+    open();
+    expect(screen.getByTestId('rule-source').textContent).toMatch(/取得できなかったため、評価を保留/u);
+    fireEvent.click(screen.getByTestId('rule-retry'));
+    expect(retry).toHaveBeenCalledTimes(1);
+    await flush();
+    expect(requestEngine).not.toHaveBeenCalled();
   });
 
   it('記録と矛盾する明示的な情報 (日程では Cricket) は判定不能で、指定もできない', async () => {

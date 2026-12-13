@@ -1,12 +1,12 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import {
-  MATCH_RULES_STORAGE_KEY,
   N01_GAME,
   evaluationKey,
   inRuleOf,
-  parseStoredRules,
-  readStoredRules,
+  parseStoredRule,
+  readStoredRule,
   resolveRules,
+  ruleStorageKey,
   saveUserRules,
   seasonRuleContext,
   type GameRuleContext,
@@ -19,68 +19,81 @@ const doublesSlot = { schid: 's2', matchType: '01', startScore: 501, numPart: 2 
 /** An n01 league no rule table names (AKDO, say). */
 const game = (over: Partial<GameRuleContext> = {}): GameRuleContext => ({ mid: 'm1', source: 'n01', leagueId: 'lg_Amgb_5525', tournamentId: 't_Oyyg_8973', softdarts: false, slot: singles, ...over });
 const tdo = (over: Partial<GameRuleContext> = {}): GameRuleContext => game({ leagueId: TDO, tournamentId: 't_i3FQ_9507', ...over });
-const none: ReadonlyMap<string, UserRules> = new Map();
 const rev = (n: number): string => n.toString(16).padStart(16, '0');
-const chosen = (out: UserRules['out'], bull: UserRules['bull'], mid = 'm1'): Map<string, UserRules> => new Map([[`match:${mid}`, { out, bull, rev: rev(1) }]]);
-const stored = (scopes: Record<string, unknown>): void => localStorage.setItem(MATCH_RULES_STORAGE_KEY, JSON.stringify({ version: 2, scopes }));
+const chosen = (out: UserRules['out'], bull: UserRules['bull']): UserRules => ({ out, bull, rev: rev(1) });
+const START: [number, number] = [501, 501];
 
 beforeEach(() => localStorage.clear());
 afterEach(() => vi.restoreAllMocks());
 
 describe('ルール判定の優先順位', () => {
-  it('n01 の 01 ゲームは、登録の無いリーグ・大会・オンラインでも標準ルールで評価する', () => {
-    for (const context of [game(), game({ leagueId: null, slot: null }), { ...N01_GAME, mid: 'online-1' }, game({ softdarts: null })]) {
-      expect(resolveRules(context, none)).toEqual({ kind: 'standard', rules: null });
+  it('n01 の 01 ゲームは、登録の無いリーグ・大会・オンラインでも標準ルールで評価する (JDO を含む)', () => {
+    for (const context of [game(), game({ leagueId: null, slot: null }), { ...N01_GAME, mid: 'online-1' }, game({ softdarts: null }), game({ leagueId: 'lg_Jdo_2026' })]) {
+      expect(resolveRules(context, null, START)).toEqual({ kind: 'standard', rules: null });
     }
   });
 
   it('ATDO・TDO・TDA はオーナー確認 (公式文書による確認ではない)', () => {
     for (const [leagueId, name] of [['lg_l3hI_3397', 'ATDO'], [TDO, 'TDO'], ['lg_Ev9v_7379', 'TDA']]) {
-      const verdict = resolveRules(game({ leagueId }), none);
+      const verdict = resolveRules(game({ leagueId }), null, START);
       expect(verdict.kind === 'owner' && verdict.organization).toContain(name);
     }
   });
 
-  it('上位の情報は下位で覆らない: 利用者の指定はオーナー確認を上書きしない', () => {
-    expect(resolveRules(tdo(), chosen('master', 'fat')).kind).toBe('owner');
+  it('§5: オーナー確認のリーグでも、その試合の例外を指定できる (非対応なら評価しない、解除で戻る)', () => {
+    expect(resolveRules(tdo(), chosen('master', 'fat'), START).kind).toBe('unsupported');
+    expect(resolveRules(tdo(), chosen('double', 'separate'), START).kind).toBe('user');
+    expect(resolveRules(tdo(), chosen('double', null), START)).toMatchObject({ kind: 'owner', rules: { out: 'double', bull: null } }); // a partial choice is only shown
+    expect(resolveRules(tdo(), null, START).kind).toBe('owner');
   });
 
   it('利用者の指定は標準より優先: 非対応ルールなら評価しない、対応ルールなら利用者指定', () => {
     for (const [out, bull] of [['master', null], [null, 'fat'], ['single', 'separate'], ['double', 'fat']] as const) {
-      expect(resolveRules(game(), chosen(out, bull)).kind).toBe('unsupported');
+      expect(resolveRules(game(), chosen(out, bull), START).kind).toBe('unsupported');
     }
-    expect(resolveRules(game(), chosen('double', 'separate')).kind).toBe('user');
-    // A half-made choice that names no unsupported rule leaves the standard in place.
-    expect(resolveRules(game(), chosen('double', null)).kind).toBe('standard');
-    // Another game's choice is not this game's.
-    expect(resolveRules(game({ mid: 'm2' }), chosen('master', 'separate')).kind).toBe('standard');
+    expect(resolveRules(game(), chosen('double', 'separate'), START).kind).toBe('user');
+    expect(resolveRules(game(), chosen('double', null), START).kind).toBe('standard');
+    expect(resolveRules(game({ mid: null }), chosen('master', 'separate'), START).kind).toBe('standard'); // no game, no choice
   });
 
-  it('取得元が分からない試合・ソフトダーツの大会は判定不能 (指定はできる)', () => {
-    const unknown = resolveRules(game({ source: null }), none);
-    expect(unknown.kind === 'unknown' && unknown.choosable).toBe(true);
-    expect(unknown.kind === 'unknown' && unknown.note).toMatch(/取得元/u);
-    const soft = resolveRules(game({ softdarts: true }), none);
-    expect(soft.kind === 'unknown' && soft.note).toMatch(/ソフトダーツ/u);
-    expect(resolveRules(game({ softdarts: true }), chosen('double', 'separate')).kind).toBe('user');
-    // A soft season of a confirmed league is not the confirmed (steel) one.
-    expect(resolveRules(tdo({ softdarts: true }), none).kind).toBe('unknown');
-    expect(resolveRules(null, none).kind).toBe('unknown');
+  it('§4.3: ソフトダーツの大会は自動評価しない (指定したときだけ評価)', () => {
+    const soft = resolveRules(game({ softdarts: true }), null, START);
+    expect(soft.kind === 'unknown' && soft.choosable && soft.note).toMatch(/ソフトダーツ/u);
+    expect(resolveRules(game({ softdarts: true }), chosen('double', 'separate'), START).kind).toBe('user');
+    expect(resolveRules(tdo({ softdarts: true }), null, START).kind).toBe('unknown'); // a soft season of a confirmed league too
   });
 
-  it('記録と矛盾する明示的な情報 (日程では Cricket) は判定不能で、指定でも覆らない', () => {
-    const verdict = resolveRules(tdo({ slot: { ...singles, matchType: 'cricket' } }), chosen('double', 'separate'));
-    expect(verdict.kind === 'unknown' && !verdict.choosable).toBe(true);
+  it('§4.4: 試合の情報の読み込み中・取得失敗は保留 (情報が無い試合とは区別する)', () => {
+    const loading = resolveRules({ ...N01_GAME, mid: 'm1', held: 'loading' }, null, START);
+    expect(loading.kind === 'unknown' && loading.note).toMatch(/読み込み中/u);
+    const failed = resolveRules({ ...N01_GAME, mid: 'm1', held: 'failed' }, null, START);
+    expect(failed.kind === 'unknown' && failed.choosable && failed.note).toMatch(/取得できなかった.*保留/u);
+    expect(resolveRules({ ...N01_GAME, mid: 'm1', held: 'failed' }, chosen('double', 'separate'), START).kind).toBe('user');
+    expect(resolveRules({ ...N01_GAME, mid: 'm1', held: null }, null, START).kind).toBe('standard');
+  });
+
+  it('取得元が分からない試合は判定不能 (指定はできる)、試合の情報が無ければ指定もできない', () => {
+    const unknown = resolveRules(game({ source: null }), null, START);
+    expect(unknown.kind === 'unknown' && unknown.choosable && unknown.note).toMatch(/取得元/u);
+    expect(resolveRules(null, null, START)).toMatchObject({ kind: 'unknown', choosable: false });
+  });
+
+  it('§8.2: 記録と矛盾する明示的な情報 (日程では Cricket・開始点が違う) は判定不能で、指定でも覆らない', () => {
+    expect(resolveRules(tdo({ slot: { ...singles, matchType: 'cricket' } }), chosen('double', 'separate'), START)).toMatchObject({ kind: 'unknown', choosable: false });
+    const start = resolveRules(game(), chosen('double', 'separate'), [301, 301]);
+    expect(start.kind === 'unknown' && !start.choosable && start.note).toMatch(/開始点 \(301・301\).*\(501\)/u);
+    expect(resolveRules(game({ slot: null }), null, [301, 301]).kind).toBe('standard'); // no slot to disagree with
+    expect(resolveRules(game(), null, null).kind).toBe('standard');
   });
 
   it('評価の鍵: 指定の保存ごと・入り方ごとに変わり、評価しない状態には無い', () => {
     const standard = { kind: 'standard' as const, rules: null };
-    expect(evaluationKey(standard, null)).toBe(evaluationKey({ kind: 'owner', organization: 'TDO' }, null));
+    expect(evaluationKey(standard, null)).toBe(evaluationKey({ kind: 'owner', organization: 'TDO', rules: null }, null));
     expect(evaluationKey(standard, 'double')).not.toBe(evaluationKey(standard, null));
     const user = (n: number) => ({ kind: 'user' as const, rules: { out: 'double' as const, bull: 'separate' as const, rev: rev(n) } });
     expect(evaluationKey(user(1), null)).not.toBe(evaluationKey(user(2), null));
-    expect(evaluationKey(resolveRules(game({ source: null }), none), null)).toBeNull();
-    expect(evaluationKey(resolveRules(game(), chosen('master', 'separate')), null)).toBeNull();
+    expect(evaluationKey(resolveRules(game({ source: null }), null, START), null)).toBeNull();
+    expect(evaluationKey(resolveRules(game(), chosen('master', 'separate'), START), null)).toBeNull();
   });
 
   it('looks the game up in its division\'s own schedule only', () => {
@@ -107,7 +120,7 @@ describe('入り方 (上がり方・ブルと別に決める)', () => {
     expect(inRuleOf(tdo({ slot: { ...singles, startScore: 1001, numPart: 4 } }), { start: [1001, 1001] })?.rule).toBe('straight');
   });
 
-  it('高2: 確認範囲外の大会 (事務局の検証用 t_Aq5m_2340・新しいシーズン) や形式には当てはめない', () => {
+  it('高2・§6: 確認範囲外 (事務局の検証用 t_Aq5m_2340・新しいシーズン) や形式には当てはめない (入り方は不明のまま、評価は続く)', () => {
     for (const context of [
       tdo({ tournamentId: 't_Aq5m_2340', slot: doublesSlot }),
       tdo({ tournamentId: 't_next_0001', slot: doublesSlot }),
@@ -117,84 +130,69 @@ describe('入り方 (上がり方・ブルと別に決める)', () => {
     ]) {
       expect(inRuleOf(context, start)).toBeNull();
     }
-    // A leg whose start is not the slot's is not that format's leg.
+    for (const context of [tdo({ tournamentId: 't_Aq5m_2340', slot: doublesSlot }), tdo({ tournamentId: 't_next_0001', slot: doublesSlot }), tdo({ slot: null }), game({ slot: doublesSlot })]) {
+      expect(evaluationKey(resolveRules(context, null, [501, 501]), null)).not.toBeNull();
+    }
     expect(inRuleOf(tdo({ slot: doublesSlot }), { start: [301, 501] })).toBeNull();
     expect(inRuleOf(tdo({ slot: doublesSlot }), { start: null })).toBeNull();
   });
 });
 
-describe('利用者の指定の保存 (この試合だけ)', () => {
-  it('saves this game\'s key alone, keeps the others, and clears it', () => {
-    stored({ 'match:other': { out: 'double', bull: 'separate', rev: rev(5) } });
+describe('利用者の指定の保存 (試合ごとのキー)', () => {
+  it('saves and clears this game\'s own key only', () => {
+    localStorage.setItem(ruleStorageKey('other'), JSON.stringify({ version: 3, out: 'double', bull: 'separate', rev: rev(5) }));
     expect(saveUserRules('m1', { out: 'master', bull: null })).toBe(true);
-    expect([...readStoredRules().keys()].sort()).toEqual(['match:m1', 'match:other']);
+    expect(readStoredRule('m1')).toMatchObject({ out: 'master', bull: null });
     expect(saveUserRules('m1', null)).toBe(true);
-    expect([...readStoredRules().keys()]).toEqual(['match:other']);
+    expect(localStorage.getItem(ruleStorageKey('m1'))).toBeNull();
     expect(saveUserRules('m1', { out: null, bull: null })).toBe(true);
-    expect(readStoredRules().has('match:m1')).toBe(false);
+    expect(localStorage.getItem(ruleStorageKey('m1'))).toBeNull();
+    expect(readStoredRule('other')?.rev).toBe(rev(5));
   });
 
   it('a new save is a new key even with the same values (an earlier answer is never reused)', () => {
     saveUserRules('m1', { out: 'double', bull: 'separate' });
-    const first = readStoredRules().get('match:m1')!.rev;
+    const first = readStoredRule('m1')!.rev;
     saveUserRules('m1', { out: 'double', bull: 'separate' });
-    expect(readStoredRules().get('match:m1')!.rev).not.toBe(first);
+    expect(readStoredRule('m1')!.rev).not.toBe(first);
   });
 
-  it('高1: 保存に失敗した指定は使わず、他タブの変更の後にも復活しない', () => {
+  it('高1・§8.1: 保存に失敗した指定は使わず、他タブの変更の後にも復活しない', () => {
     const setItem = vi.spyOn(Storage.prototype, 'setItem').mockImplementation(() => {
       throw new Error('quota');
     });
     expect(saveUserRules('m1', { out: 'master', bull: 'separate' })).toBe(false);
-    expect(readStoredRules().has('match:m1')).toBe(false); // nothing unsaved is used
+    expect(readStoredRule('m1')).toBeNull();
     setItem.mockRestore();
     // Another tab chooses for the same game, then clears it: the failed choice never comes back.
-    stored({ 'match:m1': { out: 'double', bull: 'separate', rev: rev(9) } });
-    expect(readStoredRules().get('match:m1')?.rev).toBe(rev(9));
-    stored({});
-    expect(readStoredRules().has('match:m1')).toBe(false);
-    // A save for another game writes that game only (no failed choice rides along).
-    expect(saveUserRules('m2', { out: 'double', bull: 'separate' })).toBe(true);
-    expect([...readStoredRules().keys()]).toEqual(['match:m2']);
-    // The user's next change in this tab is saved and used as it is.
+    localStorage.setItem(ruleStorageKey('m1'), JSON.stringify({ version: 3, out: 'double', bull: 'separate', rev: rev(9) }));
+    expect(readStoredRule('m1')?.rev).toBe(rev(9));
+    localStorage.removeItem(ruleStorageKey('m1'));
+    expect(readStoredRule('m1')).toBeNull();
     expect(saveUserRules('m1', { out: 'double', bull: null })).toBe(true);
-    expect(readStoredRules().get('match:m1')?.out).toBe('double');
+    expect(readStoredRule('m1')?.out).toBe('double');
   });
 
-  it('高1: 保存は保存済みの値を読み直す: 他タブが同時に書いた別の試合の指定を消さない', () => {
-    readStoredRules(); // this tab's cache
-    stored({ 'match:m9': { out: 'double', bull: 'separate', rev: rev(9) } }); // another tab, no event yet
+  it('§8.1: 別々の試合の保存は互いの値を読まない (古い読み取りで別の試合の指定を消すことがない)', () => {
+    // Tab B wrote m9 a moment ago; this tab saves m1 and clears m2 without reading anything else.
+    localStorage.setItem(ruleStorageKey('m9'), JSON.stringify({ version: 3, out: 'double', bull: 'separate', rev: rev(9) }));
+    const getItem = vi.spyOn(Storage.prototype, 'getItem');
     expect(saveUserRules('m1', { out: 'double', bull: 'separate' })).toBe(true);
-    expect([...readStoredRules().keys()].sort()).toEqual(['match:m1', 'match:m9']);
+    expect(saveUserRules('m2', null)).toBe(true);
+    expect(getItem).not.toHaveBeenCalled();
+    getItem.mockRestore();
+    expect(readStoredRule('m9')?.rev).toBe(rev(9));
+    expect(readStoredRule('m1')?.out).toBe('double');
   });
 
-  it('never overwrites another version\'s format (a newer build in another tab)', () => {
-    localStorage.setItem(MATCH_RULES_STORAGE_KEY, JSON.stringify({ version: 3, games: { m9: 'x' } }));
-    expect(saveUserRules('m1', { out: 'double', bull: 'separate' })).toBe(false);
-    expect(JSON.parse(localStorage.getItem(MATCH_RULES_STORAGE_KEY)!).version).toBe(3);
-    localStorage.setItem(MATCH_RULES_STORAGE_KEY, '{');
-    expect(saveUserRules('m1', { out: 'double', bull: 'separate' })).toBe(true); // a broken value is replaced
-  });
-
-  it('reads only well-formed entries of a game; the earlier shared keys are dropped', () => {
-    expect(parseStoredRules('not json').size).toBe(0);
-    expect(parseStoredRules(JSON.stringify({ version: 1, scopes: { 'match:m1': { out: 'double', bull: 'separate', savedAt: 1 } } })).size).toBe(0);
-    const parsed = parseStoredRules(
-      JSON.stringify({
-        version: 2,
-        scopes: {
-          'match:m1': { out: 'double', bull: 'separate', rev: rev(1) },
-          'season:t1:0:s4:501:1': { out: 'double', bull: 'separate', rev: rev(2) },
-          'match:m2': { out: 'triple', bull: 'separate', rev: rev(4) },
-          'match:m4': { out: 'double', bull: 'separate', rev: 'x' },
-          'match:m5': { out: null, bull: null, rev: rev(6) },
-          'match:a:b': { out: 'double', bull: 'separate', rev: rev(7) },
-          __proto__: { out: 'double', bull: 'separate', rev: rev(8) },
-        },
-      }),
-    );
-    expect([...parsed.keys()]).toEqual(['match:m1']);
-    localStorage.setItem(MATCH_RULES_STORAGE_KEY, '{');
-    expect(readStoredRules().size).toBe(0);
+  it('reads only a well-formed value of the current format', () => {
+    expect(parseStoredRule('not json')).toBeNull();
+    expect(parseStoredRule(JSON.stringify({ version: 2, out: 'double', bull: 'separate', rev: rev(1) }))).toBeNull();
+    expect(parseStoredRule(JSON.stringify({ version: 3, out: 'triple', bull: 'separate', rev: rev(1) }))).toBeNull();
+    expect(parseStoredRule(JSON.stringify({ version: 3, out: 'double', bull: 'separate', rev: 'x' }))).toBeNull();
+    expect(parseStoredRule(JSON.stringify({ version: 3, out: null, bull: null, rev: rev(1) }))).toBeNull();
+    expect(parseStoredRule(JSON.stringify({ version: 3, out: 'double', bull: null, rev: rev(1) }))).toEqual({ out: 'double', bull: null, rev: rev(1) });
+    localStorage.setItem(ruleStorageKey('m1'), '{');
+    expect(readStoredRule('m1')).toBeNull();
   });
 });

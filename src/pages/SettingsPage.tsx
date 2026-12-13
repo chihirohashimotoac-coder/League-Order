@@ -180,7 +180,7 @@ export function SettingsPage(): React.JSX.Element {
           <span className="small-text">試合の Leg 履歴にアレンジ評価を表示する</span>
         </label>
         <p className="tiny muted" style={{ marginBottom: 0 }}>
-          終了した 01 の Leg で、各ラウンドの残し方と結果を 01 Arrangement Support が評価します (開いたときだけ)。n01 の 01 ゲームはセパレートブル・ダブルアウトとして評価します (League Order の標準。ATDO・TDO・TDA はオーナー確認済み)。ルールが違う試合だけ、評価欄でその試合のルールを指定できます (この端末だけに保存)。記録に狙いは無いため、判断の良し悪しは評価しません。オーダー・データには影響せず、バックアップにも含まれません。
+          終了した 01 の Leg で、各ラウンドの残し方と結果を 01 Arrangement Support が評価します (開いたときだけ)。n01 の 01 ゲームはセパレートブル・ダブルアウトとして評価します (League Order の標準。ATDO・TDO・TDA はオーナー確認済み)。ソフトダーツの大会は自動では評価しません。ルールが違う試合だけ、評価欄でその試合のルールを指定できます (この端末だけに保存)。記録に狙いは無いため、判断の良し悪しは評価しません。オーダー・データには影響せず、バックアップにも含まれません。
         </p>
       </Accordion>
 

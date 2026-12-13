@@ -474,6 +474,15 @@ export function parseGameDetail(raw: unknown): GameDetail {
 // match/live — the current state of one game (or of the card, by tmid / scid)
 // ---------------------------------------------------------------------------
 
+/**
+ * The largest round number a leg's record is read with. n01 has no such limit; a number above it (or not a
+ * whole number) is a broken record, never used to size a table or a loop (the score sheet, アレンジ評価).
+ */
+export const MAX_ROUND = 999;
+
+/** A round number a visit can have (1 to `MAX_ROUND`). */
+export const isRoundNumber = (round: number): boolean => Number.isInteger(round) && round >= 1 && round <= MAX_ROUND;
+
 export interface LiveThrow01 {
   kind: '01';
   side: 0 | 1;
