@@ -33,7 +33,7 @@ export const CHANGELOG: ChangelogEntry[] = [
     id: 'pr-77',
     prs: [77],
     version: '1.15.0',
-    date: '2026-12-13',
+    date: '2026-12-14',
     title: 'アレンジ練習と、試合の Leg 履歴のアレンジ評価',
     items: [
       'ホーム・その他・メニューに「アレンジ練習」を追加しました。01 Arrangement Support の公開版を、単体アプリと同じ全画面で使えます（CHECKOUT・SETUP・TRAINING・SIMULATION など）。左上の「◂ League Orderに戻る」で元の画面に戻ります。画面を開いたときだけ読み込み、単体アプリでも開けます',
