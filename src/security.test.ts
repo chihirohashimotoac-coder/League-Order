@@ -50,8 +50,15 @@ describe('security review (Phase 6 §11)', () => {
     // `preview/demoN01.ts` is the review preview's stand-in for n01: it answers n01 URLs from
     // demo data instead of sending them, and exists only in a `PREVIEW_DEMO_N01=1` preview build
     // (checked below), never in the production bundle.
-    const allowed = ['integrations/n01/client.ts', 'preview/demoN01.ts'];
+    // `features/arrange/engineClient.ts` reads one public static file of 01 Arrangement Support
+    // (which engine is published, docs/ARRANGE_INTEGRATION.md), checked below: that file only,
+    // GET, without cookies.
+    const allowed = ['integrations/n01/client.ts', 'preview/demoN01.ts', 'features/arrange/engineClient.ts'];
     expect(offenders(networkFetch).filter((path) => !allowed.includes(path))).toEqual([]);
+    const engineClient = files.find((file) => file.path === 'features/arrange/engineClient.ts')!.text;
+    expect([...engineClient.matchAll(/\bfetch\(([^)]*)\)/g)].map((match) => match[1])).toEqual([
+      "ARRANGE_ENGINE_VERSION_URL, { cache: 'no-cache', credentials: 'omit', signal: controller.signal }",
+    ]);
     expect(offenders(networkFetch)).toContain('integrations/n01/client.ts');
     const main = files.find((file) => file.path === 'main.tsx')!.text;
     const guarded = main.slice(main.indexOf('if (__PREVIEW_DEMO_N01__) {'));

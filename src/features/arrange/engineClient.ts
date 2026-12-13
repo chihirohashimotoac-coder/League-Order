@@ -83,8 +83,9 @@ async function readPublished(): Promise<Published | null> {
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), PUBLISHED_TIMEOUT_MS);
   try {
-    // `no-cache`: revalidated with the server even when the HTTP cache holds a copy.
-    const response = await fetch(ARRANGE_ENGINE_VERSION_URL, { cache: 'no-cache', signal: controller.signal });
+    // `no-cache`: revalidated with the server even when the HTTP cache holds a copy. A public
+    // static file: no cookies, nothing about the user is sent.
+    const response = await fetch(ARRANGE_ENGINE_VERSION_URL, { cache: 'no-cache', credentials: 'omit', signal: controller.signal });
     if (!response.ok) return null;
     const body: unknown = await response.json();
     if (!isRec(body) || body.protocol !== PROTOCOL || typeof body.commit !== 'string' || !body.commit || body.commit.length > 64 || !Array.isArray(body.supportedVersions)) return null;
