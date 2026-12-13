@@ -4,8 +4,8 @@
  * アレンジ評価のスコア履歴は、すべて n01 の公開 API (`match/get`・`match/throws`) から読む。n01 の記録には
  * 上がり方・ブル・入り方の項目が無い。そこで、上がり方とブルは次の順に決める (上が優先)。
  * 1. 試合に紐づく明示的な情報と記録の矛盾 (ゲーム枠が 01 でない・Leg の開始点がゲーム枠と違う) → 判定不能。
- * 2. 利用者による指定 (その試合だけ。例外のための手段)。
- * 3. 試合の情報を読み込み中・取得に失敗 → 保留 (判定不能。再取得で戻る)。
+ * 2. 試合の情報を読み込み中 → 保留 (枠が分かるまで、利用者の指定も使わない)。
+ * 3. 利用者による指定 (その試合だけ。例外のための手段)。取得に失敗したとき (保留・再取得) もこれは使う。
  * 4. 主催団体のルールとしてオーナーが確認したリーグ (`OWNER_CONFIRMED`、ダブルアウト・セパレートブル)。
  * 5. 標準評価条件: n01 の 01 ゲームはダブルアウト・セパレートブルとして評価する (League Order の製品仕様。
  *    n01 の公式仕様ではない)。大会がソフトダーツ (`softdarts`) なら使わない (ファットブルなどがありうる)。
@@ -135,6 +135,8 @@ export function resolveRules(context: GameRuleContext | null, own: UserRules | n
     return { kind: 'unknown', note: `この Leg の開始点 (${start.join('・')}) が、日程のゲーム枠の開始点 (${slot.startScore}) と合わないため、記録と矛盾します。`, choosable: false, rules: null };
   }
   const rules = context.mid ? own : null;
+  // While the competition is read its slot is not known yet: a choice waits for it (the start check above).
+  if (context.held === 'loading') return { kind: 'unknown', note: HELD_NOTES.loading, choosable: context.mid !== null, rules };
   if (rules && ((rules.out !== null && rules.out !== 'double') || (rules.bull !== null && rules.bull !== 'separate'))) return { kind: 'unsupported', rules };
   if (rules?.out && rules.bull) return { kind: 'user', rules };
   const choosable = context.mid !== null;

@@ -69,6 +69,9 @@ describe('ルール判定の優先順位', () => {
     const failed = resolveRules({ ...N01_GAME, mid: 'm1', held: 'failed' }, null, START);
     expect(failed.kind === 'unknown' && failed.choosable && failed.note).toMatch(/取得できなかった.*保留/u);
     expect(resolveRules({ ...N01_GAME, mid: 'm1', held: 'failed' }, chosen('double', 'separate'), START).kind).toBe('user');
+    // 読み込み中はゲーム枠 (開始点の照合) が分からないため、指定があっても評価を始めない。
+    const waiting = resolveRules({ ...N01_GAME, mid: 'm1', held: 'loading' }, chosen('double', 'separate'), START);
+    expect(waiting.kind === 'unknown' && waiting.choosable && waiting.rules?.out).toBe('double');
     expect(resolveRules({ ...N01_GAME, mid: 'm1', held: null }, null, START).kind).toBe('standard');
   });
 
