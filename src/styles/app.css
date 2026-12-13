@@ -10672,32 +10672,26 @@ body {
 
 /* ------------------------------------------------- アレンジ練習 (01 Arrangement Support) */
 
-/* The embedded app scrolls itself: the page is exactly the space between header and tab bar,
-   so there is one scroll area, not two. */
+/* While アレンジ練習 is shown it covers the screen: League Order's shell (header, tab bar,
+   breadcrumbs, menus, ハリマル) is not shown at all, so there is one scroll area — the app's. */
 .app.is-arrange {
-  height: 100vh;
-  height: 100dvh;
-  overflow: hidden;
-}
-
-.app.is-arrange .app-main {
-  display: flex;
-  flex-direction: column;
-  min-height: 0;
-  padding: var(--space-2) var(--space-2) calc(var(--nav-height) + var(--safe-bottom));
-}
-
-/* アレンジ練習 is kept outside the screen's (keyed) view: the view is empty there. */
-.app.is-arrange .page-view {
   display: none;
 }
 
+/* 01 Arrangement Support over the whole screen, as when it is used on its own. The strip of the
+   back button and the safe areas take the app's own background (read from its page). */
 .arrange-page {
+  position: fixed;
+  inset: 0;
+  z-index: 1000;
   display: flex;
-  flex: 1;
   flex-direction: column;
-  gap: var(--space-2);
-  min-height: 0;
+  height: 100vh;
+  height: 100dvh;
+  padding: 0 env(safe-area-inset-right, 0px) env(safe-area-inset-bottom, 0px) env(safe-area-inset-left, 0px);
+  background: var(--arrange-bg);
+  color: var(--arrange-fg);
+  overscroll-behavior: none;
 }
 
 /* Kept loaded while another screen is shown. */
@@ -10705,32 +10699,55 @@ body {
   display: none;
 }
 
-.arrange-toolbar {
-  display: flex;
+.arrange-fallback {
+  position: fixed;
+  inset: 0;
+  z-index: 1000;
+  margin: 0;
+  padding: calc(16px + var(--safe-top)) 16px;
+}
+
+.arrange-bar {
+  flex-shrink: 0;
+  padding-top: var(--safe-top);
+}
+
+/* Small and quiet: the app's own text colour, no frame; the tap area is still a full target. */
+.arrange-back {
+  display: inline-flex;
   align-items: center;
   gap: 4px;
+  min-height: var(--tap-target);
+  padding: 0 12px;
+  border: 0;
+  background: none;
+  color: inherit;
+  font: inherit;
+  font-size: 13px;
+  font-weight: 600;
+  opacity: 0.72;
+  cursor: pointer;
 }
 
-/* One line on a phone: the label gives way to the two actions. */
-.arrange-toolbar > .grow {
-  min-width: 0;
-  overflow: hidden;
-  white-space: nowrap;
-  text-overflow: ellipsis;
+.arrange-back:hover,
+.arrange-back:focus-visible {
+  opacity: 1;
 }
 
-.arrange-toolbar > .btn {
-  flex-shrink: 0;
+.arrange-back:focus-visible {
+  outline: 2px solid currentColor;
+  outline-offset: -4px;
+  border-radius: 8px;
+}
+
+.arrange-notice {
+  margin: 0 8px 8px;
 }
 
 .arrange-frame-wrap {
   position: relative;
   flex: 1;
   min-height: 0;
-  border: 1px solid var(--color-border);
-  border-radius: 12px;
-  overflow: hidden;
-  background: var(--color-surface-1);
 }
 
 .arrange-frame {

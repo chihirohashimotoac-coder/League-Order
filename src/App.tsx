@@ -79,10 +79,21 @@ export function App(): React.JSX.Element {
   const [arrangeKept, setArrangeKept] = useState(false);
   if (page === 'arrange' && !arrangeKept) setArrangeKept(true);
   const arrangeView = arrangeKept ? (
-    <Suspense fallback={page === 'arrange' ? <p className="small-text muted">読み込み中…</p> : null}>
-      <ArrangePage hidden={page !== 'arrange'} />
+    <Suspense key="arrange" fallback={page === 'arrange' ? <p className="small-text muted arrange-fallback">読み込み中…</p> : null}>
+      <ArrangePage hidden={page !== 'arrange'} onLeave={leaveArrange} />
     </Suspense>
   ) : null;
+  /**
+   * Every shell (watching without a team, registering, the team's) is returned with アレンジ練習
+   * beside it, in the same place: switching shells never reloads the practice. While it is shown
+   * it covers the screen and the shell is hidden (`is-arrange`).
+   */
+  const withArrange = (shell: React.JSX.Element): React.JSX.Element => (
+    <>
+      {shell}
+      {arrangeView}
+    </>
+  );
   const watchLink = useWatchLink();
   const [session, setSession] = useState<UndoableState | null>(null);
   const [diagnostics, setDiagnostics] = useState<Diagnostic[]>([]);
@@ -676,12 +687,12 @@ export function App(): React.JSX.Element {
     const viewerPage: Page = page === 'result' ? 'setup' : page === 'players' || page === 'formats' || page === 'pairs' || page === 'history' ? 'more' : page;
     const watching = viewerPage === 'watch' || viewerPage === 'live' || viewerPage === 'matches';
     const viewerTitle = watching ? (store.settings.watch?.title ?? PAGE_TITLES.watch) : viewerPage === 'home' ? 'ホーム' : PAGE_TITLES[viewerPage];
-    const viewerBack = viewerPage === 'settings' || viewerPage === 'arrange' ? BACK_TARGETS[viewerPage] : undefined;
-    return (
+    const viewerBack = viewerPage === 'settings' ? BACK_TARGETS[viewerPage] : undefined;
+    return withArrange(
       <div className={['app viewer-shell', viewerPage === 'arrange' ? 'is-arrange' : ''].filter(Boolean).join(' ')}>
         <header className="app-header">
           {viewerBack ? (
-            <button type="button" className="btn icon ghost header-back" onClick={() => (viewerPage === 'arrange' ? leaveArrange() : setPage(viewerBack))} aria-label="戻る">
+            <button type="button" className="btn icon ghost header-back" onClick={() => setPage(viewerBack)} aria-label="戻る">
               <Icon name="chevronLeft" size={24} />
             </button>
           ) : (
@@ -697,7 +708,7 @@ export function App(): React.JSX.Element {
             チームを登録
           </button>
         </header>
-        <main className={['app-main', watching || viewerPage === 'analytics' || viewerPage === 'home' || viewerPage === 'arrange' ? 'wide' : ''].filter(Boolean).join(' ')}>
+        <main className={['app-main', watching || viewerPage === 'analytics' || viewerPage === 'home' ? 'wide' : ''].filter(Boolean).join(' ')}>
           {applyUpdate ? (
             <div className="notice info">
               <Icon name="refresh" size={18} />
@@ -723,19 +734,18 @@ export function App(): React.JSX.Element {
             {viewerPage === 'more' ? <MorePage onNavigate={setPage} onShowChangelog={() => setShowChangelog(true)} onRegister={register} /> : null}
             {viewerPage === 'settings' ? <SettingsPage /> : null}
           </div>
-          {arrangeView}
         </main>
         <TabBar active={TAB_FOR_PAGE[viewerPage] ?? viewerPage} onSelect={setPage} />
         {showChangelog ? <ChangelogSheet onClose={() => setShowChangelog(false)} /> : null}
         {otherDialogOpen ? null : whatsNewSheet}
         {/* ハリマル (装飾。足場のある画面だけ・操作や読み上げには関与しない) */}
         <HarimaruLayer page={viewerPage} />
-      </div>
+      </div>,
     );
   }
 
   if (!hasTeams) {
-    return (
+    return withArrange(
       <WelcomePage
         onWatchBack={store.settings.watch || store.settings.me ? () => setRegistering(false) : undefined}
         onCreated={(next) => {
@@ -746,7 +756,7 @@ export function App(): React.JSX.Element {
             setPage('home');
           }
         }}
-      />
+      />,
     );
   }
 
@@ -757,22 +767,21 @@ export function App(): React.JSX.Element {
 
   const hasActionBar =
     page === 'setup' || page === 'result' || page === 'players' || page === 'formats';
-  const wide = page === 'arrange' || page === 'home' || page === 'setup' || page === 'result' || page === 'analytics' || page === 'matches' || page === 'live' || page === 'watch';
+  const wide = page === 'home' || page === 'setup' || page === 'result' || page === 'analytics' || page === 'matches' || page === 'live' || page === 'watch';
   const backTarget = BACK_TARGETS[page];
   const activeTab = TAB_FOR_PAGE[page] ?? page;
   const teamName = store.activeTeam?.name ?? 'チーム未設定';
   const title = page === 'home' ? (store.activeTeam?.name ?? PAGE_TITLES.home) : PAGE_TITLES[page];
   const stateMeta = STATE_META[lifecycle];
 
-  return (
+  return withArrange(
     <div className={['app', page === 'arrange' ? 'is-arrange' : ''].filter(Boolean).join(' ')}>
       <header className="app-header">
         {backTarget ? (
           <button
             type="button"
             className="btn icon ghost header-back"
-            // アレンジ練習 returns to where it was opened from (home, the menu or a 観戦 card).
-            onClick={() => (page === 'arrange' ? leaveArrange() : setPage(backTarget))}
+            onClick={() => setPage(backTarget)}
             aria-label="戻る"
           >
             <Icon name="chevronLeft" size={24} />
@@ -807,7 +816,7 @@ export function App(): React.JSX.Element {
           .filter(Boolean)
           .join(' ')}
       >
-        {page === 'arrange' ? null : <Breadcrumbs page={page} onNavigate={setPage} />}
+        <Breadcrumbs page={page} onNavigate={setPage} />
         {applyUpdate ? (
           <div className="notice info">
             <Icon name="refresh" size={18} />
@@ -923,7 +932,6 @@ export function App(): React.JSX.Element {
           </Suspense>
         ) : null}
         </div>
-        {arrangeView}
       </main>
 
       <TabBar
@@ -972,7 +980,7 @@ export function App(): React.JSX.Element {
           }}
         />
       ) : null}
-    </div>
+    </div>,
   );
 }
 
