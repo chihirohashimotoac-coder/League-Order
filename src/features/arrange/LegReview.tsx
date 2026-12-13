@@ -38,11 +38,47 @@ function errorText(code: string, message: string): string {
  * 01 Arrangement Support only when opened. Each visit from 350 or below shows what was left and
  * what came of it, with the app's recommendation at the start, the reasons and the other leaves
  * three darts could reach — folded per visit. It never judges a decision: the record has no aim.
+ *
+ * 01 Arrangement Support is asked for Double Out with a separate bull only, so a leg is evaluated
+ * only when its match is known to play them (`rulesConfirmed`). n01 records neither the out rule
+ * nor the bull, and League Order shows any n01 competition: no caller confirms them today, so the
+ * panel says why and never asks the engine. The rules are never guessed (docs/ARRANGE_INTEGRATION.md §4).
  */
-export function LegReview({ leg, names, at }: { leg: ThrowLeg; names: [string, string]; at: (side: 0 | 1) => 0 | 1 }): React.JSX.Element | null {
+export function LegReview({
+  leg,
+  names,
+  at,
+  rulesConfirmed = false,
+}: {
+  leg: ThrowLeg;
+  names: [string, string];
+  at: (side: 0 | 1) => 0 | 1;
+  /** The match is known to play Double Out with a separate bull (from a confirmed source, never n01's record). */
+  rulesConfirmed?: boolean;
+}): React.JSX.Element | null {
   const enabled = useArrangeReviewEnabled();
   const [open, setOpen] = useState(false);
-  const { rounds, skipped, state, retry } = useLegReview(enabled ? leg : null, open);
+  const { rounds, skipped, state, retry } = useLegReview(enabled && rulesConfirmed ? leg : null, open);
+  if (!enabled || !leg.ended || leg.bull) return null;
+  if (!rulesConfirmed) {
+    return (
+      <details className="disclosure leg-review" data-testid="leg-review">
+        <summary>
+          <Icon name="target" />
+          <span className="grow" style={{ minWidth: 0 }}>
+            <span className="summary-title">Leg {leg.index + 1} のアレンジ評価</span>
+            <span className="summary-note">評価対象外 (試合のルールを確認できません)</span>
+          </span>
+          <Icon name="chevronDown" className="chev" />
+        </summary>
+        <div className="disclosure-body small-text">
+          <p className="muted" style={{ margin: 0 }} data-testid="leg-review-rules">
+            この試合が Double Out・セパレートブルであることを確認できないため、評価しません。n01 の記録には上がり方（Double Out など）とブル（セパレート・ファット）のルールが含まれず、ルールを推測して評価することはしません。
+          </p>
+        </div>
+      </details>
+    );
+  }
   // A finished 01 leg without a single visit in the record still says why nothing is shown.
   const noRecord = rounds.length === 0 && skipped.length === 0 && leg.ended && !leg.bull;
   if (!enabled || (rounds.length === 0 && skipped.length === 0 && !noRecord)) return null;

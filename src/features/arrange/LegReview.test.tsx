@@ -38,9 +38,19 @@ beforeEach(() => {
 afterEach(cleanup);
 
 describe('アレンジ評価 (Leg 履歴)', () => {
+  it('without the match rules confirmed (n01 never records them), says why and never asks the engine', async () => {
+    render(<LegReview leg={LEG} names={['青木', '加藤']} at={(side) => side} />);
+    expect(screen.getByTestId('leg-review').textContent).toMatch(/評価対象外/u);
+    open();
+    expect(screen.getByTestId('leg-review-rules').textContent).toMatch(/Double Out・セパレートブル.*確認できない/u);
+    await flush();
+    expect(requestEngine).not.toHaveBeenCalled();
+    expect(screen.queryByTestId('leg-review-engine')).toBeNull();
+  });
+
   it('asks the engine only when opened, then shows each visit from 350 or below and the engine version', async () => {
     requestEngine.mockResolvedValue({ data: { rounds: fixture.results }, engine: ENGINE, latest: true });
-    render(<LegReview leg={LEG} names={['青木', '加藤']} at={(side) => side} />);
+    render(<LegReview leg={LEG} names={['青木', '加藤']} at={(side) => side} rulesConfirmed />);
     expect(requestEngine).not.toHaveBeenCalled();
     open();
     await flush();
@@ -61,7 +71,7 @@ describe('アレンジ評価 (Leg 履歴)', () => {
 
   it('shows a failure with a retry, and the rest stays as it is', async () => {
     requestEngine.mockRejectedValueOnce(new EngineError('TIMEOUT', '評価エンジンから応答がありませんでした。'));
-    render(<LegReview leg={LEG} names={['青木', '加藤']} at={(side) => side} />);
+    render(<LegReview leg={LEG} names={['青木', '加藤']} at={(side) => side} rulesConfirmed />);
     open();
     await flush();
     expect(screen.getByTestId('leg-review-error').textContent).toContain('評価できませんでした');
@@ -74,7 +84,7 @@ describe('アレンジ評価 (Leg 履歴)', () => {
 
   it('a malformed answer is not shown as an evaluation', async () => {
     requestEngine.mockResolvedValue({ data: { rounds: fixture.results.slice(1) }, engine: ENGINE, latest: true });
-    render(<LegReview leg={LEG} names={['青木', '加藤']} at={(side) => side} />);
+    render(<LegReview leg={LEG} names={['青木', '加藤']} at={(side) => side} rulesConfirmed />);
     open();
     await flush();
     expect(screen.getByTestId('leg-review-error').textContent).toContain('応答を読めません');
@@ -83,7 +93,7 @@ describe('アレンジ評価 (Leg 履歴)', () => {
   it('heads a visit with what the engine found, not the raw finish flag', async () => {
     const inconsistent = { id: '0:0:5', status: 'not-evaluated', reason: 'INCONSISTENT', noteJa: '記録のつじつまが合いません。', start: null, outcome: null, alternatives: [], improvementJa: null };
     requestEngine.mockResolvedValue({ data: { rounds: [...fixture.results.filter((r) => r.id !== '0:0:5'), inconsistent] }, engine: ENGINE, latest: true });
-    render(<LegReview leg={LEG} names={['青木', '加藤']} at={(side) => side} />);
+    render(<LegReview leg={LEG} names={['青木', '加藤']} at={(side) => side} rulesConfirmed />);
     open();
     await flush();
     const text = screen.getByTestId('leg-review').textContent ?? '';
@@ -93,7 +103,7 @@ describe('アレンジ評価 (Leg 履歴)', () => {
 
   it('shows a leg with no visit to send without asking the engine', async () => {
     const noStart: ThrowLeg = { ...LEG, start: null, throws: [{ kind: '01', side: 1, round: 1, score: 60, left: 41, darts: 3, finish: false, member: null }] };
-    render(<LegReview leg={noStart} names={['青木', '加藤']} at={(side) => side} />);
+    render(<LegReview leg={noStart} names={['青木', '加藤']} at={(side) => side} rulesConfirmed />);
     open();
     await flush();
     expect(requestEngine).not.toHaveBeenCalled();
@@ -103,13 +113,13 @@ describe('アレンジ評価 (Leg 履歴)', () => {
   it('an unknown reason code shows a dash, and a finished leg without a visit says so', async () => {
     const odd = { id: '0:0:5', status: 'not-evaluated', reason: 'toString', noteJa: null, start: null, outcome: null, alternatives: [], improvementJa: null };
     requestEngine.mockResolvedValue({ data: { rounds: [...fixture.results.filter((r) => r.id !== '0:0:5'), odd] }, engine: ENGINE, latest: true });
-    render(<LegReview leg={LEG} names={['青木', '加藤']} at={(side) => side} />);
+    render(<LegReview leg={LEG} names={['青木', '加藤']} at={(side) => side} rulesConfirmed />);
     open();
     await flush();
     expect(screen.getByTestId('leg-review').textContent).toContain('R5 ・ 40 → —');
     cleanup();
 
-    render(<LegReview leg={{ ...LEG, throws: [] }} names={['青木', '加藤']} at={(side) => side} />);
+    render(<LegReview leg={{ ...LEG, throws: [] }} names={['青木', '加藤']} at={(side) => side} rulesConfirmed />);
     open();
     await flush();
     expect(screen.getByTestId('leg-review-no-record').textContent).toContain('投擲の記録が無い');
@@ -118,13 +128,13 @@ describe('アレンジ評価 (Leg 履歴)', () => {
 
   it('is hidden when turned off in the settings', () => {
     saveArrangeReviewEnabled(false);
-    render(<LegReview leg={LEG} names={['青木', '加藤']} at={(side) => side} />);
+    render(<LegReview leg={LEG} names={['青木', '加藤']} at={(side) => side} rulesConfirmed />);
     expect(screen.queryByTestId('leg-review')).toBeNull();
   });
 
   it('says so when the engine could not be checked against the published one (offline, say)', async () => {
     requestEngine.mockResolvedValue({ data: { rounds: fixture.results }, engine: ENGINE, latest: false });
-    render(<LegReview leg={LEG} names={['青木', '加藤']} at={(side) => side} />);
+    render(<LegReview leg={LEG} names={['青木', '加藤']} at={(side) => side} rulesConfirmed />);
     open();
     await flush();
     expect(screen.getByTestId('leg-review-engine').textContent).toContain('v1.8.0 (aa12f54)');

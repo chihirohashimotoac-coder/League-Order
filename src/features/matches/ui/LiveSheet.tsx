@@ -362,7 +362,7 @@ export function LiveSheet({
                     {' '}・ 別案 <strong>{second.route.join(' ')}</strong> <span className="muted small-text">(推奨度 {second.grade})</span>
                   </span>
                 ) : null}
-                <span className="muted small-text"> ・ 01 Arrangement Support の基準ルート ({tableVersion})</span>
+                <span className="muted small-text"> ・ 01 Arrangement Support の基準ルート (Double Out・セパレートブルの場合 ・ {tableVersion})</span>
               </p>
             ) : !cricket && left && thrower !== null && left[thrower] <= 170 && left[thrower] > 1 ? (
               <p className="ns-route muted">残り {left[thrower]} は 3 本で上がれない数字です (セットアップ)。</p>

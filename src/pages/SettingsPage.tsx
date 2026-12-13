@@ -180,7 +180,7 @@ export function SettingsPage(): React.JSX.Element {
           <span className="small-text">試合の Leg 履歴にアレンジ評価を表示する</span>
         </label>
         <p className="tiny muted" style={{ marginBottom: 0 }}>
-          終了した 01 の Leg で、各ラウンドの残し方と結果を 01 Arrangement Support が評価します (開いたときだけ)。League Order の試合はすべて Double Out・セパレートブルとして評価します。記録に狙いは無いため、判断の良し悪しは評価しません。オーダー・データには影響せず、バックアップにも含まれません。
+          終了した 01 の Leg で、各ラウンドの残し方と結果を 01 Arrangement Support が評価します (開いたときだけ)。評価するのは Double Out・セパレートブルと確認できた試合だけです。n01 の記録には上がり方とブルのルールが含まれないため、現在はどの試合も評価対象外と表示されます（ルールは推測しません）。記録に狙いは無いため、判断の良し悪しは評価しません。オーダー・データには影響せず、バックアップにも含まれません。
         </p>
       </Accordion>
 

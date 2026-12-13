@@ -4,8 +4,9 @@ import type { LiveThrow01, ThrowLeg } from '../matches/parse';
  * The evaluation of a leg's rounds by 01 Arrangement Support (protocol v1, `evaluate-rounds`).
  *
  * Only the numbers of each visit are sent — start, scored, left, darts, finished — never a
- * name, a team or an id of n01. League Order's games are all Double Out with a separate bull,
- * so the rules are fixed. The record holds no aim, so this is an evaluation of what was left
+ * name, a team or an id of n01. The rules sent are Double Out with a separate bull: a leg is
+ * only sent when its match is known to play them (`LegReview`'s `rulesConfirmed`; n01 does not
+ * record them). The record holds no aim, so this is an evaluation of what was left
  * and what came of it, never of a decision (docs/ARRANGE_INTEGRATION.md §4).
  */
 
