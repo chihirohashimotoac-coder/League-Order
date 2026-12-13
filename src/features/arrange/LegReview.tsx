@@ -4,107 +4,196 @@ import type { ThrowLeg } from '../matches/parse';
 import { useArrangeReviewEnabled } from './preference';
 import { afterInconsistent, type RoundInput, type RoundReview, type SkippedRound } from './review';
 import { useLegReview } from './useLegReview';
-import { BULL_LABELS, OUT_LABELS, evaluationGate, resolveRules, saveUserRules, useStoredRules, type BullRule, type GameRuleContext, type OutRule, type RuleVerdict } from './matchRules';
+import {
+  BULL_LABELS,
+  OUT_LABELS,
+  evaluationGate,
+  resolveRules,
+  ruleScopes,
+  saveUserRules,
+  useStoredRules,
+  type BullRule,
+  type GameRuleContext,
+  type OfficialRuleSource,
+  type OutRule,
+  type RuleScope,
+  type RuleVerdict,
+} from './matchRules';
 
 /** A leg shown without its game (no caller passes one): nothing to look the rules up by. */
-const NO_CONTEXT: RuleVerdict = { kind: 'unknown', reason: 'NO_SOURCE', note: 'この試合のルールを確認できません。', scope: null, partial: null };
+const NO_CONTEXT: RuleVerdict = { kind: 'unknown', reason: 'NO_SOURCE', note: 'この試合のルールを確認できません。', official: null, partial: null, scope: null };
 
 function blockedNote(verdict: RuleVerdict): string {
   if (verdict.kind === 'unsupported') return '評価対象外 (01AS 非対応のルール)';
   if (verdict.kind === 'unknown') return '評価対象外 (ルール未確認)';
-  return '評価対象外 (入り方を確認できません)';
+  return '評価対象外 (この Leg にルールを当てはめられません)';
 }
+
+/** Which items came from the rulebook and which from the user, for the panel's notes. */
+function basisText(verdict: RuleVerdict): string {
+  if (verdict.kind === 'official') return '公式ルール';
+  if (verdict.kind !== 'user' || !verdict.official) return '利用者による指定';
+  const of = (official: boolean): string => (official ? '公式ルール' : '利用者による指定');
+  return `上がり方: ${of(verdict.official.source.out !== null)} / ブル: ${of(verdict.official.source.bull !== null)}`;
+}
+
+function SourceLine({ source }: { source: OfficialRuleSource }): React.JSX.Element {
+  return (
+    <p className="tiny muted" style={{ margin: '4px 0 0' }}>
+      出典: {source.organization}{' '}
+      {source.documents.map((doc) => (
+        <a key={doc.url} href={doc.url} target="_blank" rel="noreferrer noopener" style={{ marginRight: 6 }}>
+          {doc.title}
+        </a>
+      ))}
+      (確認日 {source.checkedOn})
+    </p>
+  );
+}
+
+const rulesText = (out: OutRule | null, bull: BullRule | null): string => [out ? OUT_LABELS[out] : null, bull ? BULL_LABELS[bull] : null].filter(Boolean).join('・');
 
 /**
  * Where the rules come from — 公式ルール確認済み / 利用者による指定 / ルール未確認 / 01AS 非対応 — and,
- * when no rulebook settles them, the choice of rules for the game's scope (never pre-selected).
+ * when no rulebook settles them all, the choice of the rest (never pre-selected), for this game alone
+ * unless the user shares it with the games of the same format.
  */
-function RuleStatus({ verdict }: { verdict: RuleVerdict }): React.JSX.Element {
+function RuleStatus({ verdict, context }: { verdict: RuleVerdict; context: GameRuleContext | null }): React.JSX.Element {
   const [editing, setEditing] = useState(false);
   if (verdict.kind === 'official' || (verdict.kind === 'unsupported' && verdict.by === 'official')) {
     const source = verdict.source!;
     return (
-      <div className="rule-status" data-testid="rule-status" data-kind="official">
+      <div className="rule-status" data-testid="rule-status" data-kind={verdict.kind === 'official' ? 'official' : 'unsupported'}>
         <p style={{ margin: 0 }}>
-          <span className="badge small">公式ルール確認済み</span> {OUT_LABELS[source.out]}・{BULL_LABELS[source.bull]}
+          <span className="badge small">{verdict.kind === 'official' ? '公式ルール確認済み' : '01AS 非対応のルール (公式)'}</span> {rulesText(source.out, source.bull)}
           {verdict.kind === 'official' ? ` ・ ${verdict.game.label}` : ''}
         </p>
-        <p className="tiny muted" style={{ margin: '4px 0 0' }}>
-          出典: {source.organization}{' '}
-          {source.documents.map((doc) => (
-            <a key={doc.url} href={doc.url} target="_blank" rel="noreferrer noopener" style={{ marginRight: 6 }}>
-              {doc.title}
-            </a>
-          ))}
-          (確認日 {source.checkedOn})
-        </p>
+        <SourceLine source={source} />
       </div>
     );
   }
-  const scope = verdict.scope;
+  const official = verdict.official;
+  const scopes = context ? ruleScopes(context) : { match: null, shared: null };
   const chosen = verdict.kind === 'user' ? verdict.rules : verdict.kind === 'unsupported' ? { out: verdict.out, bull: verdict.bull } : verdict.partial;
-  const picker = scope && (verdict.kind !== 'user' || editing) ? <RulePicker scopeKey={scope.key} scopeLabel={scope.label} out={chosen?.out ?? null} bull={chosen?.bull ?? null} /> : null;
-  if (verdict.kind === 'unknown') {
-    return (
-      <div className="rule-status" data-testid="rule-status" data-kind="unknown">
-        <p style={{ margin: 0 }}>
-          <span className="badge small">ルール未確認</span>
-        </p>
-        {picker ?? <p className="tiny muted">この試合はルールを指定できません。</p>}
-      </div>
-    );
-  }
+  const picker =
+    scopes.match && (verdict.kind !== 'user' || editing) ? (
+      <RulePicker
+        scopes={scopes}
+        current={verdict.scope}
+        out={chosen?.out ?? null}
+        bull={chosen?.bull ?? null}
+        fixedOut={official?.source.out ?? null}
+        fixedBull={official?.source.bull ?? null}
+      />
+    ) : null;
+  const badge = verdict.kind === 'user' ? '利用者による指定' : verdict.kind === 'unknown' ? 'ルール未確認' : '01AS 非対応のルール';
+  const kind = verdict.kind === 'user' ? 'user' : verdict.kind === 'unknown' ? 'unknown' : 'unsupported';
+  const userPart = verdict.kind === 'unknown' ? '' : rulesText(official?.source.out ? null : chosen?.out ?? null, official?.source.bull ? null : chosen?.bull ?? null);
   return (
-    <div className="rule-status" data-testid="rule-status" data-kind={verdict.kind === 'user' ? 'user' : 'unsupported'}>
-      <p style={{ margin: 0 }}>
-        <span className="badge small">{verdict.kind === 'user' ? '利用者による指定' : '01AS 非対応のルール'}</span> {chosen ? `${OUT_LABELS[chosen.out!]}・${BULL_LABELS[chosen.bull!]}` : ''}{' '}
-        <span className="tiny muted">(公式ルールの確認ではありません)</span>{' '}
+    <div className="rule-status" data-testid="rule-status" data-kind={kind}>
+      {official ? (
+        <div data-testid="rule-official-part">
+          <p style={{ margin: 0 }}>
+            <span className="badge small">公式ルール確認済み</span> {rulesText(official.source.out, official.source.bull)} ・ {official.game.label}
+            {official.game.in === 'double' ? ' (ダブルイン)' : ''}
+          </p>
+          <SourceLine source={official.source} />
+        </div>
+      ) : null}
+      <p style={{ margin: official ? '6px 0 0' : 0 }}>
+        <span className="badge small">{badge}</span> {userPart}
+        {verdict.kind !== 'unknown' ? (
+          <>
+            {' '}
+            <span className="tiny muted">(公式ルールの確認ではありません)</span>
+          </>
+        ) : null}{' '}
         {verdict.kind === 'user' && !editing ? (
           <button type="button" className="btn small" onClick={() => setEditing(true)} data-testid="rule-edit">
             変更
           </button>
         ) : null}
       </p>
-      {scope && !picker ? <p className="tiny muted" style={{ margin: '4px 0 0' }}>適用範囲: {scope.label}</p> : null}
-      {picker}
+      {verdict.kind === 'unknown' && verdict.reason === 'PARTIAL' ? <p className="tiny muted" style={{ margin: '4px 0 0' }}>{verdict.note}</p> : null}
+      {verdict.scope && !picker ? <p className="tiny muted" style={{ margin: '4px 0 0' }}>適用範囲: {verdict.scope.label}</p> : null}
+      {picker ?? (verdict.kind === 'unknown' ? <p className="tiny muted">この試合はルールを指定できません。</p> : null)}
     </div>
   );
 }
 
-function RulePicker({ scopeKey, scopeLabel, out, bull }: { scopeKey: string; scopeLabel: string; out: OutRule | null; bull: BullRule | null }): React.JSX.Element {
-  const save = (nextOut: OutRule | null, nextBull: BullRule | null): void => {
-    saveUserRules(scopeKey, nextOut, nextBull);
+function RulePicker({
+  scopes,
+  current,
+  out,
+  bull,
+  fixedOut,
+  fixedBull,
+}: {
+  scopes: { match: RuleScope | null; shared: RuleScope | null };
+  /** Where the choice shown is stored (`null`: nothing chosen yet). */
+  current: RuleScope | null;
+  out: OutRule | null;
+  bull: BullRule | null;
+  /** Items the rulebook settles: shown, not chosen. */
+  fixedOut: OutRule | null;
+  fixedBull: BullRule | null;
+}): React.JSX.Element {
+  // Shared only when the user says so: by default a choice is for this game alone.
+  const [share, setShare] = useState(current !== null && current.key === scopes.shared?.key);
+  const [failed, setFailed] = useState(false);
+  const target = share && scopes.shared ? scopes.shared : scopes.match!;
+  const save = (nextOut: OutRule | null, nextBull: BullRule | null, toShared: boolean): void => {
+    const to = toShared && scopes.shared ? scopes.shared : scopes.match!;
+    const cleared = nextOut === null && nextBull === null;
+    const changes: [string, { out: OutRule | null; bull: BullRule | null } | null][] = [[cleared ? (current?.key ?? to.key) : to.key, cleared ? null : { out: nextOut, bull: nextBull }]];
+    if (!cleared && current && current.key !== to.key) changes.push([current.key, null]);
+    setFailed(!saveUserRules(changes));
   };
+  const select = <T extends string>(id: string, labels: Record<T, string>, value: T | null, onChange: (next: T | null) => void): React.JSX.Element => (
+    <select value={value ?? ''} onChange={(event) => onChange((event.target.value || null) as T | null)} data-testid={id}>
+      <option value="">未確認</option>
+      {(Object.keys(labels) as T[]).map((key) => (
+        <option key={key} value={key}>
+          {labels[key]}
+        </option>
+      ))}
+    </select>
+  );
   return (
     <fieldset className="rule-picker" data-testid="rule-picker">
-      <legend className="tiny">この試合のルールを指定</legend>
+      <legend className="tiny">{fixedOut || fixedBull ? '公式文書に無い項目を指定' : 'この試合のルールを指定'}</legend>
       <label>
         <span>上がり方</span>
-        <select value={out ?? ''} onChange={(event) => save((event.target.value || null) as OutRule | null, bull)} data-testid="rule-out">
-          <option value="">未確認</option>
-          {(Object.keys(OUT_LABELS) as OutRule[]).map((key) => (
-            <option key={key} value={key}>
-              {OUT_LABELS[key]}
-            </option>
-          ))}
-        </select>
+        {fixedOut ? <span data-testid="rule-out-fixed">{OUT_LABELS[fixedOut]} (公式)</span> : select('rule-out', OUT_LABELS, out, (next) => save(next, bull, share))}
       </label>
       <label>
         <span>ブル</span>
-        <select value={bull ?? ''} onChange={(event) => save(out, (event.target.value || null) as BullRule | null)} data-testid="rule-bull">
-          <option value="">未確認</option>
-          {(Object.keys(BULL_LABELS) as BullRule[]).map((key) => (
-            <option key={key} value={key}>
-              {BULL_LABELS[key]}
-            </option>
-          ))}
-        </select>
+        {fixedBull ? <span data-testid="rule-bull-fixed">{BULL_LABELS[fixedBull]} (公式)</span> : select('rule-bull', BULL_LABELS, bull, (next) => save(out, next, share))}
       </label>
-      <p className="tiny muted" style={{ margin: 0 }}>
-        適用範囲: {scopeLabel}。ほかのシーズン・ゲームには引き継ぎません。この端末にだけ保存し、公式ルールの確認としては扱いません。評価できるのはダブルアウト・セパレートブルだけです。
+      {scopes.shared ? (
+        <label className="rule-share">
+          <input
+            type="checkbox"
+            checked={share}
+            onChange={(event) => {
+              setShare(event.target.checked);
+              if (out !== null || bull !== null) save(out, bull, event.target.checked);
+            }}
+            data-testid="rule-share"
+          />
+          <span>{scopes.shared.label}に使う</span>
+        </label>
+      ) : null}
+      <p className="tiny muted" style={{ margin: 0 }} data-testid="rule-scope">
+        適用範囲: {target.label}。ほかのシーズン・形式には引き継ぎません。この端末にだけ保存し、公式ルールの確認としては扱いません。評価できるのはダブルアウト・セパレートブルだけです。
       </p>
+      {failed ? (
+        <p role="alert" className="tiny" style={{ margin: 0 }} data-testid="rule-save-failed">
+          この端末に保存できませんでした。このタブを閉じると、この指定は消えます。
+        </p>
+      ) : null}
       {out !== null || bull !== null ? (
-        <button type="button" className="btn small" onClick={() => save(null, null)} data-testid="rule-clear">
+        <button type="button" className="btn small" onClick={() => save(null, null, share)} data-testid="rule-clear">
           指定を解除
         </button>
       ) : null}
@@ -167,7 +256,7 @@ export function LegReview({
   const [open, setOpen] = useState(false);
   const stored = useStoredRules();
   const verdict = rules ? resolveRules(rules, stored) : NO_CONTEXT;
-  const gate = evaluationGate(verdict, leg.start);
+  const gate = evaluationGate(verdict, rules, leg);
   const rulesKey = 'key' in gate ? gate.key : null;
   const { rounds, skipped, state, retry } = useLegReview(enabled ? leg : null, open, rulesKey);
   if (!enabled || !leg.ended || leg.bull) return null;
@@ -186,7 +275,7 @@ export function LegReview({
           <p className="muted" style={{ marginTop: 0 }} data-testid="leg-review-rules">
             {'blocked' in gate ? gate.blocked : ''} ルールを推測して評価することはしません。
           </p>
-          <RuleStatus key={verdict.kind} verdict={verdict} />
+          <RuleStatus key={verdict.kind} verdict={verdict} context={rules} />
         </div>
       </details>
     );
@@ -207,7 +296,7 @@ export function LegReview({
         <Icon name="target" />
         <span className="grow" style={{ minWidth: 0 }}>
           <span className="summary-title">Leg {leg.index + 1} のアレンジ評価</span>
-          <span className="summary-note">残し方・結果 ({verdict.kind === 'official' ? '公式ルール確認済み' : '利用者が指定したルール'})</span>
+          <span className="summary-note">残し方・結果 ({verdict.kind === 'official' ? '公式ルール確認済み' : verdict.official ? '公式ルールと利用者の指定' : '利用者が指定したルール'})</span>
         </span>
         <Icon name="chevronDown" className="chev" />
       </summary>
@@ -215,7 +304,7 @@ export function LegReview({
         <p className="muted" style={{ marginTop: 0 }}>
           記録された得点と残りから、01 Arrangement Support が「残し方」と「結果」を評価します。記録に狙いは無いため、判断の良し悪しは評価しません。
         </p>
-        <RuleStatus key={verdict.kind} verdict={verdict} />
+        <RuleStatus key={verdict.kind} verdict={verdict} context={rules} />
         {state.status === 'loading' ? (
           <p role="status" className="muted">
             評価中…
@@ -238,7 +327,7 @@ export function LegReview({
         ) : null}
         {state.status === 'done' ? (
           <p className="tiny muted" style={{ marginBottom: 0 }} data-testid="leg-review-engine">
-            評価: 01 Arrangement Support {state.engine.appVersion} ({state.engine.commit.slice(0, 7)}) ・ ダブルアウト・セパレートブルとして評価 ({verdict.kind === 'official' ? '公式ルール' : '利用者による指定'})
+            評価: 01 Arrangement Support {state.engine.appVersion} ({state.engine.commit.slice(0, 7)}) ・ ダブルアウト・セパレートブルとして評価 ({basisText(verdict)})
           </p>
         ) : null}
         {state.status === 'done' && !state.latest ? (

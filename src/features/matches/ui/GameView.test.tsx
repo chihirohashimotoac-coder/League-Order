@@ -96,12 +96,15 @@ describe('GameView (進行中のゲーム)', () => {
 });
 
 describe('GameView (アレンジ評価のルール)', () => {
-  const tdoSingles = { leagueId: 'lg_3qgW_6619', tournamentId: 't_i3FQ_9507', seasonTitle: 'TDO 2026/3rd', softdarts: false, slot: { schid: 's4', label: 'シングルス1', matchType: '01', startScore: 501, numPart: 1 } };
+  const tdoSingles = { leagueId: 'lg_3qgW_6619', tournamentId: 't_i3FQ_9507', seasonTitle: 'TDO 2026/3rd', softdarts: false, division: 0, slot: { schid: 's4', label: 'シングルス1', matchType: '01', startScore: 501, numPart: 1 } };
 
-  it('passes the season and game slot on, so an officially confirmed game needs no choice', async () => {
+  it('passes the season and game slot on, so the official items (TDO: the out rule) need no choice', async () => {
     render(<GameView api={apiOf(reply([leg(0, 0)]))} mid="g1" cricket={false} finished names={['A', 'B']} flip={false} openPlayedLeg rules={tdoSingles} />);
     await flush();
-    expect(screen.getByTestId('leg-review').textContent).toContain('公式ルール確認済み');
+    expect(screen.getByTestId('rule-official-part').textContent).toContain('公式ルール確認済み');
+    expect(screen.getByTestId('rule-out-fixed').textContent).toContain('ダブルアウト (公式)');
+    // The game's own scope comes from its match id, added by GameView.
+    expect(screen.getByTestId('rule-scope').textContent).toContain('この試合 (ゲーム) だけ');
   });
 
   it('without a season (n01 Online, say), the rules are unknown until chosen for this match', async () => {

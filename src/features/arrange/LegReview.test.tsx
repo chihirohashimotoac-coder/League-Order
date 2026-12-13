@@ -1,20 +1,30 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { act, cleanup, fireEvent, render, screen } from '@testing-library/react';
 import type * as EngineClient from './engineClient';
+import type * as MatchRules from './matchRules';
 import type { ThrowLeg } from '../matches/parse';
 import fixture from './legReview.fixture.json';
 
 const requestEngine = vi.fn();
 vi.mock('./engineClient', async (original) => ({ ...(await original<typeof EngineClient>()), requestEngine }));
+// A rulebook that settles every item, for a test league (no real source does today: TDO's leaves the bull open).
+vi.mock('./matchRules', async (original) => {
+  const actual = await original<typeof MatchRules>();
+  const full = { ...actual.OFFICIAL_RULES[0], id: 'test-full', organization: 'テスト用の団体', leagueId: 'lg_test', bull: 'separate' as const };
+  return { ...actual, resolveRules: (context: MatchRules.GameRuleContext, stored: ReadonlyMap<string, MatchRules.UserRules>) => actual.resolveRules(context, stored, [...actual.OFFICIAL_RULES, full]) };
+});
 const { EngineError } = await import('./engineClient');
 const { LegReview } = await import('./LegReview');
 const { saveArrangeReviewEnabled } = await import('./preference');
 const { resetStoredRulesForTests } = await import('./matchRules');
 
-/** TDO 2026/3rd シングルス1: 公式ルール確認済み (TDO リーグ競技規則・規約 第4版)。 */
-const TDO_SINGLES = { mid: 'm1', leagueId: 'lg_3qgW_6619', tournamentId: 't_i3FQ_9507', seasonTitle: 'TDO 2026/3rd', softdarts: false, slot: { schid: 's4', label: 'シングルス1', matchType: '01', startScore: 501, numPart: 1 } };
+const SINGLES = { schid: 's4', label: 'シングルス1', matchType: '01', startScore: 501, numPart: 1 };
+/** 公式ルールで全項目が確認済み (テスト用のリーグ)。 */
+const OFFICIAL_SINGLES = { mid: 'm1', leagueId: 'lg_test', tournamentId: 't_i3FQ_9507', seasonTitle: 'Test 2026', softdarts: false, division: 0, slot: SINGLES };
+/** TDO 2026/3rd シングルス1: 上がり方だけ公式 (TDO リーグ競技規則・規約 第4版)、ブルは文書に無い。 */
+const TDO_SINGLES = { ...OFFICIAL_SINGLES, mid: 'm3', leagueId: 'lg_3qgW_6619', seasonTitle: 'TDO 2026/3rd' };
 /** ATDO のシーズン: 公式ルールを確認できていない。 */
-const ATDO_SINGLES = { mid: 'm2', leagueId: 'lg_l3hI_3397', tournamentId: 't_atdo', seasonTitle: 'ATDO 2026 3rd', softdarts: false, slot: { schid: 'a1', label: 'シングルス1', matchType: '01', startScore: 501, numPart: 1 } };
+const ATDO_SINGLES = { mid: 'm2', leagueId: 'lg_l3hI_3397', tournamentId: 't_atdo', seasonTitle: 'ATDO 2026 3rd', softdarts: false, division: 0, slot: { ...SINGLES, schid: 'a1' } };
 
 const ENGINE = { appVersion: 'v1.8.0', commit: 'aa12f54abcdef', protocolVersion: 1 };
 const visits: [0 | 1, number, number, number, number?, boolean?][] = [
@@ -51,10 +61,11 @@ describe('アレンジ評価 (Leg 履歴)', () => {
     open();
     expect(screen.getByTestId('leg-review-rules').textContent).toMatch(/公式ルールも確認できていません.*推測して評価することはしません/u);
     expect(screen.getByTestId('rule-status').dataset.kind).toBe('unknown');
-    // Nothing is pre-selected: both start as 未確認.
+    // Nothing is pre-selected: both start as 未確認, for this game alone.
     expect((screen.getByTestId('rule-out') as HTMLSelectElement).value).toBe('');
     expect((screen.getByTestId('rule-bull') as HTMLSelectElement).value).toBe('');
-    expect(screen.getByTestId('rule-picker').textContent).toContain('ATDO 2026 3rd ・ シングルス1');
+    expect((screen.getByTestId('rule-share') as HTMLInputElement).checked).toBe(false);
+    expect(screen.getByTestId('rule-scope').textContent).toContain('この試合 (ゲーム) だけ');
     await flush();
     expect(requestEngine).not.toHaveBeenCalled();
     expect(screen.queryByTestId('leg-review-engine')).toBeNull();
@@ -62,7 +73,7 @@ describe('アレンジ評価 (Leg 履歴)', () => {
 
   it('an officially confirmed game needs no choice and names its source', async () => {
     requestEngine.mockResolvedValue({ data: { rounds: fixture.results }, engine: ENGINE, latest: true });
-    render(<LegReview leg={LEG} names={['青木', '加藤']} at={(side) => side} rules={TDO_SINGLES} />);
+    render(<LegReview leg={LEG} names={['青木', '加藤']} at={(side) => side} rules={OFFICIAL_SINGLES} />);
     expect(screen.getByTestId('leg-review').textContent).toContain('公式ルール確認済み');
     open();
     await flush();
@@ -71,6 +82,25 @@ describe('アレンジ評価 (Leg 履歴)', () => {
     expect(status.textContent).toContain('TDOリーグ競技規則 (第4版)');
     expect(screen.queryByTestId('rule-picker')).toBeNull();
     expect(screen.getByTestId('leg-review-engine').textContent).toContain('(公式ルール)');
+  });
+
+  it('TDO: shows the official out rule with its source, and asks only for the bull the documents do not settle', async () => {
+    requestEngine.mockResolvedValue({ data: { rounds: fixture.results }, engine: ENGINE, latest: true });
+    render(<LegReview leg={LEG} names={['青木', '加藤']} at={(side) => side} rules={TDO_SINGLES} />);
+    expect(screen.getByTestId('leg-review').textContent).toMatch(/評価対象外 \(ルール未確認\)/u);
+    open();
+    expect(screen.getByTestId('rule-official-part').textContent).toMatch(/公式ルール確認済み.*ダブルアウト.*TDOリーグ競技規則/u);
+    expect(screen.getByTestId('rule-status').textContent).toMatch(/ブルの得点.*明記がありません/u);
+    expect(screen.getByTestId('rule-out-fixed').textContent).toContain('ダブルアウト (公式)');
+    expect(screen.queryByTestId('rule-out')).toBeNull();
+    expect((screen.getByTestId('rule-bull') as HTMLSelectElement).value).toBe('');
+    fireEvent.change(screen.getByTestId('rule-bull'), { target: { value: 'separate' } });
+    open();
+    await flush();
+    expect(requestEngine).toHaveBeenCalledTimes(1);
+    expect(screen.getByTestId('rule-status').dataset.kind).toBe('user');
+    expect(screen.getByTestId('leg-review').textContent).toContain('公式ルールと利用者の指定');
+    expect(screen.getByTestId('leg-review-engine').textContent).toContain('(上がり方: 公式ルール / ブル: 利用者による指定)');
   });
 
   it('evaluates under the rules the user chose, labelled as theirs, and drops the evaluation when they change or are cleared', async () => {
@@ -87,6 +117,7 @@ describe('アレンジ評価 (Leg 履歴)', () => {
     expect(requestEngine).toHaveBeenCalledTimes(1);
     expect(screen.getByTestId('rule-status').dataset.kind).toBe('user');
     expect(screen.getByTestId('rule-status').textContent).toContain('公式ルールの確認ではありません');
+    expect(screen.getByTestId('rule-status').textContent).toContain('適用範囲: この試合 (ゲーム) だけ');
     expect(screen.getByTestId('leg-review').textContent).not.toContain('公式ルール確認済み');
     expect(screen.getByTestId('leg-review-engine').textContent).toContain('(利用者による指定)');
 
@@ -102,7 +133,46 @@ describe('アレンジ評価 (Leg 履歴)', () => {
     expect(screen.queryByTestId('rule-edit')).toBeNull(); // the choice stays open to be fixed
     fireEvent.click(screen.getByTestId('rule-clear'));
     expect(screen.getByTestId('leg-review').textContent).toMatch(/評価対象外 \(ルール未確認\)/u);
-    expect(localStorage.getItem('league-order:arrange-rules')).toBe('{"version":1,"scopes":{}}');
+    expect(localStorage.getItem('league-order:arrange-rules')).toBe('{"version":2,"scopes":{}}');
+  });
+
+  it('shares a choice with the games of the same format only when asked, and can take it back', () => {
+    requestEngine.mockResolvedValue({ data: { rounds: fixture.results }, engine: ENGINE, latest: true });
+    render(<LegReview leg={LEG} names={['青木', '加藤']} at={(side) => side} rules={ATDO_SINGLES} />);
+    open();
+    fireEvent.click(screen.getByTestId('rule-share'));
+    expect(screen.getByTestId('rule-scope').textContent).toContain('ATDO 2026 3rd ・ ディビジョン 1 ・ シングルス1 (501・1 人) の全試合');
+    fireEvent.change(screen.getByTestId('rule-out'), { target: { value: 'double' } });
+    fireEvent.change(screen.getByTestId('rule-bull'), { target: { value: 'separate' } });
+    expect(Object.keys(JSON.parse(localStorage.getItem('league-order:arrange-rules')!).scopes)).toEqual(['season:t_atdo:0:a1:501:1']);
+    cleanup();
+    // Another match of the same slot uses it; a 701 game of the same slot id does not.
+    render(<LegReview leg={LEG} names={['青木', '加藤']} at={(side) => side} rules={{ ...ATDO_SINGLES, mid: 'm7' }} />);
+    expect(screen.getByTestId('leg-review').textContent).toContain('利用者が指定したルール');
+    cleanup();
+    render(<LegReview leg={{ ...LEG, start: [701, 701] }} names={['青木', '加藤']} at={(side) => side} rules={{ ...ATDO_SINGLES, mid: 'm8', slot: { ...ATDO_SINGLES.slot, startScore: 701 } }} />);
+    expect(screen.getByTestId('leg-review').textContent).toMatch(/ルール未確認/u);
+    cleanup();
+    // Taken back to this game alone: the choice moves, the other games are 未確認 again.
+    render(<LegReview leg={LEG} names={['青木', '加藤']} at={(side) => side} rules={ATDO_SINGLES} />);
+    open();
+    fireEvent.click(screen.getByTestId('rule-edit'));
+    fireEvent.click(screen.getByTestId('rule-share'));
+    expect(Object.keys(JSON.parse(localStorage.getItem('league-order:arrange-rules')!).scopes)).toEqual(['match:m2']);
+  });
+
+  it('says so when the choice could not be saved on this device', () => {
+    const setItem = vi.spyOn(Storage.prototype, 'setItem').mockImplementation(() => {
+      throw new Error('quota');
+    });
+    try {
+      render(<LegReview leg={LEG} names={['青木', '加藤']} at={(side) => side} rules={ATDO_SINGLES} />);
+      open();
+      fireEvent.change(screen.getByTestId('rule-out'), { target: { value: 'double' } });
+      expect(screen.getByTestId('rule-save-failed').textContent).toContain('保存できませんでした');
+    } finally {
+      setItem.mockRestore();
+    }
   });
 
   it('an answer that arrives after the rules changed is never shown', async () => {
@@ -131,24 +201,36 @@ describe('アレンジ評価 (Leg 履歴)', () => {
     expect(screen.queryByTestId('leg-review-error')).toBeNull();
   });
 
-  it('a double-in game is evaluated only from a start above 350 (the in rule is outside the engine)', async () => {
+  it('a leg whose start is not its game slot\'s is not evaluated', async () => {
+    render(<LegReview leg={{ ...LEG, start: [301, 301] }} names={['青木', '加藤']} at={(side) => side} rules={OFFICIAL_SINGLES} />);
+    expect(screen.getByTestId('leg-review').textContent).toContain('この Leg にルールを当てはめられません');
+    open();
+    expect(screen.getByTestId('leg-review-rules').textContent).toMatch(/開始点 \(301・301\).*\(501\)/u);
+    await flush();
+    expect(requestEngine).not.toHaveBeenCalled();
+  });
+
+  it('a double-in game (TDO doubles) is evaluated only when the first scores fit double in', async () => {
     requestEngine.mockResolvedValue({ data: { rounds: fixture.results }, engine: ENGINE, latest: true });
     const doubles = { ...TDO_SINGLES, slot: { schid: 's2', label: 'ダブルス1', matchType: '01', startScore: 501, numPart: 2 } };
+    localStorage.setItem('league-order:arrange-rules', JSON.stringify({ version: 2, scopes: { 'match:m3': { out: null, bull: 'separate', rev: '00000000000000aa' } } }));
+    // The fixture's leg opens with 180: impossible with a double first.
     render(<LegReview leg={LEG} names={['青木', '加藤']} at={(side) => side} rules={doubles} />);
     open();
+    expect(screen.getByTestId('leg-review-rules').textContent).toMatch(/ダブルイン \(公式ルール\) では出せない/u);
     await flush();
-    expect(requestEngine).toHaveBeenCalledTimes(1);
+    expect(requestEngine).not.toHaveBeenCalled();
     cleanup();
-    render(<LegReview leg={{ ...LEG, start: [301, 301] }} names={['青木', '加藤']} at={(side) => side} rules={doubles} />);
+    const opened = { ...LEG, throws: LEG.throws.map((row) => (row.kind === '01' && row.side === 0 && row.round === 1 ? { ...row, score: 140, left: 361 } : row.kind === '01' && row.side === 0 && row.round === 2 ? { ...row, score: 180 } : row)) };
+    render(<LegReview leg={opened} names={['青木', '加藤']} at={(side) => side} rules={doubles} />);
     open();
     await flush();
-    expect(screen.getByTestId('leg-review').textContent).toMatch(/入り方を確認できません/u);
     expect(requestEngine).toHaveBeenCalledTimes(1);
   });
 
   it('asks the engine only when opened, then shows each visit from 350 or below and the engine version', async () => {
     requestEngine.mockResolvedValue({ data: { rounds: fixture.results }, engine: ENGINE, latest: true });
-    render(<LegReview leg={LEG} names={['青木', '加藤']} at={(side) => side} rules={TDO_SINGLES} />);
+    render(<LegReview leg={LEG} names={['青木', '加藤']} at={(side) => side} rules={OFFICIAL_SINGLES} />);
     expect(requestEngine).not.toHaveBeenCalled();
     open();
     await flush();
@@ -169,7 +251,7 @@ describe('アレンジ評価 (Leg 履歴)', () => {
 
   it('shows a failure with a retry, and the rest stays as it is', async () => {
     requestEngine.mockRejectedValueOnce(new EngineError('TIMEOUT', '評価エンジンから応答がありませんでした。'));
-    render(<LegReview leg={LEG} names={['青木', '加藤']} at={(side) => side} rules={TDO_SINGLES} />);
+    render(<LegReview leg={LEG} names={['青木', '加藤']} at={(side) => side} rules={OFFICIAL_SINGLES} />);
     open();
     await flush();
     expect(screen.getByTestId('leg-review-error').textContent).toContain('評価できませんでした');
@@ -182,7 +264,7 @@ describe('アレンジ評価 (Leg 履歴)', () => {
 
   it('a malformed answer is not shown as an evaluation', async () => {
     requestEngine.mockResolvedValue({ data: { rounds: fixture.results.slice(1) }, engine: ENGINE, latest: true });
-    render(<LegReview leg={LEG} names={['青木', '加藤']} at={(side) => side} rules={TDO_SINGLES} />);
+    render(<LegReview leg={LEG} names={['青木', '加藤']} at={(side) => side} rules={OFFICIAL_SINGLES} />);
     open();
     await flush();
     expect(screen.getByTestId('leg-review-error').textContent).toContain('応答を読めません');
@@ -191,7 +273,7 @@ describe('アレンジ評価 (Leg 履歴)', () => {
   it('heads a visit with what the engine found, not the raw finish flag', async () => {
     const inconsistent = { id: '0:0:5', status: 'not-evaluated', reason: 'INCONSISTENT', noteJa: '記録のつじつまが合いません。', start: null, outcome: null, alternatives: [], improvementJa: null };
     requestEngine.mockResolvedValue({ data: { rounds: [...fixture.results.filter((r) => r.id !== '0:0:5'), inconsistent] }, engine: ENGINE, latest: true });
-    render(<LegReview leg={LEG} names={['青木', '加藤']} at={(side) => side} rules={TDO_SINGLES} />);
+    render(<LegReview leg={LEG} names={['青木', '加藤']} at={(side) => side} rules={OFFICIAL_SINGLES} />);
     open();
     await flush();
     const text = screen.getByTestId('leg-review').textContent ?? '';
@@ -201,7 +283,7 @@ describe('アレンジ評価 (Leg 履歴)', () => {
 
   it('shows a leg with no visit to send without asking the engine', async () => {
     const noStart: ThrowLeg = { ...LEG, start: null, throws: [{ kind: '01', side: 1, round: 1, score: 60, left: 41, darts: 3, finish: false, member: null }] };
-    render(<LegReview leg={noStart} names={['青木', '加藤']} at={(side) => side} rules={TDO_SINGLES} />);
+    render(<LegReview leg={noStart} names={['青木', '加藤']} at={(side) => side} rules={OFFICIAL_SINGLES} />);
     open();
     await flush();
     expect(requestEngine).not.toHaveBeenCalled();
@@ -211,13 +293,13 @@ describe('アレンジ評価 (Leg 履歴)', () => {
   it('an unknown reason code shows a dash, and a finished leg without a visit says so', async () => {
     const odd = { id: '0:0:5', status: 'not-evaluated', reason: 'toString', noteJa: null, start: null, outcome: null, alternatives: [], improvementJa: null };
     requestEngine.mockResolvedValue({ data: { rounds: [...fixture.results.filter((r) => r.id !== '0:0:5'), odd] }, engine: ENGINE, latest: true });
-    render(<LegReview leg={LEG} names={['青木', '加藤']} at={(side) => side} rules={TDO_SINGLES} />);
+    render(<LegReview leg={LEG} names={['青木', '加藤']} at={(side) => side} rules={OFFICIAL_SINGLES} />);
     open();
     await flush();
     expect(screen.getByTestId('leg-review').textContent).toContain('R5 ・ 40 → —');
     cleanup();
 
-    render(<LegReview leg={{ ...LEG, throws: [] }} names={['青木', '加藤']} at={(side) => side} rules={TDO_SINGLES} />);
+    render(<LegReview leg={{ ...LEG, throws: [] }} names={['青木', '加藤']} at={(side) => side} rules={OFFICIAL_SINGLES} />);
     open();
     await flush();
     expect(screen.getByTestId('leg-review-no-record').textContent).toContain('投擲の記録が無い');
@@ -226,13 +308,13 @@ describe('アレンジ評価 (Leg 履歴)', () => {
 
   it('is hidden when turned off in the settings', () => {
     saveArrangeReviewEnabled(false);
-    render(<LegReview leg={LEG} names={['青木', '加藤']} at={(side) => side} rules={TDO_SINGLES} />);
+    render(<LegReview leg={LEG} names={['青木', '加藤']} at={(side) => side} rules={OFFICIAL_SINGLES} />);
     expect(screen.queryByTestId('leg-review')).toBeNull();
   });
 
   it('says so when the engine could not be checked against the published one (offline, say)', async () => {
     requestEngine.mockResolvedValue({ data: { rounds: fixture.results }, engine: ENGINE, latest: false });
-    render(<LegReview leg={LEG} names={['青木', '加藤']} at={(side) => side} rules={TDO_SINGLES} />);
+    render(<LegReview leg={LEG} names={['青木', '加藤']} at={(side) => side} rules={OFFICIAL_SINGLES} />);
     open();
     await flush();
     expect(screen.getByTestId('leg-review-engine').textContent).toContain('v1.8.0 (aa12f54)');

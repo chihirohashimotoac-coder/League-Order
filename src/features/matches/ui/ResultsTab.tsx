@@ -444,7 +444,7 @@ function MatchCenter({
             flip={chosen.flip}
             focus={focus?.schid === chosen.slot.schid ? focus : null}
             openPlayedLeg
-            rules={seasonRuleContext(data.season, chosen.slot)}
+            rules={seasonRuleContext(data.season, chosen.slot.schid, card.divisionIndex)}
           />
         </section>
       ) : chosenSlot ? (

@@ -757,7 +757,7 @@ function FocusCard({
             flip={flipOf(selectedGame)}
             liveLeg={live && live.mid === selectedGame.mid && !live.gameEnded ? live.leg : null}
             openPlayedLeg
-            rules={seasonRuleContext(data.season, slotOf(data.season, selectedGame.schid, card.divisionIndex))}
+            rules={seasonRuleContext(data.season, selectedGame.schid, card.divisionIndex)}
           />
         </section>
       ) : null}
