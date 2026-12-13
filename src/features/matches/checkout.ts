@@ -4,24 +4,47 @@ import { STANDARD_ROUTES, STANDARD_ROUTES_TWO_DARTS } from './standardRoutes.gen
 /**
  * Checkout routes (アガリ候補) and a simple leg / game estimate for spectators.
  *
- * Routes are the standard routes (基準ルート) of 01 Arrangement Support, imported unchanged
- * (`standardRoutes.generated.ts`, see `scripts/import-standard-routes.ts`): the Excel first
- * candidates for 41–170, the approved rules for 2–40 and for two darts left at 51–70. Bogey
- * numbers (169, 168, 166, 165, 163, 162, 159) and anything above 170 have none. Shown as a
- * reference for spectators, never as advice to the player.
+ * Routes are the standard routes (基準ルート) of 01 Arrangement Support: the bundled table, or the
+ * one the live sheet passes in (the table last fetched from its engine, `routeTable.ts`): the Excel first
+ * candidates for 41–170, the approved rules for 2–40 and for two darts left at 51–70, and with
+ * three darts the ranking's next route when it is graded S or A. Bogey numbers (169, 168, 166,
+ * 165, 163, 162, 159) and anything above 170 have none. Shown as a reference for spectators,
+ * never as advice to the player.
  */
 
+/** A table of standard routes: with three darts, and with two darts where it differs. */
+export interface RouteTableData {
+  three: Readonly<Record<number, StandardRoute>>;
+  two: Readonly<Record<number, StandardRoute>>;
+}
+
+export const BUNDLED_ROUTES: RouteTableData = { three: STANDARD_ROUTES, two: STANDARD_ROUTES_TWO_DARTS };
+
 /** The standard route for `left` with `dartsInHand` darts (3 at the start of a visit), or `null`. */
-export function standardRoute(left: number, dartsInHand = 3): StandardRoute | null {
-  if (dartsInHand === 2 && STANDARD_ROUTES_TWO_DARTS[left]) return STANDARD_ROUTES_TWO_DARTS[left];
-  const route = STANDARD_ROUTES[left] ?? null;
+export function standardRoute(left: number, dartsInHand = 3, table: RouteTableData = BUNDLED_ROUTES): StandardRoute | null {
+  if (dartsInHand === 2 && table.two[left]) return table.two[left];
+  const route = table.three[left] ?? null;
   return route && route.route.length <= dartsInHand ? route : null;
 }
 
+const label = (id: string): string => (id === 'SB' ? 'S-BULL' : id);
+
 /** Display labels of the standard route (`SB` is the single bull), or `null` when none. */
-export function checkoutRoute(left: number, dartsInHand = 3): string[] | null {
-  const route = standardRoute(left, dartsInHand);
-  return route ? route.route.map((id) => (id === 'SB' ? 'S-BULL' : id)) : null;
+export function checkoutRoute(left: number, dartsInHand = 3, table: RouteTableData = BUNDLED_ROUTES): string[] | null {
+  const route = standardRoute(left, dartsInHand, table);
+  return route ? route.route.map(label) : null;
+}
+
+/**
+ * The checkout candidates shown on the live sheet with three darts in hand: the standard route,
+ * then the ranking's next route when 01 Arrangement Support grades it S or A. Empty when none.
+ */
+export function checkoutCandidates(left: number, table: RouteTableData = BUNDLED_ROUTES): { route: string[]; grade: 'standard' | 'S' | 'A' }[] {
+  const route = standardRoute(left, 3, table);
+  if (!route) return [];
+  const out: { route: string[]; grade: 'standard' | 'S' | 'A' }[] = [{ route: route.route.map(label), grade: 'standard' }];
+  if (route.second) out.push({ route: route.second.route.map(label), grade: route.second.grade });
+  return out;
 }
 
 // ---------------------------------------------------------------------------

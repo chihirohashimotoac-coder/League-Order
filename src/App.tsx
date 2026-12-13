@@ -27,6 +27,7 @@ import {
   type UndoableAction,
   type UndoableState,
 } from './state/orderSession';
+import { useArrangeHistory } from './features/arrange/useArrangeHistory';
 import { BACK_TARGETS, PAGE_TITLES, TAB_FOR_PAGE, TABS, type Page } from './navigation';
 import { onUpdateAvailable } from './pwa';
 import { ConfirmDialog, EmptyState, STATE_META, StatusBadge, useOtherDialogOpen, useToast } from './components/ui';
@@ -55,6 +56,7 @@ import { readWatchLink, replaceWatchLink, useWatchLink } from './features/matche
 const AnalyticsEntry = lazy(() => import('./features/analytics/ui/AnalyticsEntry'));
 // MATCH RESULTS / LIVE MATCH: loaded only when opened, like analytics.
 const MatchesEntry = lazy(() => import('./features/matches/ui/MatchesEntry'));
+const ArrangePage = lazy(() => import('./features/arrange/ArrangePage'));
 
 /**
  * Application shell.
@@ -72,6 +74,26 @@ export function App(): React.JSX.Element {
   const toast = useToast();
   // A link to a card or a game (new tab, reload) opens 観戦 straight away.
   const [page, setPage] = useState<Page>(() => (readWatchLink() ? 'watch' : 'home'));
+  const leaveArrange = useArrangeHistory(page, setPage);
+  // Once opened, アレンジ練習 stays loaded (hidden) so what was typed survives other screens.
+  const [arrangeKept, setArrangeKept] = useState(false);
+  if (page === 'arrange' && !arrangeKept) setArrangeKept(true);
+  const arrangeView = arrangeKept ? (
+    <Suspense key="arrange" fallback={page === 'arrange' ? <p className="small-text muted arrange-fallback">読み込み中…</p> : null}>
+      <ArrangePage hidden={page !== 'arrange'} onLeave={leaveArrange} />
+    </Suspense>
+  ) : null;
+  /**
+   * Every shell (watching without a team, registering, the team's) is returned with アレンジ練習
+   * beside it, in the same place: switching shells never reloads the practice. While it is shown
+   * it covers the screen and the shell is hidden (`is-arrange`).
+   */
+  const withArrange = (shell: React.JSX.Element): React.JSX.Element => (
+    <>
+      {shell}
+      {arrangeView}
+    </>
+  );
   const watchLink = useWatchLink();
   const [session, setSession] = useState<UndoableState | null>(null);
   const [diagnostics, setDiagnostics] = useState<Diagnostic[]>([]);
@@ -665,9 +687,9 @@ export function App(): React.JSX.Element {
     const viewerPage: Page = page === 'result' ? 'setup' : page === 'players' || page === 'formats' || page === 'pairs' || page === 'history' ? 'more' : page;
     const watching = viewerPage === 'watch' || viewerPage === 'live' || viewerPage === 'matches';
     const viewerTitle = watching ? (store.settings.watch?.title ?? PAGE_TITLES.watch) : viewerPage === 'home' ? 'ホーム' : PAGE_TITLES[viewerPage];
-    const viewerBack = viewerPage === 'settings' ? BACK_TARGETS.settings : undefined;
-    return (
-      <div className="app viewer-shell">
+    const viewerBack = viewerPage === 'settings' ? BACK_TARGETS[viewerPage] : undefined;
+    return withArrange(
+      <div className={['app viewer-shell', viewerPage === 'arrange' ? 'is-arrange' : ''].filter(Boolean).join(' ')}>
         <header className="app-header">
           {viewerBack ? (
             <button type="button" className="btn icon ghost header-back" onClick={() => setPage(viewerBack)} aria-label="戻る">
@@ -718,12 +740,12 @@ export function App(): React.JSX.Element {
         {otherDialogOpen ? null : whatsNewSheet}
         {/* ハリマル (装飾。足場のある画面だけ・操作や読み上げには関与しない) */}
         <HarimaruLayer page={viewerPage} />
-      </div>
+      </div>,
     );
   }
 
   if (!hasTeams) {
-    return (
+    return withArrange(
       <WelcomePage
         onWatchBack={store.settings.watch || store.settings.me ? () => setRegistering(false) : undefined}
         onCreated={(next) => {
@@ -734,7 +756,7 @@ export function App(): React.JSX.Element {
             setPage('home');
           }
         }}
-      />
+      />,
     );
   }
 
@@ -752,8 +774,8 @@ export function App(): React.JSX.Element {
   const title = page === 'home' ? (store.activeTeam?.name ?? PAGE_TITLES.home) : PAGE_TITLES[page];
   const stateMeta = STATE_META[lifecycle];
 
-  return (
-    <div className="app">
+  return withArrange(
+    <div className={['app', page === 'arrange' ? 'is-arrange' : ''].filter(Boolean).join(' ')}>
       <header className="app-header">
         {backTarget ? (
           <button
@@ -958,7 +980,7 @@ export function App(): React.JSX.Element {
           }}
         />
       ) : null}
-    </div>
+    </div>,
   );
 }
 

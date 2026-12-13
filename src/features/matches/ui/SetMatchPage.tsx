@@ -3,7 +3,10 @@ import { describeN01Error } from '../../../integrations/n01/client';
 import type { MatchesApi } from '../api';
 import type { MatchesApiFactory } from '../environment';
 import type { GameRow, LiveState } from '../parse';
-import { gameRowOfLive } from '../parse';
+import { gameRowOfLive, parseLeagueTmid } from '../parse';
+import type { SeasonDocument } from '../parse';
+import { useArrangeReviewEnabled } from '../../arrange/preference';
+import { N01_GAME, seasonRuleContext, type GameRuleContext } from '../../arrange/matchRules';
 import { LivePoller } from '../livePoller';
 import type { LiveStatus, LiveTarget } from '../livePoller';
 import { matchSetsView } from '../matchSets';
@@ -170,6 +173,39 @@ function useFollowedMatch(mid: string, factory: MatchesApiFactory): Followed {
   return { api, row, rowError, live, status, sets, setsError, setsLoading: archive.loading || liveList.loading, retrySets };
 }
 
+/**
+ * The rules context of the game shown (any set of the match: each set is its own game, with its own
+ * slot), for アレンジ評価. Its record is n01's. A game of a competition (`tmid`) also gets the competition
+ * (memoised `tournament/get`: soft or steel, the league) and, for a league card, its division's game slot:
+ * while that is read the rules are held (`'loading'`); when it cannot be read they stay held (`'failed'`,
+ * with a retry) — a game with competition information is never judged without it. A game with none
+ * (n01 Online, Light League) is known by its record alone. Read only while アレンジ評価 is on.
+ */
+export function useGameRules(api: MatchesApi, game: GameRow | null): Omit<GameRuleContext, 'mid'> | null {
+  const enabled = useArrangeReviewEnabled();
+  const tmid = game?.tmid ?? null;
+  const tdid = tmid ? (/^(t_[A-Za-z0-9]+_\d+)_/u.exec(tmid)?.[1] ?? null) : null;
+  const [attempt, setAttempt] = useState(0);
+  const [read, setRead] = useState<{ tdid: string; attempt: number; doc: SeasonDocument | null } | null>(null);
+  useEffect(() => {
+    if (!enabled || !tdid) return;
+    let live = true;
+    api.season(tdid).then(
+      (doc) => live && setRead({ tdid, attempt, doc }),
+      () => live && setRead({ tdid, attempt, doc: null }),
+    );
+    return () => {
+      live = false;
+    };
+  }, [api, enabled, tdid, attempt]);
+  if (!enabled || !game) return null;
+  if (!tdid) return N01_GAME;
+  if (read?.tdid !== tdid || read.attempt !== attempt) return { ...N01_GAME, held: 'loading' };
+  if (!read.doc) return { ...N01_GAME, held: 'failed', retry: () => setAttempt((n) => n + 1) };
+  const division = parseLeagueTmid(tmid, tdid)?.divisionIndex ?? null;
+  return seasonRuleContext(read.doc, division !== null ? game.schid : null, division);
+}
+
 const legsText = (set: MatchSet): string => (set.legs ? `${set.legs[0]} - ${set.legs[1]}` : '— - —');
 
 
@@ -215,6 +251,11 @@ function Inner({ initialMid, requestedMid, factory, onBack, onShown, knownMids, 
   const latest = liveSet ?? view.sets[view.sets.length - 1] ?? null;
   const shownMid = chosen ?? (decided ? liveSet?.mid : undefined) ?? row?.mid ?? initialMid;
   const shown = view.sets.find((set) => set.mid === shownMid) ?? null;
+  // Each set is its own game (its own slot): the rules follow the set shown, not the one opened.
+  const shownRow = sets?.find((set) => set.mid === shownMid) ?? (row?.mid === shownMid ? row : null);
+  const gameRules = useGameRules(api, shownRow);
+  // A set whose own row has not come (the list of sets still read, or failed): its competition is not known yet.
+  const shownRules: Omit<GameRuleContext, 'mid'> | null = shownRow ? gameRules : setsError ? { ...N01_GAME, held: 'failed', retry: retrySets } : { ...N01_GAME, held: 'loading' };
 
   // The address follows what is shown (a reload or a copied link opens the same set).
   const written = useRef<string | null>(null);
@@ -344,7 +385,17 @@ function Inner({ initialMid, requestedMid, factory, onBack, onShown, knownMids, 
         {liveOn && live ? (
           <LiveSheet key={live.mid} api={api} live={live} harimaruSource={harimaruSource} title={scid && shown ? shown.label : undefined} status={{ ...statusLine, updated }} />
         ) : (
-          <GameView key={shownMid} api={api} mid={shownMid} cricket={shown?.cricket ?? row.matchType === 'cricket'} finished={shown?.finished ?? row.finished} names={names} flip={false} openPlayedLeg />
+          <GameView
+            key={shownMid}
+            api={api}
+            mid={shownMid}
+            cricket={shown?.cricket ?? row.matchType === 'cricket'}
+            finished={shown?.finished ?? row.finished}
+            names={names}
+            flip={false}
+            openPlayedLeg
+            rules={shownRules}
+          />
         )}
       </section>
       {extra}

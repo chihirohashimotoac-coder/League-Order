@@ -92,6 +92,8 @@ export interface SeasonDocument {
   updateTime: number | null;
   /** `dynamic_avg`: n01's stats page then shows a Dynamic 平均 column. */
   dynamicAvg?: boolean;
+  /** `softdarts`: 1 → true (soft), 0 → false (steel), missing → `null` (never guessed from the title). */
+  softdarts?: boolean | null;
 }
 
 function slotsOf(schedule: unknown): SeasonSlot[] {
@@ -200,6 +202,7 @@ export function parseSeasonDocument(raw: unknown, tournamentId: string): SeasonD
     url: typeof body.url === 'string' && body.url.startsWith('https://n01darts.com/') ? body.url : null,
     teamGames: isTeamEvent(t),
     dynamicAvg: num(t.dynamic_avg) === 1,
+    softdarts: num(t.softdarts) === 1 ? true : num(t.softdarts) === 0 ? false : null,
     teams,
     divisions,
     slots,
@@ -471,6 +474,15 @@ export function parseGameDetail(raw: unknown): GameDetail {
 // match/live — the current state of one game (or of the card, by tmid / scid)
 // ---------------------------------------------------------------------------
 
+/**
+ * The largest round number a leg's record is read with. n01 has no such limit; a number above it (or not a
+ * whole number) is a broken record, never used to size a table or a loop (the score sheet, アレンジ評価).
+ */
+export const MAX_ROUND = 999;
+
+/** A round number a visit can have (1 to `MAX_ROUND`). */
+export const isRoundNumber = (round: number): boolean => Number.isInteger(round) && round >= 1 && round <= MAX_ROUND;
+
 export interface LiveThrow01 {
   kind: '01';
   side: 0 | 1;
@@ -478,6 +490,8 @@ export interface LiveThrow01 {
   score: number;
   left: number;
   darts: number;
+  /** `darts` is not in the record (3 is assumed); n01 gives the count on finishing visits. */
+  dartsMissing?: true;
   finish: boolean;
   member: string | null;
   /** The thrower's team member id (`member.oid`), team events only. */
@@ -521,6 +535,8 @@ export interface LiveLeg {
   bull: boolean;
   /** Darts thrown per side in the leg, as n01 counts them (`darts`). */
   dartsTotal: [number, number] | null;
+  /** Rows of `throws` that could not be read (left out of `throws`); absent when none. */
+  unreadableThrows?: number;
 }
 
 export interface LiveSide {
@@ -600,7 +616,8 @@ function liveThrow(value: unknown, cricket: boolean): LiveThrow | null {
   const score = num(value.score);
   const left = num(value.left);
   if (score === null || left === null) return null;
-  return { kind: '01', side: value.p, round, score, left, darts: num(value.darts) ?? 3, finish: num(value.finish) === 1, member, memberId };
+  const darts = num(value.darts);
+  return { kind: '01', side: value.p, round, score, left, darts: darts ?? 3, ...(darts === null ? { dartsMissing: true as const } : {}), finish: num(value.finish) === 1, member, memberId };
 }
 
 export function parseLiveLeg(value: unknown, cricket: boolean): LiveLeg | null {
@@ -609,6 +626,9 @@ export function parseLiveLeg(value: unknown, cricket: boolean): LiveLeg | null {
   const winner = num(value.winner);
   const thrower = num(value.thrower);
   const marksRaw = Array.isArray(value.marks) && value.marks.length === 2 && value.marks.every(Array.isArray) ? (value.marks as number[][]) : null;
+  const rows = Array.isArray(value.throws) ? value.throws : [];
+  const throws = rows.map((t) => liveThrow(t, cricket)).filter((t): t is LiveThrow => t !== null);
+  const unreadable = rows.length - throws.length;
   return {
     index: num(value.leg) ?? 0,
     first: first === 0 || first === 1 ? first : null,
@@ -622,9 +642,10 @@ export function parseLiveLeg(value: unknown, cricket: boolean): LiveLeg | null {
     numbers: Array.isArray(value.numbers) ? value.numbers.map((n) => num(n) ?? 0) : null,
     marks: marksRaw ? [marksRaw[0].map((n) => num(n) ?? 0), marksRaw[1].map((n) => num(n) ?? 0)] : null,
     points: pair(value.score),
-    throws: Array.isArray(value.throws) ? value.throws.map((t) => liveThrow(t, cricket)).filter((t): t is LiveThrow => t !== null) : [],
+    throws,
     bull: num(value.middle_for_diddle) === 1,
     dartsTotal: pair(value.darts),
+    ...(unreadable > 0 ? { unreadableThrows: unreadable } : {}),
   };
 }
 

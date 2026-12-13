@@ -24,6 +24,13 @@ describe('watch links', () => {
     expect(readWatchLink()).toEqual({ league: 'lg_a_1', season: 't_a_1', card: '0_ls1' });
   });
 
+  it('rewriting the link keeps the other keys of the history entry (アレンジ練習 mark)', () => {
+    window.history.replaceState({ leagueOrderArrange: true }, '');
+    replaceWatchLink(null);
+    expect(window.history.state).toMatchObject({ leagueOrderArrange: true, watchDepth: 0 });
+    window.history.replaceState(null, '');
+  });
+
   it('closing a link opened directly (no list behind it) rewrites it to the list instead of leaving the app', () => {
     replaceWatchLink({ league: 'lg_a_1', season: 't_a_1', card: '0_ls1' });
     closeWatchLink({ league: 'lg_a_1', season: 't_a_1' });

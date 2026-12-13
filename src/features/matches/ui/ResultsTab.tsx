@@ -19,6 +19,7 @@ import { liveStatusText } from './MatchSheet';
 import type { MatchUnit } from './MatchParts';
 import { shortSlot } from './CardTrail';
 import { GameView } from './GameView';
+import { seasonRuleContext } from '../../arrange/matchRules';
 import { Highlights } from './Highlights';
 import { CardTrail } from './CardTrail';
 import { outlookTrail, slotChances } from '../cardTrail';
@@ -443,6 +444,7 @@ function MatchCenter({
             flip={chosen.flip}
             focus={focus?.schid === chosen.slot.schid ? focus : null}
             openPlayedLeg
+            rules={seasonRuleContext(data.season, chosen.slot.schid, card.divisionIndex)}
           />
         </section>
       ) : chosenSlot ? (

@@ -217,6 +217,13 @@ describe('F01: team or individual event (where the per-player figures are)', () 
     expect(parseSeasonDocument({ result: 0, tournament: { ...atdo, title: 'ATDO', entry_list: [], lg_table: [] } }, 't_ABvC_5234').teamGames).toBe(true);
   });
 
+  it('reads the darts discipline as n01 wrote it (softdarts 0 / 1 / missing → steel / soft / unknown), never from the title', () => {
+    const doc = (softdarts?: unknown) => parseSeasonDocument({ result: 0, tournament: { tdid: 't1', title: 'Soft League', softdarts, entry_list: [], lg_table: [] } }, 't1');
+    expect(doc(0).softdarts).toBe(false);
+    expect(doc(1).softdarts).toBe(true);
+    expect(doc().softdarts).toBeNull();
+  });
+
   it('an individual tournament (t_xMuJ_7854: team_games 0, setOrder 0 everywhere, default schedules) is not', () => {
     const solo = { tdid: 't_xMuJ_7854', team_games: 0, rr_setting: { setOrder: 0, schedule: [{ schid: 'k1ze', num_part: 4 }] }, t_setting: { setOrder: 0 } };
     expect(isTeamEvent(solo)).toBe(false);

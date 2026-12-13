@@ -164,7 +164,9 @@ export function pushWatchLink(link: WatchLink): void {
 
 /** Changes what the current entry points at (a game inside the open card, another season). */
 export function replaceWatchLink(link: WatchLink | null): void {
-  window.history.replaceState({ watchDepth: depth() } satisfies LinkState, '', link ? formatWatchLink(link) : bare());
+  // Other keys on the entry (アレンジ練習's history mark) stay.
+  const held = typeof window.history.state === 'object' && window.history.state !== null ? (window.history.state as Record<string, unknown>) : {};
+  window.history.replaceState({ ...held, watchDepth: depth() } satisfies LinkState, '', link ? formatWatchLink(link) : bare());
   notify();
 }
 

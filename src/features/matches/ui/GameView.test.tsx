@@ -94,3 +94,36 @@ describe('GameView (進行中のゲーム)', () => {
     expect(container.querySelector('.gv-chart')).toBeNull();
   });
 });
+
+describe('GameView (アレンジ評価のルール)', () => {
+  const tdoSingles = { source: 'n01' as const, leagueId: 'lg_3qgW_6619', tournamentId: 't_i3FQ_9507', softdarts: false, slot: { schid: 's4', matchType: '01', startScore: 501, numPart: 1 } };
+  const openReview = (): void => {
+    const details = screen.getByTestId('leg-review') as HTMLDetailsElement;
+    details.open = true;
+    fireEvent(details, new Event('toggle'));
+  };
+
+  it('passes the season and game slot on, so a TDO game is evaluated under the owner\'s confirmation', async () => {
+    render(<GameView api={apiOf(reply([leg(0, 0)]))} mid="g1" cricket={false} finished names={['A', 'B']} flip={false} openPlayedLeg rules={tdoSingles} />);
+    await flush();
+    expect(screen.getByTestId('leg-review').textContent).toContain('ルール確認済み・オーナー確認');
+    expect(screen.queryByTestId('rule-picker')).toBeNull();
+  });
+
+  it('another league: the standard, and an exception is saved for this match id (added by GameView)', async () => {
+    render(<GameView api={apiOf(reply([leg(0, 0)]))} mid="g1" cricket={false} finished names={['A', 'B']} flip={false} openPlayedLeg rules={{ ...tdoSingles, leagueId: 'lg_other_1234' }} />);
+    await flush();
+    expect(screen.getByTestId('leg-review').textContent).toContain('残し方・結果 (標準ルール)');
+    openReview();
+    fireEvent.click(screen.getByTestId('rule-edit'));
+    fireEvent.change(screen.getByTestId('rule-out'), { target: { value: 'master' } });
+    expect(Object.keys(localStorage).filter((key) => key.startsWith('league-order:arrange-rules:'))).toEqual(['league-order:arrange-rules:g1']);
+    localStorage.clear();
+  });
+
+  it('without a season (n01 Online, a tournament or Light League), a game read from n01 is evaluated under the standard', async () => {
+    render(<GameView api={apiOf(reply([leg(0, 0)]))} mid="g1" cricket={false} finished names={['A', 'B']} flip={false} openPlayedLeg />);
+    await flush();
+    expect(screen.getByTestId('leg-review').textContent).toContain('残し方・結果 (標準ルール)');
+  });
+});

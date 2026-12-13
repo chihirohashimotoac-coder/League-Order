@@ -1,4 +1,4 @@
-import type { LiveLeg, LiveThrow } from '../parse';
+import { isRoundNumber, type LiveLeg, type LiveThrow } from '../parse';
 
 /**
  * The 01 score sheet as n01's viewer draws it (`n01_view.js` `initScore` / `addRound`,
@@ -67,7 +67,8 @@ export function ZeroOneGrid({
 }): React.JSX.Element {
   const rounds = new Map<number, [Visit | null, Visit | null]>();
   for (const entry of leg.throws) {
-    if (entry.kind !== '01') continue;
+    // A broken round number (not 1 to MAX_ROUND) has no row: it never sizes the table.
+    if (entry.kind !== '01' || !isRoundNumber(entry.round)) continue;
     const row = rounds.get(entry.round) ?? [null, null];
     row[entry.side] = entry;
     rounds.set(entry.round, row);
@@ -167,7 +168,7 @@ export function CricketGrid({
 }): React.JSX.Element {
   const rounds = new Map<number, [CricketVisit | null, CricketVisit | null]>();
   for (const entry of leg.throws) {
-    if (entry.kind !== 'cricket') continue;
+    if (entry.kind !== 'cricket' || !isRoundNumber(entry.round)) continue;
     const row = rounds.get(entry.round) ?? [null, null];
     row[entry.side] = entry;
     rounds.set(entry.round, row);
