@@ -80,13 +80,13 @@ describe('アレンジ評価 (Leg 履歴)', () => {
   it('an officially confirmed game needs no choice and names its source', async () => {
     requestEngine.mockResolvedValue({ data: { rounds: fixture.results }, engine: ENGINE, latest: true });
     render(<LegReview leg={LEG} names={['青木', '加藤']} at={(side) => side} rules={OFFICIAL_SINGLES} />);
-    expect(screen.getByTestId('leg-review').textContent).toContain('公式ルール確認済み');
+    expect(screen.getByTestId('leg-review').textContent).toContain('残し方・結果 (公式ルール確認済み・オーナー確認)');
     open();
     await flush();
     const status = screen.getByTestId('rule-status');
     expect(status.dataset.kind).toBe('official');
     expect(status.textContent).toContain('公式ルール確認済み (オーナー確認)');
-    expect(screen.getByTestId('rule-source').textContent).toMatch(/TDO.*オーナーが確認 \(確認日 2026-12-13\).*入り方の出典.*TDOリーグ競技規則 \(第4版\)/u);
+    expect(screen.getByTestId('rule-source').textContent).toMatch(/TDO.*オーナーが確認 \(確認日 2026-12-13\).*入り方の出典.*TDOリーグ競技規則 \(第4版\)・TDOパブリーグ規約/u);
     expect(screen.queryByTestId('rule-picker')).toBeNull();
     expect(screen.getByTestId('leg-review-engine').textContent).toContain('(公式ルール (オーナー確認))');
   });

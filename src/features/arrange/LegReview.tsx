@@ -40,10 +40,13 @@ function basisText(verdict: RuleVerdict): string {
 }
 
 function SourceLine({ source }: { source: OfficialRuleSource }): React.JSX.Element {
-  const links = source.documents.map((doc) => (
-    <a key={doc.url} href={doc.url} target="_blank" rel="noreferrer noopener" style={{ marginRight: 6 }}>
-      {doc.title}
-    </a>
+  const links = source.documents.map((doc, i) => (
+    <span key={doc.url}>
+      {i > 0 ? '・' : null}
+      <a href={doc.url} target="_blank" rel="noreferrer noopener">
+        {doc.title}
+      </a>
+    </span>
   ));
   return (
     <p className="tiny muted" style={{ margin: '4px 0 0' }} data-testid="rule-source">
@@ -314,7 +317,7 @@ export function LegReview({
         <Icon name="target" />
         <span className="grow" style={{ minWidth: 0 }}>
           <span className="summary-title">Leg {leg.index + 1} のアレンジ評価</span>
-          <span className="summary-note">残し方・結果 ({verdict.kind === 'official' ? '公式ルール確認済み' : verdict.official ? '公式ルールと利用者の指定' : '利用者が指定したルール'})</span>
+          <span className="summary-note">残し方・結果 ({verdict.kind === 'official' ? (verdict.source.basis === 'owner' ? '公式ルール確認済み・オーナー確認' : '公式ルール確認済み') : verdict.official ? '公式ルールと利用者の指定' : '利用者が指定したルール'})</span>
         </span>
         <Icon name="chevronDown" className="chev" />
       </summary>
