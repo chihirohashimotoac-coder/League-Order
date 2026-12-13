@@ -85,9 +85,13 @@ export default function ArrangePage({ hidden = false, onLeave }: { hidden?: bool
       if (!view || !page.body) return;
       const background = view.getComputedStyle(page.documentElement).backgroundColor;
       const color = view.getComputedStyle(page.body).color;
-      if (background && background !== 'rgba(0, 0, 0, 0)') setColors({ background, color: color || DEFAULT_COLORS.color });
+      if (!background || background === 'rgba(0, 0, 0, 0)') return;
+      const next = { background, color: color || DEFAULT_COLORS.color };
+      setColors((prev) => (prev.background === next.background && prev.color === next.color ? prev : next));
     };
     readColors();
+    // The app fades its colours on a theme switch: read them again once that has finished.
+    page.body?.addEventListener('transitionend', readColors);
     themeWatch.current?.disconnect();
     themeWatch.current = new MutationObserver(readColors);
     themeWatch.current.observe(doc.documentElement, { attributes: true, attributeFilter: ['data-theme', 'style', 'class'] });

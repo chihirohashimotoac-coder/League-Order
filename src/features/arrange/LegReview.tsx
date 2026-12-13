@@ -95,7 +95,7 @@ export function LegReview({ leg, names, at }: { leg: ThrowLeg; names: [string, s
         {state.status === 'done' && !state.latest ? (
           <p className="tiny muted" style={{ marginBottom: 0 }} data-testid="leg-review-unverified">
             {typeof navigator !== 'undefined' && navigator.onLine === false ? 'オフラインのため、' : ''}
-            公開中の 01 Arrangement Support と照合できなかったため、この端末に保存された版で評価しました（最新版か確認できません）。
+            公開中の 01 Arrangement Support と照合できませんでした。この端末に保存された版で評価しています（最新版か確認できません）。
           </p>
         ) : null}
       </div>

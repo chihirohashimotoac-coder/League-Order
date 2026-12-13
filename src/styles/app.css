@@ -10677,6 +10677,11 @@ body {
 .app.is-arrange {
   display: none;
 }
+/* Nothing else left in the page (a toast, a banner) may scroll behind it. */
+html:has(.arrange-page:not([hidden])),
+html:has(.arrange-page:not([hidden])) body {
+  overflow: hidden;
+}
 
 /* 01 Arrangement Support over the whole screen, as when it is used on its own. The strip of the
    back button and the safe areas take the app's own background (read from its page). */
