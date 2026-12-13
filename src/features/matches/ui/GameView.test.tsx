@@ -94,3 +94,20 @@ describe('GameView (進行中のゲーム)', () => {
     expect(container.querySelector('.gv-chart')).toBeNull();
   });
 });
+
+describe('GameView (アレンジ評価のルール)', () => {
+  const tdoSingles = { leagueId: 'lg_3qgW_6619', tournamentId: 't_i3FQ_9507', seasonTitle: 'TDO 2026/3rd', softdarts: false, slot: { schid: 's4', label: 'シングルス1', matchType: '01', startScore: 501, numPart: 1 } };
+
+  it('passes the season and game slot on, so an officially confirmed game needs no choice', async () => {
+    render(<GameView api={apiOf(reply([leg(0, 0)]))} mid="g1" cricket={false} finished names={['A', 'B']} flip={false} openPlayedLeg rules={tdoSingles} />);
+    await flush();
+    expect(screen.getByTestId('leg-review').textContent).toContain('公式ルール確認済み');
+  });
+
+  it('without a season (n01 Online, say), the rules are unknown until chosen for this match', async () => {
+    render(<GameView api={apiOf(reply([leg(0, 0)]))} mid="g1" cricket={false} finished names={['A', 'B']} flip={false} openPlayedLeg />);
+    await flush();
+    expect(screen.getByTestId('leg-review').textContent).toContain('ルール未確認');
+    expect(screen.getByTestId('rule-picker').textContent).toContain('この試合 (ゲーム) だけ');
+  });
+});

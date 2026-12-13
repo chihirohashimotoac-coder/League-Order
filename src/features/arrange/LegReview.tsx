@@ -186,7 +186,7 @@ export function LegReview({
           <p className="muted" style={{ marginTop: 0 }} data-testid="leg-review-rules">
             {'blocked' in gate ? gate.blocked : ''} ルールを推測して評価することはしません。
           </p>
-          <RuleStatus verdict={verdict} />
+          <RuleStatus key={verdict.kind} verdict={verdict} />
         </div>
       </details>
     );
@@ -215,7 +215,7 @@ export function LegReview({
         <p className="muted" style={{ marginTop: 0 }}>
           記録された得点と残りから、01 Arrangement Support が「残し方」と「結果」を評価します。記録に狙いは無いため、判断の良し悪しは評価しません。
         </p>
-        <RuleStatus verdict={verdict} />
+        <RuleStatus key={verdict.kind} verdict={verdict} />
         {state.status === 'loading' ? (
           <p role="status" className="muted">
             評価中…
