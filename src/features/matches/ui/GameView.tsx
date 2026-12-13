@@ -11,7 +11,7 @@ import { FinishChances, RaceChart, hasRaceChart } from './LegCharts';
 import { LegsStatusLine } from './LegsStatusLine';
 import { legDarts, shortName } from './legLabel';
 import { LegReview } from '../../arrange/LegReview';
-import type { GameRuleContext } from '../../arrange/matchRules';
+import { N01_GAME, type GameRuleContext } from '../../arrange/matchRules';
 
 /**
  * One game, the way n01's match Details and score sheet show it — and side by side.
@@ -70,7 +70,7 @@ export function GameView({
   focus?: { leg: number; n01Side: 0 | 1; round: number } | null;
   /** A finished game opens on its last leg played, not on a leg n01 holds that never began. */
   openPlayedLeg?: boolean;
-  /** The season and game slot this game belongs to, for its rules (アレンジ評価). `null`: this game only. */
+  /** The season and game slot this game belongs to, for its rules (アレンジ評価). `null`: none known (the record is n01's all the same). */
   rules?: Omit<GameRuleContext, 'mid'> | null;
 }): React.JSX.Element {
   const [chosen, setChosen] = useState<number | null>(focus?.leg ?? null);
@@ -194,7 +194,7 @@ export function GameView({
           )}
           {leg ? <ScoreSheet leg={leg} cricket={cricket} names={names} at={at} mark={focus && focus.leg === leg.index ? { side: focus.n01Side, round: focus.round } : null} /> : null}
           {/* アレンジ評価: 終了した 01 の Leg を、全 Leg を読めたときだけ (途中の記録から確定評価を出さない)。 */}
-          {leg && !cricket && history.complete && leg.ended ? <LegReview key={leg.index} leg={leg} names={names} at={at} rules={{ leagueId: null, tournamentId: null, seasonTitle: null, softdarts: null, division: null, slot: null, ...rules, mid }} /> : null}
+          {leg && !cricket && history.complete && leg.ended ? <LegReview key={leg.index} leg={leg} names={names} at={at} rules={{ ...(rules ?? N01_GAME), mid }} /> : null}
           {/* 進行中のゲーム: チャートはスコア表の直後。 */}
           {!finished ? chart : null}
         </div>

@@ -1,18 +1,17 @@
 /**
- * 試合のルール (上がり方・ブル) を、アレンジ評価の前に確かめる (docs/ARRANGE_INTEGRATION.md §4.1)。
+ * 試合のルール (上がり方・ブル・入り方) を、アレンジ評価の前に決める (docs/ARRANGE_INTEGRATION.md §4.1)。
  *
- * n01 の記録には上がり方とブルのルールが無いので、ルールは次の 2 つからだけ決める。試合の記録から推測はしない。
- * 1. 公式ルール (`OFFICIAL_RULES`): 主催団体のルールとして確認したもの。根拠 (オーナーの確認・公開文書)・
- *    適用範囲・確認日を持つ。確認していない項目は「未確認」のまま持つ。n01 の記録 (ダーツ種別) が合わなければ使わない。
- * 2. 利用者による指定: 公式ルールで決まらない項目を、利用者が選んだもの。初期値は「未確認」。
- *    既定ではその試合 (ゲーム) だけに保存する。利用者が選んだときだけ、同じシーズン・ディビジョン・
- *    ゲーム枠・形式 (開始点・人数) の全試合に共有する。ほかのシーズン・形式へは引き継がない。
+ * アレンジ評価のスコア履歴は、すべて n01 の公開 API (`match/get`・`match/throws`) から読む。n01 の記録には
+ * 上がり方・ブル・入り方の項目が無い。そこで、上がり方とブルは次の順に決める (上が優先)。
+ * 1. 試合に紐づく明示的な情報: ゲーム枠が 01 でない (記録と矛盾) → 判定不能。
+ * 2. 主催団体のルールとしてオーナーが確認したリーグ (`OWNER_CONFIRMED`、ダブルアウト・セパレートブル)。
+ * 3. 利用者による指定 (その試合だけ。この端末に保存)。
+ * 4. 標準評価条件: n01 の 01 ゲームはダブルアウト・セパレートブルとして評価する (League Order の製品仕様。
+ *    n01 の公式仕様ではない)。大会がソフトダーツ (`softdarts`) なら使わない (ファットブルなどがありうる)。
+ * 5. どれにも当たらない (スコア履歴の取得元が分からない・ソフトダーツ) → 判定不能。
  *
- * 01 Arrangement Support が評価できるのは Double Out・セパレートブルだけ (protocol v1)。入り方は前提に無いので:
- * - Leg の開始点が、ゲーム枠の開始点と違えば評価しない (別の形式の Leg にルールを当てはめない)。
- * - ストレートインと確かめられない試合は、開始点が 350 を超える Leg だけを評価する
- *   (350 以下から始まるラウンドは、そのサイドが得点した後 = 入った後にしか無いため)。
- * - 公式にダブルインの試合は、各サイドの最初の得点がダブルインで出せる点数か確かめ、出せなければ評価しない。
+ * 入り方は上がり方・ブルと別に決める (`inRuleOf`)。文書で確かめた範囲 (TDO の 7 シーズン・3 形式) だけを
+ * 使い、それ以外は「不明」。入り方が分からなくても、入った後のラウンドは評価する (`review.ts`)。
  */
 import { useSyncExternalStore } from 'react';
 import { slotsFor, type SeasonDocument, type SeasonSlot, type ThrowLeg } from '../matches/parse';
@@ -26,315 +25,132 @@ export const BULL_LABELS: Record<BullRule, string> = { separate: 'セパレー�
 
 /** The game a leg belongs to, as League Order read it from n01 (never from a title). */
 export interface GameRuleContext {
-  /** n01 の試合 ID (既定の、指定の適用範囲)。 */
-  mid: string;
+  /** n01 の試合 ID (利用者の指定の適用範囲)。 */
+  mid: string | null;
+  /** スコア履歴の取得元。`GameView` は n01 の API からだけ読むので `'n01'`。`null` = 不明。 */
+  source: 'n01' | null;
   leagueId: string | null;
   tournamentId: string | null;
-  seasonTitle: string | null;
-  /** `tournament/get` の `softdarts` (`null` = 記録なし)。 */
+  /** `tournament/get` の `softdarts` (`null` = 大会が無い・記録なし)。 */
   softdarts: boolean | null;
-  /** 対戦カードのディビジョン (`null` = 不明)。 */
-  division: number | null;
-  /** このゲームの枠 (そのディビジョンの日程の 1 ゲーム)。 */
-  slot: Pick<SeasonSlot, 'schid' | 'label' | 'matchType' | 'startScore' | 'numPart'> | null;
-  /** n01 がこのリーグに付けている JDO 大会の印 (`league/get` の `jdo`。`null` = 読んでいない・無い)。 */
-  jdoEvent?: boolean | null;
+  /** このゲームの枠 (対戦カードのディビジョンの日程の 1 ゲーム。`null` = 不明)。 */
+  slot: Pick<SeasonSlot, 'schid' | 'matchType' | 'startScore' | 'numPart'> | null;
 }
 
+/** No game information at all: only where the record came from. */
+export const N01_GAME: Omit<GameRuleContext, 'mid'> = { source: 'n01', leagueId: null, tournamentId: null, softdarts: null, slot: null };
+
 /**
- * The game of a division's schedule, for `GameView` (the match id is added there). The slot is looked
- * up in the division's own schedule only: a game id of another division's schedule is not this game.
+ * The season part of a game's context. The slot is looked up in the division's own schedule only:
+ * a game id of another division's schedule is not this game.
  */
 export function seasonRuleContext(
-  season: Pick<SeasonDocument, 'leagueId' | 'tournamentId' | 'title' | 'softdarts' | 'slots' | 'divisionSlots'>,
+  season: Pick<SeasonDocument, 'leagueId' | 'tournamentId' | 'softdarts' | 'slots' | 'divisionSlots'>,
   schid: string | null,
   division: number | null,
 ): Omit<GameRuleContext, 'mid'> {
   const slot = schid ? (slotsFor(season, division).find((entry) => entry.schid === schid) ?? null) : null;
-  return { leagueId: season.leagueId, tournamentId: season.tournamentId, seasonTitle: season.title, softdarts: season.softdarts ?? null, division, slot, jdoEvent: null };
+  return { source: 'n01', leagueId: season.leagueId, tournamentId: season.tournamentId, softdarts: season.softdarts ?? null, slot };
 }
 
-/** One game format a rulebook names, with its in rule. */
-export interface OfficialGame {
-  label: string;
-  startScore: number;
-  numPart: number;
-  in: InRule;
-}
+// --------------------------------------------------------------------------- confirmed rules
 
-export interface OfficialRuleSource {
-  id: string;
-  organization: string;
-  /** 上がり方・ブルの根拠: 公開文書か、オーナー (主催団体の規則を知る運営者) の確認か。 */
-  basis: 'document' | 'owner';
-  /** 確認した文書 (入り方など、文書で確かめた項目の出典)。 */
-  documents: { title: string; url: string; revised: string }[];
-  /** 確認した日 (YYYY-MM-DD)。 */
-  checkedOn: string;
-  /** 対象の n01 リーグ (`jdoEvents` のときは `null`)。 */
-  leagueId: string | null;
-  /** n01 が JDO 大会の印 (`jdo`) を付けたリーグすべて。 */
-  jdoEvents?: true;
-  /** 対象のシーズン (tdid → n01 の表示名)。`null` = そのリーグの全シーズン。 */
-  seasons: Readonly<Record<string, string>> | null;
-  softdarts: false;
-  /** 入り方を確かめたゲーム形式 (ここに無い形式も対象。その入り方は未確認)。 */
-  games: readonly OfficialGame[];
-  /** 確認した上がり方 (`null` = 未確認: 利用者の指定が要る)。 */
-  out: OutRule | null;
-  /** 確認したブルの得点 (`null` = 未確認: 利用者の指定が要る)。 */
-  bull: BullRule | null;
-  /** 根拠 (確認の内容・条文の抜粋)。 */
-  quotes: readonly string[];
-}
+/** 主催団体のルールとして、オーナーが「ダブルアウト・セパレートブル」と確認したリーグ (公式文書による確認ではない)。 */
+export const OWNER_CONFIRMED: Readonly<Record<string, string>> = {
+  lg_l3hI_3397: 'ATDO',
+  lg_3qgW_6619: 'TDO (東京ダーツオーガニゼイション)',
+  lg_Ev9v_7379: 'TDA',
+};
+export const OWNER_CHECKED_ON = '2026-12-13';
 
-const TDO_DOCUMENTS = [
-  { title: 'TDOリーグ競技規則 (第4版)', url: 'https://www.tokyodarts.org/html/download/tdo_league_rule_v4.pdf', revised: '2017-06-29' },
-  { title: 'TDOパブリーグ規約 (第4版)', url: 'https://www.tokyodarts.org/html/download/tdo_kiyaku.pdf', revised: '2017-06-29' },
-];
-const OWNER = 'オーナーの確認 (2026-12-13):「JDO も TDO も TDA もすべてセパレートブル・ダブルアウト」、ATDO も同じ';
+export const TDO_DOCUMENTS = [
+  { title: 'TDOリーグ競技規則 (第4版)', url: 'https://www.tokyodarts.org/html/download/tdo_league_rule_v4.pdf' },
+  { title: 'TDOパブリーグ規約 (第4版)', url: 'https://www.tokyodarts.org/html/download/tdo_kiyaku.pdf' },
+] as const;
 
 /**
- * 公式ルール表。主催団体のルールとして確認したものだけを置く。上がり方・ブルは 2026-12-13 にオーナーが
- * ATDO・TDO・TDA・JDO とも「セパレートブル・ダブルアウト」と確認した (全シーズン・スティールの 01)。
- * 入り方は文書で確かめたものだけ (TDO)。ほかは未確認として扱う (開始点が 350 を超える Leg だけ評価)。
+ * TDO の入り方 (競技規則 第8条1・規約 第7条1、2026-12-13 に PDF で確認)。規約の試合形式と n01 の日程が
+ * 一致することを確かめたシーズンだけ (事務局の検証用大会などは含まない)。
  */
-export const OFFICIAL_RULES: readonly OfficialRuleSource[] = [
-  {
-    id: 'atdo-owner-2026-12-13',
-    organization: 'ATDO',
-    basis: 'owner',
-    documents: [],
-    checkedOn: '2026-12-13',
-    leagueId: 'lg_l3hI_3397',
-    seasons: null,
-    softdarts: false,
-    games: [],
-    out: 'double',
-    bull: 'separate',
-    quotes: [OWNER],
-  },
-  {
-    id: 'tdo-owner-2026-12-13',
-    organization: 'TDO (東京ダーツオーガニゼイション)',
-    basis: 'owner',
-    documents: TDO_DOCUMENTS,
-    checkedOn: '2026-12-13',
-    leagueId: 'lg_3qgW_6619',
-    seasons: null,
-    softdarts: false,
-    // 入り方は競技規則 第8条1 と規約 第7条1 (2026-12-13 に PDF で確認)。
-    games: [
-      { label: 'チームゲーム 1001', startScore: 1001, numPart: 4, in: 'straight' },
-      { label: 'ダブルスゲーム 501', startScore: 501, numPart: 2, in: 'double' },
-      { label: 'シングルスゲーム 501', startScore: 501, numPart: 1, in: 'straight' },
-    ],
-    out: 'double',
-    bull: 'separate',
-    quotes: [
-      OWNER,
-      '競技規則 第8条1「レッグのスタートは、チームゲームおよびシングルスがストレートスタート、ダブルスがダブルスタートとする。」',
-      '競技規則 第9条1「レッグのフィニッシュはダブルのエリアにダーツを刺して残点数を０にしなければならない。」',
-      '規約 第7条1「チームゲーム：１００１…ストレートスタート･ダブルアウト」「ダブルスゲーム：５０１…ダブルスタート･ダブルアウト」「シングルスゲーム：５０１…ストレートスタート･ダブルアウト」',
-    ],
-  },
-  {
-    id: 'tda-owner-2026-12-13',
-    organization: 'TDA',
-    basis: 'owner',
-    documents: [],
-    checkedOn: '2026-12-13',
-    leagueId: 'lg_Ev9v_7379',
-    seasons: null,
-    softdarts: false,
-    games: [],
-    out: 'double',
-    bull: 'separate',
-    quotes: [OWNER],
-  },
-  {
-    id: 'jdo-owner-2026-12-13',
-    organization: 'JDO (n01 の JDO 大会の印があるリーグ)',
-    basis: 'owner',
-    documents: [],
-    checkedOn: '2026-12-13',
-    leagueId: null,
-    jdoEvents: true,
-    seasons: null,
-    softdarts: false,
-    games: [],
-    out: 'double',
-    bull: 'separate',
-    quotes: [OWNER, 'JDO の大会は n01 の `league/get` の `jdo` (年度) で見分ける (タイトルからは判断しない)。'],
-  },
-];
+const TDO_IN_RULES = {
+  leagueId: 'lg_3qgW_6619',
+  seasons: new Set(['t_sJo6_5442', 't_Kny6_0292', 't_AMdg_3124', 't_NHzT_6218', 't_q428_0541', 't_i3FQ_9507', 't_AGFj_0259']),
+  games: [
+    { label: 'チームゲーム 1001', startScore: 1001, numPart: 4, in: 'straight' },
+    { label: 'ダブルスゲーム 501', startScore: 501, numPart: 2, in: 'double' },
+    { label: 'シングルスゲーム 501', startScore: 501, numPart: 1, in: 'straight' },
+  ],
+} as const;
+
+/** The in rule the documents settle for this leg (its game format and both starts must be the documented ones), else `null` (unknown). */
+export function inRuleOf(context: GameRuleContext | null, leg: Pick<ThrowLeg, 'start'>): { rule: InRule; label: string } | null {
+  const slot = context?.slot;
+  if (!context || !slot || slot.matchType !== '01' || context.leagueId !== TDO_IN_RULES.leagueId || !context.tournamentId || !TDO_IN_RULES.seasons.has(context.tournamentId)) return null;
+  const game = TDO_IN_RULES.games.find((entry) => entry.startScore === slot.startScore && entry.numPart === slot.numPart);
+  if (!game || !leg.start || leg.start.some((start) => start !== game.startScore)) return null;
+  return { rule: game.in, label: game.label };
+}
 
 // --------------------------------------------------------------------------- the verdict
 
 export interface UserRules {
   out: OutRule | null;
   bull: BullRule | null;
-  /** 保存ごとに新しい ID: 同じ値を選び直しても、別の評価になる (前の応答を使い回さない)。 */
+  /** 保存ごとに新しい ID: 選び直すと別の評価になる (前の応答を使い回さない)。 */
   rev: string;
 }
 
-export interface RuleScope {
-  key: string;
-  /** 利用者に見せる適用範囲。 */
-  label: string;
-}
-
-/** The part of the rules an official rulebook settles for this game (its out rule, say), when it names the game. */
-export interface OfficialPart {
-  source: OfficialRuleSource;
-  /** The game format whose in rule the source names (`null`: not named, the in rule is unknown). */
-  game: OfficialGame | null;
-}
-
 export type RuleVerdict =
-  | { kind: 'official'; source: OfficialRuleSource; game: OfficialGame | null }
-  /** `official`: the items the rulebook settles (the rest are the user's). */
-  | { kind: 'user'; rules: UserRules; out: 'double'; bull: 'separate'; scope: RuleScope; official: OfficialPart | null }
-  /** `PARTIAL`: the rulebook names the game but not every item; `scope`: where the partial choice is stored. */
-  | { kind: 'unknown'; reason: 'NO_SOURCE' | 'CONFLICT' | 'PARTIAL'; note: string; official: OfficialPart | null; partial: UserRules | null; scope: RuleScope | null }
-  | { kind: 'unsupported'; by: 'official' | 'user'; out: OutRule | null; bull: BullRule | null; source: OfficialRuleSource | null; official: OfficialPart | null; scope: RuleScope | null };
+  | { kind: 'owner'; organization: string }
+  | { kind: 'user'; rules: UserRules }
+  /** `rules`: a partial choice of this game that settles nothing yet (shown in the picker, not used). */
+  | { kind: 'standard'; rules: UserRules | null }
+  | { kind: 'unsupported'; rules: UserRules }
+  /** `choosable`: the user may settle it (not when the record itself contradicts a 01 game). `rules`: a partial choice. */
+  | { kind: 'unknown'; note: string; choosable: boolean; rules: UserRules | null };
 
-/** Where a choice can be stored: this game alone (the default), or every game of the same format of the season's division. */
-export function ruleScopes(context: GameRuleContext, sources: readonly OfficialRuleSource[] = OFFICIAL_RULES): { match: RuleScope | null; shared: RuleScope | null } {
-  const match = context.mid ? { key: `match:${context.mid}`, label: 'この試合 (ゲーム) だけ' } : null;
-  const slot = context.slot;
-  // A game the rulebook contradicts is chosen for alone: a shared choice would carry over to it unseen.
-  const found = officialFor(context, sources);
-  const shared =
-    !(found && 'conflict' in found) && context.tournamentId && slot && slot.matchType === '01' && slot.startScore !== null
-      ? {
-          key: `season:${context.tournamentId}:${context.division ?? '-'}:${slot.schid}:${slot.startScore}:${slot.numPart}`,
-          label: `${context.seasonTitle ?? 'このシーズン'}${context.division !== null ? ` ・ ディビジョン ${context.division + 1}` : ''} ・ ${slot.label} (${slot.startScore}・${slot.numPart} 人) の全試合`,
-        }
-      : null;
-  return { match, shared };
+export const matchKey = (mid: string): string => `match:${mid}`;
+
+export function resolveRules(context: GameRuleContext | null, stored: ReadonlyMap<string, UserRules>): RuleVerdict {
+  if (!context) return { kind: 'unknown', note: 'この試合の情報が無く、ルールを確定できません。', choosable: false, rules: null };
+  if (context.slot && context.slot.matchType !== '01') {
+    return { kind: 'unknown', note: 'n01 の日程ではこのゲームが 01 ではないため、記録と矛盾します。', choosable: false, rules: null };
+  }
+  const organization = context.leagueId ? OWNER_CONFIRMED[context.leagueId] : undefined;
+  if (organization && context.softdarts !== true) return { kind: 'owner', organization };
+  const own = context.mid ? (stored.get(matchKey(context.mid)) ?? null) : null;
+  if (own && ((own.out !== null && own.out !== 'double') || (own.bull !== null && own.bull !== 'separate'))) return { kind: 'unsupported', rules: own };
+  if (own?.out && own.bull) return { kind: 'user', rules: own };
+  const choosable = context.mid !== null;
+  if (context.softdarts === true) {
+    return { kind: 'unknown', note: 'ソフトダーツの大会 (n01 の設定) のため、標準のルール (ダブルアウト・セパレートブル) を当てはめられません。', choosable, rules: own };
+  }
+  if (context.source === 'n01') return { kind: 'standard', rules: own };
+  return { kind: 'unknown', note: 'スコア履歴の取得元を確認できないため、ルールを確定できません。', choosable, rules: own };
 }
 
-function officialFor(context: GameRuleContext, sources: readonly OfficialRuleSource[]): OfficialPart | { source: OfficialRuleSource; conflict: string } | null {
-  const matching = sources.filter(
-    (entry) =>
-      (entry.leagueId !== null ? entry.leagueId === context.leagueId : entry.jdoEvents === true && context.jdoEvent === true) &&
-      (entry.seasons === null || (context.tournamentId !== null && Object.hasOwn(entry.seasons, context.tournamentId))),
-  );
-  const source = matching[0];
-  if (!source) return null;
-  if (matching.length > 1) return { source, conflict: 'この試合に当てはまる公式ルールが複数あり、どれに従うか確定できないため、公式ルールを適用できません。' };
-  if (context.softdarts !== source.softdarts) return { source, conflict: 'n01 のダーツ種別 (スティール / ソフト) を公式ルール (スティール) と照合できないため、公式ルールを適用できません。' };
-  const slot = context.slot;
-  if (slot && slot.matchType !== '01') return { source, conflict: 'このゲームは 01 ではないため、公式ルールを適用できません。' };
-  const game = slot ? (source.games.find((entry) => entry.startScore === slot.startScore && entry.numPart === slot.numPart) ?? null) : null;
-  return { source, game };
-}
-
-export function resolveRules(context: GameRuleContext, stored: ReadonlyMap<string, UserRules>, sources: readonly OfficialRuleSource[] = OFFICIAL_RULES): RuleVerdict {
-  const found = officialFor(context, sources);
-  const official = found && 'game' in found ? found : null;
-  const fixedOut = official?.source.out ?? null;
-  const fixedBull = official?.source.bull ?? null;
-  if (official && ((fixedOut !== null && fixedOut !== 'double') || (fixedBull !== null && fixedBull !== 'separate'))) {
-    return { kind: 'unsupported', by: 'official', out: fixedOut, bull: fixedBull, source: official.source, official, scope: null };
-  }
-  if (official && fixedOut && fixedBull) return { kind: 'official', source: official.source, game: official.game };
-  // The game's own choice first, then the one shared with its format.
-  const { match, shared } = ruleScopes(context, sources);
-  const own = match ? stored.get(match.key) : undefined;
-  const common = !own && shared ? stored.get(shared.key) : undefined;
-  const chosen = own ?? common ?? null;
-  const scope = own ? match : common ? shared : null;
-  const out = fixedOut ?? chosen?.out ?? null;
-  const bull = fixedBull ?? chosen?.bull ?? null;
-  if (chosen && scope && out && bull) {
-    if (out !== 'double' || bull !== 'separate') return { kind: 'unsupported', by: 'user', out, bull, source: null, official, scope };
-    return { kind: 'user', rules: chosen, out, bull, scope, official };
-  }
-  if (official) {
-    const settled = [fixedOut ? OUT_LABELS[fixedOut] : null, fixedBull ? BULL_LABELS[fixedBull] : null].filter(Boolean).join('・');
-    const missing = [fixedOut ? null : '上がり方', fixedBull ? null : 'ブルの得点 (セパレート / ファット)'].filter(Boolean).join('と');
-    return { kind: 'unknown', reason: 'PARTIAL', note: `公式ルールとして確認できたのは「${settled}」までで、${missing}は確認できていません。`, official, partial: chosen, scope };
-  }
-  const conflict = found && 'conflict' in found ? found.conflict : null;
-  const note = conflict ?? 'n01 の記録には上がり方とブルのルールが無く、この試合の公式ルールも確認できていません。';
-  return { kind: 'unknown', reason: conflict ? 'CONFLICT' : 'NO_SOURCE', note, official: null, partial: chosen, scope };
-}
-
-const SINGLE_DART = new Set<number>([0, 25, 50]);
-for (let n = 1; n <= 20; n += 1) [n, 2 * n, 3 * n].forEach((score) => SINGLE_DART.add(score));
-/** What a double-in visit can score: a double (or the inner bull) first, then up to two darts. */
-const DOUBLE_IN_VISIT = new Set<number>();
-for (const opener of [...Array.from({ length: 20 }, (_, i) => 2 * (i + 1)), 50]) for (const a of SINGLE_DART) for (const b of SINGLE_DART) DOUBLE_IN_VISIT.add(opener + a + b);
-
-/**
- * Whether each side's first scoring visit could have been scored under double-in. A side whose record
- * misses a round before its first score is not judged here (its later visits are skipped as GAP).
- */
-export function doubleInConsistent(leg: Pick<ThrowLeg, 'throws'>): boolean {
-  for (const side of [0, 1] as const) {
-    const rows = leg.throws.filter((row) => row.kind === '01' && row.side === side) as Extract<ThrowLeg['throws'][number], { kind: '01' }>[];
-    const first = rows.filter((row) => row.score > 0).reduce<number | null>((min, row) => (min === null || row.round < min ? row.round : min), null);
-    if (first === null) continue;
-    // After a missing round the first score is not known (that side's visits are skipped anyway).
-    const rounds = new Set(rows.map((row) => row.round));
-    if (!Array.from({ length: first }, (_, i) => i + 1).every((round) => rounds.has(round))) continue;
-    if (rows.some((row) => row.round === first && row.score > 0 && !DOUBLE_IN_VISIT.has(row.score))) return false;
-  }
-  return true;
-}
-
-/**
- * 評価してよいときは評価の鍵 (ルールが変われば変わる)、だめなら理由。Leg の開始点はゲーム枠と同じでなければならず、
- * ストレートインと確かめられないときは開始点が 350 を超える Leg だけ、公式にダブルインなら最初の得点も確かめる。
- */
-export function evaluationGate(verdict: RuleVerdict, context: GameRuleContext | null, leg: Pick<ThrowLeg, 'start' | 'throws'>): { key: string } | { blocked: string } {
-  if (verdict.kind !== 'official' && verdict.kind !== 'user') {
-    return { blocked: verdict.kind === 'unsupported' ? '01 Arrangement Support が評価できるのは、ダブルアウト・セパレートブルの試合だけです。' : verdict.note };
-  }
-  const expected = context?.slot?.startScore ?? null;
-  if (expected !== null && leg.start && leg.start.some((start) => start !== expected)) {
-    return { blocked: `この Leg の開始点 (${leg.start.join('・')}) がゲーム枠の開始点 (${expected}) と一致しないため、ルールを当てはめられず評価しません。` };
-  }
-  const game = verdict.kind === 'official' ? verdict.game : (verdict.official?.game ?? null);
-  if (game?.in !== 'straight') {
-    if (!(leg.start && leg.start.every((start) => start > 350))) {
-      return {
-        blocked:
-          game?.in === 'double'
-            ? 'このゲームはダブルイン (公式ルール) で、開始点が 350 以下のため評価しません (ダブルインでは、評価する残し方の前提が変わります)。'
-            : 'このゲームは入り方 (ストレートイン) を確認できず、開始点が 350 以下のため評価しません (ダブルインでは、評価する残し方の前提が変わります)。',
-      };
-    }
-    if (game?.in === 'double' && !doubleInConsistent(leg)) {
-      return { blocked: '最初の得点が、ダブルイン (公式ルール) では出せない点数として記録されています。記録とルールが合わないため、この Leg は評価しません。' };
-    }
-  }
-  return { key: verdict.kind === 'official' ? `o-${verdict.source.id}` : `u-${verdict.rules.rev}` };
+/** The key the leg is evaluated under (`null`: not evaluated). A new choice or in rule is a new key: earlier answers are dropped. */
+export function evaluationKey(verdict: RuleVerdict, inRule: InRule | null): string | null {
+  if (verdict.kind === 'unknown' || verdict.kind === 'unsupported') return null;
+  return `${verdict.kind === 'user' ? `u${verdict.rules.rev}` : 'std'}-${inRule ?? 'in?'}`;
 }
 
 // --------------------------------------------------------------------------- the user's choices
 
 /**
- * 利用者による指定。チームのデータ・JSON バックアップには含めず、この端末の localStorage にだけ保存する
- * (アレンジ評価の表示設定と同じ)。読めない値は捨てる (未確認に戻る)。
+ * 利用者による指定 (例外の試合だけ)。この端末の localStorage にだけ保存し、チームのデータ・JSON バックアップには
+ * 含めない。保存は毎回、保存済みの値を読み直して、その試合のキーだけを書き換える (ほかの試合・ほかのタブの指定は
+ * そのまま)。保存できなければ何も反映しない (保存されていない指定で評価しない)。
  */
 export const MATCH_RULES_STORAGE_KEY = 'league-order:arrange-rules';
 
 const OUTS = new Set<string>(['double', 'master', 'single']);
 const BULLS = new Set<string>(['separate', 'fat']);
-const KEY = /^(season:[^:]+:(-|\d+):[^:]+:\d+:\d+|match:[^:]+)$/u;
+/** Only a game's own choice is read: the earlier shared keys (`season:…`) are dropped. */
+const KEY = /^match:[^:]+$/u;
 const REV = /^[0-9a-f]{16}$/u;
 const listeners = new Set<() => void>();
-/**
- * このタブで保存できなかった指定 (`null` = 解除)。キーごとに保存済みの値へ重ね、次に保存できたときに書き込む。
- * `base` は変更したときの保存済みの値の `rev`: 別のタブがそのキーを書き換えていたら、そちらを残す (重ねない)。
- */
-const pending = new Map<string, { value: UserRules | null; base: string | null }>();
 let cachedRaw: string | null | undefined;
-let cachedPending = -1;
-let pendingVersion = 0;
 let cached: ReadonlyMap<string, UserRules> = new Map();
 
 function storage(): Storage | null {
@@ -372,6 +188,15 @@ export function parseStoredRules(raw: string | null): Map<string, UserRules> {
   return out;
 }
 
+function otherFormat(raw: string): boolean {
+  try {
+    const value: unknown = JSON.parse(raw);
+    return typeof value === 'object' && value !== null && (value as { version?: unknown }).version !== 2;
+  } catch {
+    return false;
+  }
+}
+
 function readRaw(): string | null {
   try {
     return storage()?.getItem(MATCH_RULES_STORAGE_KEY) ?? null;
@@ -382,52 +207,30 @@ function readRaw(): string | null {
 
 export function readStoredRules(): ReadonlyMap<string, UserRules> {
   const raw = readRaw();
-  if (raw !== cachedRaw || cachedPending !== pendingVersion) {
-    const next = parseStoredRules(raw);
-    for (const [key, { value, base }] of pending) {
-      if ((next.get(key)?.rev ?? null) !== base) continue; // changed in another tab since: that stays
-      if (value) next.set(key, value);
-      else next.delete(key);
-    }
+  if (raw !== cachedRaw) {
     cachedRaw = raw;
-    cachedPending = pendingVersion;
-    cached = next;
+    cached = parseStoredRules(raw);
   }
   return cached;
 }
 
-/**
- * 指定を保存する (値が `null`、または上がり方・ブルとも `null` なら解除)。保存できたら true。
- * 保存できなければ、このタブだけで反映し (キーごと)、false を返す: 画面はそのことを伝える。
- */
-export function saveUserRules(changes: ReadonlyArray<readonly [string, { out: OutRule | null; bull: BullRule | null } | null]>): boolean {
-  const saved0 = parseStoredRules(readRaw());
-  for (const [key, rules] of changes) {
-    const base = pending.get(key)?.base ?? saved0.get(key)?.rev ?? null;
-    pending.set(key, { value: rules && (rules.out !== null || rules.bull !== null) ? { out: rules.out, bull: rules.bull, rev: newRev() } : null, base });
-  }
-  pendingVersion += 1;
-  const next = new Map(readStoredRules());
+/** この試合の指定を保存する (`null`、または両方 `null` なら解除)。保存できたら true。できなければ何も変えない。 */
+export function saveUserRules(mid: string, rules: { out: OutRule | null; bull: BullRule | null } | null): boolean {
   const store = storage();
-  let saved = false;
+  if (!store) return false;
   try {
-    store?.setItem(MATCH_RULES_STORAGE_KEY, JSON.stringify({ version: 2, scopes: Object.fromEntries(next) }));
-    saved = store !== null;
+    const raw = store.getItem(MATCH_RULES_STORAGE_KEY);
+    // Another version's format (a newer build in another tab, say) is not overwritten.
+    if (raw && otherFormat(raw)) return false;
+    const next = parseStoredRules(raw);
+    if (rules && (rules.out !== null || rules.bull !== null)) next.set(matchKey(mid), { out: rules.out, bull: rules.bull, rev: newRev() });
+    else next.delete(matchKey(mid));
+    store.setItem(MATCH_RULES_STORAGE_KEY, JSON.stringify({ version: 2, scopes: Object.fromEntries(next) }));
   } catch {
-    saved = false;
-  }
-  if (saved) {
-    pending.clear();
-    pendingVersion += 1;
+    return false;
   }
   for (const listener of [...listeners]) listener();
-  return saved;
-}
-
-/** Whether a choice for this scope is held in this tab only (its save failed). */
-export function isUnsaved(scopeKey: string): boolean {
-  const entry = pending.get(scopeKey);
-  return entry !== undefined && (parseStoredRules(readRaw()).get(scopeKey)?.rev ?? null) === entry.base;
+  return true;
 }
 
 function subscribe(listener: () => void): () => void {
@@ -446,12 +249,4 @@ const EMPTY: ReadonlyMap<string, UserRules> = new Map();
 
 export function useStoredRules(): ReadonlyMap<string, UserRules> {
   return useSyncExternalStore(subscribe, readStoredRules, () => EMPTY);
-}
-
-/** For tests: forget what this tab could not save. */
-export function resetStoredRulesForTests(): void {
-  pending.clear();
-  pendingVersion += 1;
-  cachedRaw = undefined;
-  cached = new Map();
 }

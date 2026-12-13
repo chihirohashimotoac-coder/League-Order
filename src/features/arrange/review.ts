@@ -1,12 +1,12 @@
 import type { LiveThrow01, ThrowLeg } from '../matches/parse';
+import type { InRule } from './matchRules';
 
 /**
  * The evaluation of a leg's rounds by 01 Arrangement Support (protocol v1, `evaluate-rounds`).
  *
  * Only the numbers of each visit are sent — start, scored, left, darts, finished — never a
  * name, a team or an id of n01. The rules sent are Double Out with a separate bull: a leg is
- * only sent when its game is known to play them (`matchRules`: an official rulebook or the user's
- * choice; n01 does not record them). The record holds no aim, so this is an evaluation of what was left
+ * only sent when its game is evaluated under them (`matchRules`). The record holds no aim, so this is an evaluation of what was left
  * and what came of it, never of a decision (docs/ARRANGE_INTEGRATION.md §4).
  */
 
@@ -32,9 +32,12 @@ export interface SkippedRound {
    * add up. `ABOVE_RANGE`: the start is unknown but certainly above 350 (out of range either way).
    * `NO_DARTS`: a finish without its number of darts. `LEG_MISMATCH`: the finish, the winner, the
    * throwing order and the end of the leg do not agree. `UNREADABLE`: a row of the leg's record
-   * could not be read.
+   * could not be read (a round number that is not a whole number from 0 to 999 included; 0 is then a gap). `BEFORE_START`:
+   * a 0 before the side's first score, when the in rule is not known to be straight (not in yet, or no
+   * score). `START_ROUND`: the side's first score then (double in: the darts before the double cannot
+   * be told apart). `RULE_MISMATCH`: a first score double in cannot make, in a double-in game.
    */
-  reason: 'NO_START' | 'GAP' | 'DUPLICATE' | 'ABOVE_RANGE' | 'AFTER_INCONSISTENT' | 'NO_DARTS' | 'LEG_MISMATCH' | 'UNREADABLE';
+  reason: 'NO_START' | 'GAP' | 'DUPLICATE' | 'ABOVE_RANGE' | 'AFTER_INCONSISTENT' | 'NO_DARTS' | 'LEG_MISMATCH' | 'UNREADABLE' | 'BEFORE_START' | 'START_ROUND' | 'RULE_MISMATCH';
 }
 
 /** 01 Arrangement Support evaluates visits from 350 or below (its SETUP range). */
@@ -89,6 +92,31 @@ function legMismatch(leg: ThrowLeg, sides: [RoundRecord[], RoundRecord[]]): bool
   return otherLast !== (leg.first === side ? record.round - 1 : record.round);
 }
 
+const SINGLE_DART = new Set<number>([0, 25, 50]);
+for (let n = 1; n <= 20; n += 1) [n, 2 * n, 3 * n].forEach((score) => SINGLE_DART.add(score));
+/** What a double-in visit can score: a double (or the inner bull) first, then up to two darts. */
+const DOUBLE_IN_VISIT = new Set<number>();
+for (const opener of [...Array.from({ length: 20 }, (_, i) => 2 * (i + 1)), 50]) for (const a of SINGLE_DART) for (const b of SINGLE_DART) DOUBLE_IN_VISIT.add(opener + a + b);
+
+/**
+ * Whether each side's first score fits double in. Only a side whose record runs unbroken from round 1
+ * to its first score is judged (after a gap, the first score is not known; that side is held anyway).
+ */
+function firstScoresFitDoubleIn(sides: [RoundRecord[], RoundRecord[]]): boolean {
+  for (const records of sides) {
+    let expected = 1;
+    for (const { round, rows } of records) {
+      if (round !== expected || rows.length > 1) break;
+      if (rows[0].score > 0) {
+        if (!DOUBLE_IN_VISIT.has(rows[0].score)) return false;
+        break;
+      }
+      expected += 1;
+    }
+  }
+  return true;
+}
+
 /**
  * The visits of a finished 01 leg, in order, each with the score it started from (the leg's
  * start, then the previous visit's left). The record is checked first: a row that cannot be read
@@ -98,18 +126,26 @@ function legMismatch(leg: ThrowLeg, sides: [RoundRecord[], RoundRecord[]]): bool
  * left; a bust keeps the start with 0 scored), a finish without its darts — and every later visit
  * of that side is skipped, never guessed. Each visit is sent or skipped once. Unfinished legs and
  * legs decided at the bull give nothing.
+ *
+ * In rule (`inRule`, `null` = not known): unless the game is known to be straight-in, a side's visits
+ * up to its first score are not sent from 350 or below (`BEFORE_START` / `START_ROUND`); the visits after
+ * it are evaluated as usual. In a double-in game, a first score double in cannot make holds the leg.
  */
-export function roundsOfLeg(leg: ThrowLeg): { rounds: RoundInput[]; skipped: SkippedRound[] } {
+export function roundsOfLeg(leg: ThrowLeg, inRule: InRule | null = null): { rounds: RoundInput[]; skipped: SkippedRound[] } {
   const rounds: RoundInput[] = [];
   const skipped: SkippedRound[] = [];
   if (!leg.ended || leg.bull) return { rounds, skipped };
   const all = leg.throws.filter((entry): entry is LiveThrow01 => entry.kind === '01');
   const sides: [RoundRecord[], RoundRecord[]] = [sideRecord(all, 0), sideRecord(all, 1)];
-  const held: SkippedRound['reason'] | null = leg.unreadableThrows ? 'UNREADABLE' : legMismatch(leg, sides) ? 'LEG_MISMATCH' : null;
+  // A round number no leg has (not a whole number, negative, 1,000 or more): the record cannot be read.
+  const badRound = all.some((row) => !Number.isInteger(row.round) || row.round < 0 || row.round >= 1000);
+  const held: SkippedRound['reason'] | null =
+    leg.unreadableThrows || badRound ? 'UNREADABLE' : legMismatch(leg, sides) ? 'LEG_MISMATCH' : inRule === 'double' && !firstScoresFitDoubleIn(sides) ? 'RULE_MISMATCH' : null;
   for (const side of [0, 1] as const) {
     let before: number | null = leg.start?.[side] ?? null;
     let broken: SkippedRound['reason'] | null = held ?? (before === null ? 'NO_START' : null);
     let expected = 1;
+    let started = inRule === 'straight';
     for (const { round, rows } of sides[side]) {
       const id = roundId(leg.index, side, round);
       const visit = rows[0];
@@ -121,6 +157,14 @@ export function roundsOfLeg(leg: ThrowLeg): { rounds: RoundInput[]; skipped: Ski
         // The start is at least score + left (or left, after a bust): above 350 it needs no guess.
         const above = rows.every((row) => row.score + row.left > EVALUATED_UP_TO);
         skipped.push({ id, side, round, reason: broken !== held && above ? 'ABOVE_RANGE' : (broken ?? 'NO_START') });
+        continue;
+      }
+      const opening = !started;
+      if (visit.score > 0) started = true;
+      if (opening && before <= EVALUATED_UP_TO) {
+        skipped.push({ id, side, round, reason: visit.score > 0 ? 'START_ROUND' : 'BEFORE_START' });
+        if (before - visit.score !== visit.left) broken = 'AFTER_INCONSISTENT';
+        before = visit.left;
         continue;
       }
       rounds.push({ id, start: before, scored: visit.score, left: visit.left, darts: visit.darts, finished: visit.finish });

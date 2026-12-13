@@ -96,25 +96,34 @@ describe('GameView (進行中のゲーム)', () => {
 });
 
 describe('GameView (アレンジ評価のルール)', () => {
-  const tdoSingles = { leagueId: 'lg_3qgW_6619', tournamentId: 't_i3FQ_9507', seasonTitle: 'TDO 2026/3rd', softdarts: false, division: 0, slot: { schid: 's4', label: 'シングルス1', matchType: '01', startScore: 501, numPart: 1 } };
+  const tdoSingles = { source: 'n01' as const, leagueId: 'lg_3qgW_6619', tournamentId: 't_i3FQ_9507', softdarts: false, slot: { schid: 's4', matchType: '01', startScore: 501, numPart: 1 } };
+  const openReview = (): void => {
+    const details = screen.getByTestId('leg-review') as HTMLDetailsElement;
+    details.open = true;
+    fireEvent(details, new Event('toggle'));
+  };
 
-  it('passes the season and game slot on, so a TDO game needs no choice', async () => {
+  it('passes the season and game slot on, so a TDO game is evaluated under the owner\'s confirmation', async () => {
     render(<GameView api={apiOf(reply([leg(0, 0)]))} mid="g1" cricket={false} finished names={['A', 'B']} flip={false} openPlayedLeg rules={tdoSingles} />);
     await flush();
-    expect(screen.getByTestId('leg-review').textContent).toContain('公式ルール確認済み');
+    expect(screen.getByTestId('leg-review').textContent).toContain('ルール確認済み・オーナー確認');
     expect(screen.queryByTestId('rule-picker')).toBeNull();
   });
 
-  it('another league: the game\'s own scope comes from its match id, added by GameView', async () => {
+  it('another league: the standard, and an exception is saved for this match id (added by GameView)', async () => {
     render(<GameView api={apiOf(reply([leg(0, 0)]))} mid="g1" cricket={false} finished names={['A', 'B']} flip={false} openPlayedLeg rules={{ ...tdoSingles, leagueId: 'lg_other_1234' }} />);
     await flush();
-    expect(screen.getByTestId('rule-scope').textContent).toContain('この試合 (ゲーム) だけ');
+    expect(screen.getByTestId('leg-review').textContent).toContain('残し方・結果 (標準ルール)');
+    openReview();
+    fireEvent.click(screen.getByTestId('rule-edit'));
+    fireEvent.change(screen.getByTestId('rule-out'), { target: { value: 'master' } });
+    expect(Object.keys(JSON.parse(localStorage.getItem('league-order:arrange-rules')!).scopes)).toEqual(['match:g1']);
+    localStorage.clear();
   });
 
-  it('without a season (n01 Online, say), the rules are unknown until chosen for this match', async () => {
+  it('without a season (n01 Online, a tournament or Light League), a game read from n01 is evaluated under the standard', async () => {
     render(<GameView api={apiOf(reply([leg(0, 0)]))} mid="g1" cricket={false} finished names={['A', 'B']} flip={false} openPlayedLeg />);
     await flush();
-    expect(screen.getByTestId('leg-review').textContent).toContain('ルール未確認');
-    expect(screen.getByTestId('rule-picker').textContent).toContain('この試合 (ゲーム) だけ');
+    expect(screen.getByTestId('leg-review').textContent).toContain('残し方・結果 (標準ルール)');
   });
 });

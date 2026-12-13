@@ -277,3 +277,68 @@ describe('the engine’s answer', () => {
     expect(review?.outcome?.tierJa).toBeNull();
   });
 });
+
+describe('the in rule (§4: double in is a start condition, apart from the out rule)', () => {
+  // A 301 leg: every visit is in range, so the rounds up to each side's first score matter.
+  const from301 = (first0: number, first1: number): ThrowLeg =>
+    leg(
+      [
+        [0, 1, 0, 301],
+        [1, 1, first1, 301 - first1],
+        [0, 2, first0, 301 - first0],
+        [1, 2, 60, 241 - first1],
+        [0, 3, 100, 201 - first0],
+      ],
+      { start: [301, 301], ended: true, winner: null },
+    );
+  const reasons = (result: ReturnType<typeof roundsOfLeg>): string[] => result.skipped.map((entry) => `${entry.id}:${entry.reason}`);
+
+  it('straight in (confirmed): every visit is evaluated as usual', () => {
+    const result = roundsOfLeg(from301(60, 45), 'straight');
+    expect(result.rounds.map((round) => round.id)).toEqual(['0:0:1', '0:0:2', '0:0:3', '0:1:1', '0:1:2']);
+    expect(result.skipped).toEqual([]);
+  });
+
+  it('in rule unknown or double: the visits up to the first score are not sent, the visits after it are', () => {
+    for (const inRule of [null, 'double'] as const) {
+      const result = roundsOfLeg(from301(60, 45), inRule);
+      expect(reasons(result)).toEqual(['0:0:1:BEFORE_START', '0:0:2:START_ROUND', '0:1:1:START_ROUND']);
+      expect(result.rounds.map((round) => [round.id, round.start])).toEqual([
+        ['0:0:3', 241],
+        ['0:1:2', 256],
+      ]);
+    }
+  });
+
+  it('a first visit from above 350 is out of range anyway: it is sent, and the rest as usual', () => {
+    const result = roundsOfLeg(leg([[0, 1, 140, 361], [0, 2, 60, 301]], { winner: null }), null);
+    expect(result.rounds.map((round) => round.id)).toEqual(['0:0:1', '0:0:2']);
+    expect(result.skipped).toEqual([]);
+  });
+
+  it('double in: a first score no double-in visit can make (180) holds the leg; 140 or 170 does not', () => {
+    const held = roundsOfLeg(leg([[0, 1, 180, 321], [1, 1, 60, 441]], { winner: null }), 'double');
+    expect(held.rounds).toEqual([]);
+    expect(held.skipped.every((entry) => entry.reason === 'RULE_MISMATCH')).toBe(true);
+    for (const score of [140, 170]) expect(roundsOfLeg(leg([[0, 1, score, 501 - score], [1, 1, 60, 441]], { winner: null }), 'double').skipped).toEqual([]);
+    // Unknown in rule: never judged against double in.
+    expect(roundsOfLeg(leg([[0, 1, 180, 321], [1, 1, 60, 441]], { winner: null }), null).skipped).toEqual([]);
+  });
+
+  it('double in after a missing round: the first score is not known, so it is not judged against double in', () => {
+    const result = roundsOfLeg(leg([[0, 2, 180, 181], [1, 1, 60, 441]], { winner: null }), 'double');
+    expect(reasons(result)).toEqual(['0:0:2:ABOVE_RANGE']); // held from the missing round (above 350: out of range)
+  });
+});
+
+describe('round numbers that are not whole numbers from 0 to 999 (中1)', () => {
+  it('hold the leg as unreadable, without work in proportion to the number', () => {
+    for (const round of [1000, 1e15, Number.MAX_VALUE, -1, 2.5, 2 ** 53, Number.NaN, Number.POSITIVE_INFINITY]) {
+      const started = performance.now();
+      const result = roundsOfLeg(leg([[0, 1, 100, 401], [0, round, 60, 341], [1, 1, 60, 441]], { winner: null }), 'double');
+      expect(performance.now() - started).toBeLessThan(200);
+      expect(result.rounds).toEqual([]);
+      expect(result.skipped.every((entry) => entry.reason === 'UNREADABLE')).toBe(true);
+    }
+  });
+});

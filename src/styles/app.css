@@ -10862,17 +10862,3 @@ html:has(.arrange-page:not([hidden])) body {
   min-height: 44px;
 }
 
-/* 共有の切り替え: 文が長いので折り返し、行全体を押せる (44px)。 */
-.rule-picker .rule-share {
-  min-height: 44px;
-}
-
-.rule-picker .rule-share > span {
-  flex: 1 1 auto;
-}
-
-.rule-picker .rule-share input {
-  width: 22px;
-  height: 22px;
-  flex: 0 0 auto;
-}

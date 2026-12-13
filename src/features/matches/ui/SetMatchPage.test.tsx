@@ -4,7 +4,8 @@ import { MatchesApi } from '../api';
 import type { AnalyticsTransport } from '../../analytics/api/readApi';
 import { RequestGovernor } from '../governor';
 import type { MatchesApiFactory } from '../environment';
-import { SET_SCID, setMatchReply, setMid } from '../../../test/n01/setMatch';
+import { LAST_PHASE, SET_LABELS, SET_SCID, setMatchReply, setMid } from '../../../test/n01/setMatch';
+import { saveArrangeReviewEnabled } from '../../arrange/preference';
 import type { SetMatchOptions } from '../../../test/n01/setMatch';
 import { SETS_REFRESH_MS, SetMatchPage } from './SetMatchPage';
 
@@ -367,5 +368,66 @@ describe('SetMatchPage', () => {
     release();
     await flush(10);
     expect(screen.queryByTestId('set-item')).toBeNull();
+  });
+});
+
+describe('SetMatchPage (アレンジ評価のルール、高3)', () => {
+  const TDID = 't_Demo_1234';
+  // ゲーム枠: セット 1 は 01、セット 2 は日程では Cricket (記録と矛盾 → 判定不能)。ほかは 01。
+  const schedule = SET_LABELS.map((label, set) => ({ schid: `sch${set}`, subTitle: label, num_part: 1, match_type: set === 1 ? 'cricket' : '01', startScore: 501 }));
+  const season = {
+    result: 0,
+    tournament: {
+      tdid: TDID,
+      title: 'TDO 2026/3rd',
+      lgid: 'lg_3qgW_6619',
+      status: 30,
+      softdarts: 0,
+      entry_list: [{ tpid: 'tA', name: 'Alpha Darts' }, { tpid: 'tB', name: 'Bravo Arrows' }],
+      lg_table: [['tA', 'tB']],
+      lg_title: ['1部'],
+      lg_setting: { schedule },
+    },
+  };
+  const withGame = (set: Record<string, unknown>): Record<string, unknown> => {
+    const index = [0, 1, 2, 3].find((n) => set.mid === setMid(n));
+    return index === undefined ? set : { ...set, tmid: `${TDID}_lg_0_ab12_tA_tB`, schid: `sch${index}` };
+  };
+
+  function leagueWorld(phase: number) {
+    const transport: AnalyticsTransport = {
+      request: async (operation, params) => {
+        if (operation === 'tournament/get' && params.tdid === TDID) return season;
+        const reply = setMatchReply(operation, params, phase, {}) as Record<string, unknown> | undefined;
+        if (reply === undefined) return { result: -1, error: 'not found' };
+        if (Array.isArray(reply.list)) return { ...reply, list: (reply.list as Record<string, unknown>[]).map(withGame) };
+        return operation === 'match/live' ? withGame(reply) : reply;
+      },
+    };
+    const factory: MatchesApiFactory = (opts) => new MatchesApi({ transport, governor: new RequestGovernor(100_000), pollPerMinute: 100_000, ...opts });
+    return factory;
+  }
+
+  it('each set is judged under its own game slot, not the first set\'s', async () => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'setInterval', 'clearInterval'] });
+    saveArrangeReviewEnabled(true);
+    render(<SetMatchPage mid={setMid(0)} factory={leagueWorld(LAST_PHASE)} onBack={() => undefined} onShown={() => undefined} />);
+    await flush(10);
+    await flush(10);
+    const notes = () => screen.getAllByTestId('leg-review').map((el) => el.querySelector('.summary-note')?.textContent);
+    expect(screen.getByTestId('shown-set').textContent).toContain(SET_LABELS[0]);
+    const first = notes()[0];
+    expect(first).toBe('残し方・結果 (ルール確認済み・オーナー確認)');
+    fireEvent.click(items()[1]); // the set whose slot is Cricket in the schedule
+    await flush(10);
+    await flush(10);
+    expect(screen.getByTestId('shown-set').textContent).toContain(SET_LABELS[1]);
+    expect(notes()[0]).not.toBe(first); // not the first set's verdict
+    expect(notes()[0]).toBe('判定不能 (ルールを確定できません)');
+    fireEvent.click(items()[2]);
+    await flush(10);
+    await flush(10);
+    expect(notes()[0]).toBe(first); // a 01 slot of the same league, like the first set
+    localStorage.clear();
   });
 });
