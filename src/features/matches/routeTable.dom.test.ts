@@ -59,6 +59,48 @@ describe('route table (bundled copy, then the latest from 01 Arrangement Support
     expect(requestEngine).toHaveBeenCalledTimes(2);
   });
 
+  it('two tabs opening the live sheet at once ask the engine once (the check and the write are one step)', async () => {
+    // Another tab sees a write a moment later, as between the tabs of a real browser.
+    const setItem = Storage.prototype.setItem;
+    const spy = vi.spyOn(Storage.prototype, 'setItem').mockImplementation(function (this: Storage, key: string, value: string) {
+      setTimeout(() => setItem.call(this, key, value), 0);
+    });
+    requestEngine.mockImplementation(() => new Promise((resolve) => setTimeout(() => resolve({ data: { table: engineTable() }, engine: ENGINE }), 5)));
+    // Web Locks: one holder at a time per name, shared by every tab of the origin.
+    let tail: Promise<unknown> = Promise.resolve();
+    const request = vi.fn((_name: string, callback: () => Promise<unknown>) => {
+      const run = tail.then(callback);
+      tail = run.catch(() => undefined);
+      return run;
+    });
+    Object.defineProperty(navigator, 'locks', { value: { request }, configurable: true });
+    try {
+      vi.resetModules();
+      const tabA = await import('./routeTable');
+      vi.resetModules();
+      const tabB = await import('./routeTable');
+      await Promise.all([tabA.refreshRouteTable(5_000), tabB.refreshRouteTable(5_000)]);
+      expect(requestEngine).toHaveBeenCalledTimes(1);
+      expect(request).toHaveBeenCalledWith('league-order:standard-routes-refresh', expect.any(Function));
+      // The tab that waited takes the other tab's table once the write reaches it, without asking.
+      await new Promise((resolve) => setTimeout(resolve, 0));
+      await tabB.refreshRouteTable(5_001);
+      expect(tabB.currentRouteTable().origin.kind).toBe('engine');
+      expect(requestEngine).toHaveBeenCalledTimes(1);
+    } finally {
+      spy.mockRestore();
+      Reflect.deleteProperty(navigator, 'locks');
+    }
+  });
+
+  it('without Web Locks, still asks once a day', async () => {
+    expect('locks' in navigator).toBe(false);
+    requestEngine.mockResolvedValue({ data: { table: engineTable() }, engine: ENGINE });
+    await refreshRouteTable(1_000);
+    await refreshRouteTable(2_000);
+    expect(requestEngine).toHaveBeenCalledTimes(1);
+  });
+
   it('keeps what it holds when the engine fails or sends a broken table', async () => {
     requestEngine.mockRejectedValueOnce(new Error('offline'));
     await refreshRouteTable(1);

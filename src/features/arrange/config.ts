@@ -9,3 +9,5 @@
 export const ARRANGE_APP_URL: string = import.meta.env.VITE_ARRANGE_APP_URL || 'https://chihirohashimotoac-coder.github.io/01ArrangementSupport/';
 export const ARRANGE_ORIGIN: string = new URL(ARRANGE_APP_URL).origin;
 export const ARRANGE_ENGINE_URL: string = new URL('engine.html', ARRANGE_APP_URL).href;
+/** What 01 Arrangement Support has published (its build's commit), read before each use of the engine. */
+export const ARRANGE_ENGINE_VERSION_URL: string = new URL('engine-version.json', ARRANGE_APP_URL).href;

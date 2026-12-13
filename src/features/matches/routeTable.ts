@@ -1,5 +1,5 @@
 import { useSyncExternalStore } from 'react';
-import { EngineError, dropIdleEngine, requestEngine, type EngineInfo } from '../arrange/engineClient';
+import { EngineError, requestEngine, type EngineInfo } from '../arrange/engineClient';
 import type { StandardRoute } from './standardRoutes.generated';
 import { STANDARD_ROUTES_COMMIT } from './standardRoutes.generated';
 import { BUNDLED_ROUTES, type RouteTableData } from './checkout';
@@ -121,46 +121,58 @@ function askedAt(): number {
 
 const isFresh = (table: RouteTable | null, now: number): table is RouteTable => table?.origin.kind === 'engine' && now - table.origin.fetchedAt < ROUTE_TABLE_REFRESH_MS;
 
-/** Fetches the latest table from the engine when the held one is a day old (or bundled). */
+/** The Web Lock that makes "read when it was last asked, then ask and write it down" one step across tabs. */
+const REFRESH_LOCK = 'league-order:standard-routes-refresh';
+
+/**
+ * Fetches the latest table from the engine when the held one is a day old (or bundled). Tabs
+ * take turns (Web Locks): a tab that waited reads again what the other one stored and asked.
+ * Without Web Locks, the check and the write still run back to back in this tab.
+ */
 export function refreshRouteTable(now = Date.now()): Promise<void> {
   if (refreshing) return refreshing;
   if (isFresh(currentRouteTable(), now)) return Promise.resolve();
+  const locks = typeof navigator === 'undefined' ? undefined : navigator.locks;
+  // (lib.dom types the lock's promise as wrapping the callback's promise; it resolves flat.)
+  const step: Promise<unknown> = locks ? locks.request(REFRESH_LOCK, () => refreshOnce(now)) : refreshOnce(now);
+  const done = step
+    .then(
+      () => undefined,
+      () => undefined, // keep what is held; asked again a day later
+    )
+    .finally(() => {
+      refreshing = null;
+    });
+  refreshing = done;
+  return done;
+}
+
+async function refreshOnce(now: number): Promise<void> {
   // Another tab may have fetched it meanwhile.
   const stored = readStored();
   if (isFresh(stored, now)) {
     current = stored;
     listeners.forEach((listener) => listener());
-    return Promise.resolve();
+    return;
   }
-  if (now - askedAt() < ROUTE_TABLE_REFRESH_MS) return Promise.resolve();
+  if (now - askedAt() < ROUTE_TABLE_REFRESH_MS) return;
   askedHere = now;
   try {
     window.localStorage.setItem(ROUTE_TABLE_ASKED_KEY, String(now));
   } catch {
     // Storage blocked: this tab still asks once a day at most (`askedHere`).
   }
-  // A day-old engine may be an older 01 Arrangement Support: load the latest one, unless an
-  // evaluation is waiting on it (then this answer comes from the loaded one).
-  dropIdleEngine();
-  refreshing ??= requestEngine('standard-routes', `routes-${now}`)
-    .then(({ data, engine }) => {
-      const table = parseRouteTable(data.table);
-      if (!table) throw new EngineError('BAD_RESPONSE', '基準ルート表を読めません。');
-      current = { ...table, origin: { kind: 'engine', engine, fetchedAt: now } };
-      try {
-        window.localStorage.setItem(ROUTE_TABLE_STORAGE_KEY, JSON.stringify({ table, origin: current.origin }));
-      } catch {
-        // Storage full or blocked: the fresh table is still used for this session.
-      }
-      listeners.forEach((listener) => listener());
-    })
-    .catch(() => {
-      // Keep what is held; asked again a day later.
-    })
-    .finally(() => {
-      refreshing = null;
-    });
-  return refreshing;
+  // The engine client checks first that the loaded engine is the published one.
+  const { data, engine } = await requestEngine('standard-routes', `routes-${now}`);
+  const table = parseRouteTable(data.table);
+  if (!table) throw new EngineError('BAD_RESPONSE', '基準ルート表を読めません。');
+  current = { ...table, origin: { kind: 'engine', engine, fetchedAt: now } };
+  try {
+    window.localStorage.setItem(ROUTE_TABLE_STORAGE_KEY, JSON.stringify({ table, origin: current.origin }));
+  } catch {
+    // Storage full or blocked: the fresh table is still used for this session.
+  }
+  listeners.forEach((listener) => listener());
 }
 
 /** For tests. */

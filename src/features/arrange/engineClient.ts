@@ -1,16 +1,21 @@
-import { ARRANGE_ENGINE_URL, ARRANGE_ORIGIN } from './config';
+import { ARRANGE_ENGINE_URL, ARRANGE_ENGINE_VERSION_URL, ARRANGE_ORIGIN } from './config';
 
 /**
  * The client of 01 Arrangement Support's engine (protocol v1, docs/ARRANGE_INTEGRATION.md).
  *
  * The engine page (`engine.html`) is loaded into a hidden iframe the first time something asks
- * for it — never at start-up — and kept for the session. Messages are only read from that
- * iframe's window and its exact origin, and only sent to that origin (never `'*'`).
+ * for it — never at start-up — and kept while it is the published one. Messages are only read
+ * from that iframe's window and its exact origin, and only sent to that origin (never `'*'`).
  *
+ * - Before each request, what 01 Arrangement Support has published (`engine-version.json`, its
+ *   build's commit) is read again (at most once a minute, revalidated past the HTTP cache). An
+ *   engine loaded for an older commit is replaced: requests already on it finish there, the next
+ *   ones go to `engine.html?v=<commit>`. Offline, the engine at hand is used and the answer says
+ *   that it could not be checked. League Order is not rebuilt for a new 01 Arrangement Support.
  * - `ready` within `READY_TIMEOUT_MS`, or the connection fails (and is dropped, so a later call
  *   tries again). An engine that does not speak protocol v1 is a version mismatch.
  * - Every request has its own timeout; a request already on its way with the same id is shared,
- *   not sent twice.
+ *   not sent twice. An answer must come from the engine that was asked (the same version).
  * - Nothing here throws into the caller's render: failures are `EngineError`s for the caller to
  *   show as "not available", and League Order's own screens keep working.
  */
@@ -19,6 +24,9 @@ export const PROTOCOL = 'oas-engine';
 export const PROTOCOL_VERSION = 1;
 export const READY_TIMEOUT_MS = 15_000;
 export const REQUEST_TIMEOUT_MS = 15_000;
+/** How long what 01 Arrangement Support published is trusted before it is read again. */
+export const PUBLISHED_CHECK_MS = 60_000;
+const PUBLISHED_TIMEOUT_MS = 5_000;
 
 export type EngineErrorCode = 'TIMEOUT' | 'UNSUPPORTED_VERSION' | 'BAD_RESPONSE' | 'ENGINE_ERROR' | 'UNAVAILABLE';
 
@@ -50,42 +58,70 @@ interface Connection {
   /** Removes the iframe and its listener; every request still waiting on it fails at once. */
   close: () => void;
   engine: EngineInfo;
+  /** The published commit this engine was loaded for (`null`: not known then). */
+  loadedFor: string | null;
+  /** Replaced by a newer engine: closed once its last request is answered. */
+  retiring: boolean;
   send: (message: Rec) => void;
   waiters: Map<string, (answer: Rec | EngineError) => void>;
+}
+
+/** What 01 Arrangement Support has published (`engine-version.json`). */
+interface Published {
+  commit: string;
+  supportedVersions: number[];
 }
 
 let connecting: Promise<Connection> | null = null;
 /** The connection `connecting` resolved to, so a late timeout never drops a newer one. */
 let current: Connection | null = null;
-const inFlight = new Map<string, Promise<Rec>>();
-/** Goes up each time the engine is dropped: answers kept from an older engine are not reused. */
-let generation = 0;
+const inFlight = new Map<string, Promise<{ data: Rec; engine: EngineInfo; latest: boolean }>>();
+let published: { at: number; value: Promise<Published | null> } | null = null;
 
-export const engineGeneration = (): number => generation;
+async function readPublished(): Promise<Published | null> {
+  if (typeof fetch !== 'function') return null;
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), PUBLISHED_TIMEOUT_MS);
+  try {
+    // `no-cache`: revalidated with the server even when the HTTP cache holds a copy.
+    const response = await fetch(ARRANGE_ENGINE_VERSION_URL, { cache: 'no-cache', signal: controller.signal });
+    if (!response.ok) return null;
+    const body: unknown = await response.json();
+    if (!isRec(body) || body.protocol !== PROTOCOL || typeof body.commit !== 'string' || !body.commit || body.commit.length > 64 || !Array.isArray(body.supportedVersions)) return null;
+    return { commit: body.commit, supportedVersions: body.supportedVersions.filter((version): version is number => Number.isInteger(version)) };
+  } catch {
+    return null; // offline, blocked or not published yet (an older 01 Arrangement Support)
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+/** What 01 Arrangement Support has published, read again after `PUBLISHED_CHECK_MS`. `null`: unknown. */
+function publishedEngine(): Promise<Published | null> {
+  const now = Date.now();
+  if (!published || now - published.at >= PUBLISHED_CHECK_MS) published = { at: now, value: readPublished() };
+  return published.value;
+}
 
 function drop(connection: Connection): void {
   connection.close();
   if (current === connection) {
     current = null;
     connecting = null;
-    generation += 1;
   }
 }
 
-/**
- * Drops the engine (if loaded), so the next request loads `engine.html` afresh — the published
- * version of 01 Arrangement Support, after an update.
- */
-export function dropEngine(): void {
-  if (current) drop(current);
+/** A newer engine is published: the next request loads it; this one closes when its requests are answered. */
+function retire(connection: Connection): void {
+  if (current === connection) {
+    current = null;
+    connecting = null;
+  }
+  if (connection.waiters.size === 0) connection.close();
+  else connection.retiring = true;
 }
 
-/** `dropEngine`, but only when no request is waiting: an evaluation on screen is never cut off. */
-export function dropIdleEngine(): void {
-  if (inFlight.size === 0) dropEngine();
-}
-
-function connect(): Promise<Connection> {
+function connect(latest: Published | null): Promise<Connection> {
   if (connecting) return connecting;
   connecting = new Promise<Connection>((resolve, reject) => {
     if (typeof document === 'undefined') {
@@ -97,7 +133,8 @@ function connect(): Promise<Connection> {
     frame.setAttribute('aria-hidden', 'true');
     frame.tabIndex = -1;
     frame.className = 'arrange-engine-frame';
-    frame.src = ARRANGE_ENGINE_URL;
+    // The commit in the address passes the HTTP cache by a page published before it.
+    frame.src = latest ? `${ARRANGE_ENGINE_URL}?v=${encodeURIComponent(latest.commit)}` : ARRANGE_ENGINE_URL;
     const waiters = new Map<string, (answer: Rec | EngineError) => void>();
     let settled = false;
     const send = (message: Rec): void => frame.contentWindow?.postMessage(message, ARRANGE_ORIGIN);
@@ -130,7 +167,7 @@ function connect(): Promise<Connection> {
         }
         settled = true;
         window.clearTimeout(timer);
-        current = { close, engine, send, waiters };
+        current = { close, engine, loadedFor: latest?.commit ?? null, retiring: false, send, waiters };
         resolve(current);
         return;
       }
@@ -149,53 +186,59 @@ function connect(): Promise<Connection> {
   return connecting;
 }
 
+const sameEngine = (a: EngineInfo, b: EngineInfo): boolean => a.appVersion === b.appVersion && a.commit === b.commit && a.protocolVersion === b.protocolVersion;
+
 /**
  * Sends one request and waits for its answer (`result` / `standard-routes`), or an `EngineError`.
- * The same `requestId` while one is on its way returns the same promise.
+ * The same `requestId` while one is on its way returns the same promise. `latest` says whether
+ * the engine that answered is the one 01 Arrangement Support has published (checked just now).
  */
-export function requestEngine(type: 'evaluate-rounds' | 'standard-routes', requestId: string, body: Rec = {}): Promise<{ data: Rec; engine: EngineInfo }> {
-  const answerType = type === 'evaluate-rounds' ? 'result' : 'standard-routes';
+export function requestEngine(type: 'evaluate-rounds' | 'standard-routes', requestId: string, body: Rec = {}): Promise<{ data: Rec; engine: EngineInfo; latest: boolean }> {
   const shared = inFlight.get(requestId);
-  const pending =
-    shared ??
-    connect().then(
-      (connection) =>
-        new Promise<Rec>((resolve, reject) => {
-          const timer = window.setTimeout(() => {
-            connection.waiters.delete(requestId);
-            // A silent engine (reloaded, crashed) is dropped: the next call loads it afresh.
-            drop(connection);
-            reject(new EngineError('TIMEOUT', '評価エンジンから応答がありませんでした。'));
-          }, REQUEST_TIMEOUT_MS);
-          connection.waiters.set(requestId, (data) => {
-            window.clearTimeout(timer);
-            connection.waiters.delete(requestId);
-            if (data instanceof EngineError) reject(data);
-            else if (data.type === 'error') {
-              const code = data.code === 'UNSUPPORTED_VERSION' ? 'UNSUPPORTED_VERSION' : 'ENGINE_ERROR';
-              reject(new EngineError(code, typeof data.message === 'string' ? data.message : '評価エンジンがエラーを返しました。'));
-            } else if (data.type !== answerType || data.version !== PROTOCOL_VERSION) {
-              reject(new EngineError('BAD_RESPONSE', '評価エンジンの応答を読めません。'));
-            } else resolve(data);
-          });
-          connection.send({ ...body, protocol: PROTOCOL, version: PROTOCOL_VERSION, type, requestId });
-        }),
-    );
-  if (!shared) {
-    inFlight.set(requestId, pending);
-    const clear = (): void => void inFlight.delete(requestId);
-    pending.then(clear, clear);
-  }
-  return pending.then((data) => {
+  if (shared) return shared;
+  const answerType = type === 'evaluate-rounds' ? 'result' : 'standard-routes';
+  const pending = publishedEngine().then(async (latest) => {
+    if (latest && !latest.supportedVersions.includes(PROTOCOL_VERSION)) {
+      throw new EngineError('UNSUPPORTED_VERSION', '公開中の 01 Arrangement Support がこの版の League Order に対応していません。');
+    }
+    if (current && latest && current.loadedFor !== latest.commit) retire(current);
+    const connection = await connect(latest);
+    const data = await new Promise<Rec>((resolve, reject) => {
+      const timer = window.setTimeout(() => {
+        connection.waiters.delete(requestId);
+        // A silent engine (reloaded, crashed) is dropped: the next call loads it afresh.
+        drop(connection);
+        reject(new EngineError('TIMEOUT', '評価エンジンから応答がありませんでした。'));
+      }, REQUEST_TIMEOUT_MS);
+      connection.waiters.set(requestId, (answer) => {
+        window.clearTimeout(timer);
+        connection.waiters.delete(requestId);
+        if (connection.retiring && connection.waiters.size === 0) connection.close();
+        if (answer instanceof EngineError) reject(answer);
+        else if (answer.type === 'error') {
+          const code = answer.code === 'UNSUPPORTED_VERSION' ? 'UNSUPPORTED_VERSION' : 'ENGINE_ERROR';
+          reject(new EngineError(code, typeof answer.message === 'string' ? answer.message : '評価エンジンがエラーを返しました。'));
+        } else if (answer.type !== answerType || answer.version !== PROTOCOL_VERSION) {
+          reject(new EngineError('BAD_RESPONSE', '評価エンジンの応答を読めません。'));
+        } else resolve(answer);
+      });
+      connection.send({ ...body, protocol: PROTOCOL, version: PROTOCOL_VERSION, type, requestId });
+    });
     const engine = parseEngineInfo(data.engine);
-    if (!engine) throw new EngineError('BAD_RESPONSE', '評価エンジンの応答を読めません。');
-    return { data, engine };
+    // An answer names the engine that made it: it must be the one that was asked.
+    if (!engine || !sameEngine(engine, connection.engine)) throw new EngineError('BAD_RESPONSE', '評価エンジンの応答を読めません。');
+    return { data, engine, latest: latest !== null && engine.commit === latest.commit };
   });
+  inFlight.set(requestId, pending);
+  const clear = (): void => void inFlight.delete(requestId);
+  pending.then(clear, clear);
+  return pending;
 }
 
 /** For tests: forget the connection (the iframe is removed). */
 export function resetEngineForTests(): void {
-  dropEngine();
+  if (current) drop(current);
   connecting = null;
   inFlight.clear();
+  published = null;
 }

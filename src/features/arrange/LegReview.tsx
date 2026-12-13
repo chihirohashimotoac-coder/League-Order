@@ -92,6 +92,12 @@ export function LegReview({ leg, names, at }: { leg: ThrowLeg; names: [string, s
             評価: 01 Arrangement Support {state.engine.appVersion} ({state.engine.commit.slice(0, 7)}) ・ Double Out・セパレートブルとして評価
           </p>
         ) : null}
+        {state.status === 'done' && !state.latest ? (
+          <p className="tiny muted" style={{ marginBottom: 0 }} data-testid="leg-review-unverified">
+            {typeof navigator !== 'undefined' && navigator.onLine === false ? 'オフラインのため、' : ''}
+            公開中の 01 Arrangement Support と照合できなかったため、この端末に保存された版で評価しました（最新版か確認できません）。
+          </p>
+        ) : null}
       </div>
     </details>
   );
