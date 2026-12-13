@@ -47,17 +47,38 @@ export function parseEngineInfo(value: unknown): EngineInfo | null {
 }
 
 interface Connection {
-  /** Removes the iframe and its listener. */
+  /** Removes the iframe and its listener; every request still waiting on it fails at once. */
   close: () => void;
   engine: EngineInfo;
   send: (message: Rec) => void;
-  waiters: Map<string, (data: Rec) => void>;
+  waiters: Map<string, (answer: Rec | EngineError) => void>;
 }
 
 let connecting: Promise<Connection> | null = null;
 /** The connection `connecting` resolved to, so a late timeout never drops a newer one. */
 let current: Connection | null = null;
 const inFlight = new Map<string, Promise<Rec>>();
+/** Goes up each time the engine is dropped: answers kept from an older engine are not reused. */
+let generation = 0;
+
+export const engineGeneration = (): number => generation;
+
+function drop(connection: Connection): void {
+  connection.close();
+  if (current === connection) {
+    current = null;
+    connecting = null;
+    generation += 1;
+  }
+}
+
+/**
+ * Drops the engine (if loaded), so the next request loads `engine.html` afresh — the published
+ * version of 01 Arrangement Support, after an update.
+ */
+export function dropEngine(): void {
+  if (current) drop(current);
+}
 
 function connect(): Promise<Connection> {
   if (connecting) return connecting;
@@ -72,12 +93,15 @@ function connect(): Promise<Connection> {
     frame.tabIndex = -1;
     frame.className = 'arrange-engine-frame';
     frame.src = ARRANGE_ENGINE_URL;
-    const waiters = new Map<string, (data: Rec) => void>();
+    const waiters = new Map<string, (answer: Rec | EngineError) => void>();
     let settled = false;
     const send = (message: Rec): void => frame.contentWindow?.postMessage(message, ARRANGE_ORIGIN);
     const close = (): void => {
       window.removeEventListener('message', onMessage);
       frame.remove();
+      const waiting = [...waiters.values()];
+      waiters.clear();
+      for (const waiter of waiting) waiter(new EngineError('UNAVAILABLE', '評価エンジンを読み込み直しました。もう一度お試しください。'));
     };
     const fail = (error: EngineError): void => {
       if (settled) return;
@@ -125,6 +149,7 @@ function connect(): Promise<Connection> {
  * The same `requestId` while one is on its way returns the same promise.
  */
 export function requestEngine(type: 'evaluate-rounds' | 'standard-routes', requestId: string, body: Rec = {}): Promise<{ data: Rec; engine: EngineInfo }> {
+  const answerType = type === 'evaluate-rounds' ? 'result' : 'standard-routes';
   const shared = inFlight.get(requestId);
   const pending =
     shared ??
@@ -134,19 +159,18 @@ export function requestEngine(type: 'evaluate-rounds' | 'standard-routes', reque
           const timer = window.setTimeout(() => {
             connection.waiters.delete(requestId);
             // A silent engine (reloaded, crashed) is dropped: the next call loads it afresh.
-            connection.close();
-            if (current === connection) {
-              current = null;
-              connecting = null;
-            }
+            drop(connection);
             reject(new EngineError('TIMEOUT', '評価エンジンから応答がありませんでした。'));
           }, REQUEST_TIMEOUT_MS);
           connection.waiters.set(requestId, (data) => {
             window.clearTimeout(timer);
             connection.waiters.delete(requestId);
-            if (data.type === 'error') {
+            if (data instanceof EngineError) reject(data);
+            else if (data.type === 'error') {
               const code = data.code === 'UNSUPPORTED_VERSION' ? 'UNSUPPORTED_VERSION' : 'ENGINE_ERROR';
               reject(new EngineError(code, typeof data.message === 'string' ? data.message : '評価エンジンがエラーを返しました。'));
+            } else if (data.type !== answerType || data.version !== PROTOCOL_VERSION) {
+              reject(new EngineError('BAD_RESPONSE', '評価エンジンの応答を読めません。'));
             } else resolve(data);
           });
           connection.send({ ...body, protocol: PROTOCOL, version: PROTOCOL_VERSION, type, requestId });
@@ -166,8 +190,7 @@ export function requestEngine(type: 'evaluate-rounds' | 'standard-routes', reque
 
 /** For tests: forget the connection (the iframe is removed). */
 export function resetEngineForTests(): void {
-  current?.close();
-  current = null;
+  dropEngine();
   connecting = null;
   inFlight.clear();
 }

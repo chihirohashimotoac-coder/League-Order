@@ -74,7 +74,15 @@ export function App(): React.JSX.Element {
   const toast = useToast();
   // A link to a card or a game (new tab, reload) opens 観戦 straight away.
   const [page, setPage] = useState<Page>(() => (readWatchLink() ? 'watch' : 'home'));
-  useArrangeHistory(page, setPage);
+  const arrangeReturn = useArrangeHistory(page, setPage);
+  // Once opened, アレンジ練習 stays loaded (hidden) so what was typed survives other screens.
+  const [arrangeKept, setArrangeKept] = useState(false);
+  if (page === 'arrange' && !arrangeKept) setArrangeKept(true);
+  const arrangeView = arrangeKept ? (
+    <Suspense fallback={page === 'arrange' ? <p className="small-text muted">読み込み中…</p> : null}>
+      <ArrangePage hidden={page !== 'arrange'} />
+    </Suspense>
+  ) : null;
   const watchLink = useWatchLink();
   const [session, setSession] = useState<UndoableState | null>(null);
   const [diagnostics, setDiagnostics] = useState<Diagnostic[]>([]);
@@ -668,7 +676,7 @@ export function App(): React.JSX.Element {
     const viewerPage: Page = page === 'result' ? 'setup' : page === 'players' || page === 'formats' || page === 'pairs' || page === 'history' ? 'more' : page;
     const watching = viewerPage === 'watch' || viewerPage === 'live' || viewerPage === 'matches';
     const viewerTitle = watching ? (store.settings.watch?.title ?? PAGE_TITLES.watch) : viewerPage === 'home' ? 'ホーム' : PAGE_TITLES[viewerPage];
-    const viewerBack = viewerPage === 'settings' || viewerPage === 'arrange' ? BACK_TARGETS[viewerPage] : undefined;
+    const viewerBack = viewerPage === 'arrange' ? arrangeReturn() : viewerPage === 'settings' ? BACK_TARGETS[viewerPage] : undefined;
     return (
       <div className={['app viewer-shell', viewerPage === 'arrange' ? 'is-arrange' : ''].filter(Boolean).join(' ')}>
         <header className="app-header">
@@ -714,12 +722,8 @@ export function App(): React.JSX.Element {
             {viewerPage === 'setup' ? <ViewerOrder onRegister={register} onNavigate={setPage} /> : null}
             {viewerPage === 'more' ? <MorePage onNavigate={setPage} onShowChangelog={() => setShowChangelog(true)} onRegister={register} /> : null}
             {viewerPage === 'settings' ? <SettingsPage /> : null}
-            {viewerPage === 'arrange' ? (
-              <Suspense fallback={<p className="small-text muted">読み込み中…</p>}>
-                <ArrangePage />
-              </Suspense>
-            ) : null}
           </div>
+          {arrangeView}
         </main>
         <TabBar active={TAB_FOR_PAGE[viewerPage] ?? viewerPage} onSelect={setPage} />
         {showChangelog ? <ChangelogSheet onClose={() => setShowChangelog(false)} /> : null}
@@ -754,7 +758,8 @@ export function App(): React.JSX.Element {
   const hasActionBar =
     page === 'setup' || page === 'result' || page === 'players' || page === 'formats';
   const wide = page === 'arrange' || page === 'home' || page === 'setup' || page === 'result' || page === 'analytics' || page === 'matches' || page === 'live' || page === 'watch';
-  const backTarget = BACK_TARGETS[page];
+  // アレンジ練習 returns to where it was opened from (home, the menu or 観戦).
+  const backTarget = page === 'arrange' ? arrangeReturn() : BACK_TARGETS[page];
   const activeTab = TAB_FOR_PAGE[page] ?? page;
   const teamName = store.activeTeam?.name ?? 'チーム未設定';
   const title = page === 'home' ? (store.activeTeam?.name ?? PAGE_TITLES.home) : PAGE_TITLES[page];
@@ -907,11 +912,6 @@ export function App(): React.JSX.Element {
         ) : null}
         {page === 'settings' ? <SettingsPage /> : null}
         {page === 'more' ? <MorePage onNavigate={setPage} onShowChangelog={() => setShowChangelog(true)} /> : null}
-        {page === 'arrange' ? (
-          <Suspense fallback={<p className="small-text muted">読み込み中…</p>}>
-            <ArrangePage />
-          </Suspense>
-        ) : null}
         {page === 'analytics' ? (
           <Suspense fallback={<p className="small-text muted">読み込み中…</p>}>
             <AnalyticsEntry onNavigate={setPage} />
@@ -923,6 +923,7 @@ export function App(): React.JSX.Element {
           </Suspense>
         ) : null}
         </div>
+        {arrangeView}
       </main>
 
       <TabBar

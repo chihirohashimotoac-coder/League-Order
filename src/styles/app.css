@@ -10687,11 +10687,9 @@ body {
   padding: var(--space-2) var(--space-2) calc(var(--nav-height) + var(--safe-bottom));
 }
 
+/* アレンジ練習 is kept outside the screen's (keyed) view: the view is empty there. */
 .app.is-arrange .page-view {
-  display: flex;
-  flex: 1;
-  flex-direction: column;
-  min-height: 0;
+  display: none;
 }
 
 .arrange-page {
@@ -10700,6 +10698,11 @@ body {
   flex-direction: column;
   gap: var(--space-2);
   min-height: 0;
+}
+
+/* Kept loaded while another screen is shown. */
+.arrange-page[hidden] {
+  display: none;
 }
 
 .arrange-toolbar {

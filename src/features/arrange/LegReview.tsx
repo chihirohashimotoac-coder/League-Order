@@ -9,6 +9,14 @@ const SKIP_NOTE: Record<SkippedRound['reason'], string> = {
   ABOVE_RANGE: '',
   NO_START: '開始の残りが記録に無いため判定できません。',
   GAP: '前のラウンドの記録が欠けているため、開始の残りが分からず判定できません。',
+  AFTER_INCONSISTENT: '前のラウンドの記録のつじつまが合わないため、開始の残りが分からず判定できません。',
+};
+
+/** Why a visit was not evaluated, in a few words for its row header. */
+const NOT_EVALUATED_SHORT: Record<string, string> = {
+  INCONSISTENT: '記録の整合なし',
+  ZERO_SCORE: '0 点 (BUST か無得点)',
+  OUT_OF_RANGE: '対象外',
 };
 
 function errorText(code: string, message: string): string {
@@ -32,6 +40,8 @@ export function LegReview({ leg, names, at }: { leg: ThrowLeg; names: [string, s
   const [open, setOpen] = useState(false);
   const { rounds, skipped, state, retry } = useLegReview(enabled ? leg : null, open);
   if (!enabled || (rounds.length === 0 && skipped.length === 0)) return null;
+  // With nothing to send (every visit skipped), the panel needs no engine.
+  const reviews = state.status === 'done' ? state.reviews : rounds.length === 0 ? new Map<string, RoundReview>() : null;
 
   return (
     <details className="disclosure leg-review" onToggle={(event) => setOpen(event.currentTarget.open)} data-testid="leg-review">
@@ -60,10 +70,8 @@ export function LegReview({ leg, names, at }: { leg: ThrowLeg; names: [string, s
             </button>
           </p>
         ) : null}
-        {state.status === 'done'
-          ? ([0, 1] as const).map((card) => (
-              <SideReview key={card} name={names[card]} side={at(card)} rounds={rounds} skipped={skipped} reviews={state.reviews} />
-            ))
+        {reviews
+          ? ([0, 1] as const).map((card) => <SideReview key={card} name={names[card]} side={at(card)} rounds={rounds} skipped={skipped} reviews={reviews} />)
           : null}
         {state.status === 'done' ? (
           <p className="tiny muted" style={{ marginBottom: 0 }} data-testid="leg-review-engine">
@@ -124,9 +132,9 @@ function RoundRow({ round, input, review }: { round: number; input: RoundInput; 
   const outcome = review.outcome;
   const start = review.start;
   const badges: string[] = [];
+  if (start?.checkoutChance) badges.push('チェックアウト機会');
   if (review.status === 'not-evaluated') badges.push('評価対象外');
   else {
-    if (start?.checkoutChance) badges.push('チェックアウト機会');
     if (outcome?.finished) badges.push('アガリ');
     else if (outcome?.tierJa) badges.push(outcome.tierJa);
     if (review.improvementJa) badges.push('テンパイを作れる範囲');
@@ -135,7 +143,7 @@ function RoundRow({ round, input, review }: { round: number; input: RoundInput; 
     <details className="leg-review-round">
       <summary>
         <span>
-          R{round} ・ {input.start} → {input.finished ? 'アガリ' : input.left}
+          R{round} ・ {input.start} → {outcome ? (outcome.finished ? 'アガリ' : outcome.left) : (NOT_EVALUATED_SHORT[review.reason ?? ''] ?? '—')}
         </span>
         {badges.map((badge) => (
           <span key={badge} className="badge small">
@@ -176,7 +184,8 @@ function RoundRow({ round, input, review }: { round: number; input: RoundInput; 
             <ul className="leg-review-reasons">
               {review.alternatives.map((alternative) => (
                 <li key={alternative.routeText}>
-                  {alternative.routeText} → 残り {alternative.leave} ・ {alternative.tierJa} <span className="muted">({alternative.gradeLabel})</span>
+                  {alternative.routeText} → 残り {alternative.leave}
+                  {alternative.tierJa ? ` ・ ${alternative.tierJa}` : ''} <span className="muted">({alternative.gradeLabel})</span>
                 </li>
               ))}
             </ul>

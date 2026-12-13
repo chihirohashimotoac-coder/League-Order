@@ -5,7 +5,7 @@ import type * as EngineClient from '../arrange/engineClient';
 const requestEngine = vi.fn();
 vi.mock('../arrange/engineClient', async (original) => ({ ...(await original<typeof EngineClient>()), requestEngine }));
 
-const { ROUTE_TABLE_RETRY_MS, ROUTE_TABLE_REFRESH_MS, ROUTE_TABLE_STORAGE_KEY, currentRouteTable, parseRouteTable, refreshRouteTable, resetRouteTableForTests } = await import('./routeTable');
+const { ROUTE_TABLE_FAILED_KEY, ROUTE_TABLE_RETRY_MS, ROUTE_TABLE_REFRESH_MS, ROUTE_TABLE_STORAGE_KEY, currentRouteTable, parseRouteTable, refreshRouteTable, resetRouteTableForTests } = await import('./routeTable');
 const { checkoutCandidates, checkoutRoute: route } = await import('./checkout');
 const checkoutRoute = (left: number): string[] | null => route(left, 3, currentRouteTable());
 
@@ -45,6 +45,14 @@ describe('route table (bundled copy, then the latest from 01 Arrangement Support
     await refreshRouteTable(1_000 + ROUTE_TABLE_REFRESH_MS - 1);
     expect(requestEngine).toHaveBeenCalledTimes(1);
 
+    // Another tab fetched a fresher one: taken from storage without asking the engine.
+    const later = 1_000 + ROUTE_TABLE_REFRESH_MS;
+    localStorage.setItem(ROUTE_TABLE_STORAGE_KEY, JSON.stringify({ table: engineTable(), origin: { kind: 'engine', engine: { ...ENGINE, appVersion: 'v1.9.1' }, fetchedAt: later } }));
+    await refreshRouteTable(later + 1);
+    expect(requestEngine).toHaveBeenCalledTimes(1);
+    expect(currentRouteTable().origin).toMatchObject({ engine: { appVersion: 'v1.9.1' } });
+    localStorage.setItem(ROUTE_TABLE_STORAGE_KEY, JSON.stringify({ table: engineTable(), origin: { kind: 'engine', engine: ENGINE, fetchedAt: 1_000 } }));
+
     resetRouteTableForTests(); // a new session reads it back from storage
     expect(checkoutRoute(121)).toEqual(['T17', 'T10', 'D20']);
     await refreshRouteTable(1_000 + ROUTE_TABLE_REFRESH_MS);
@@ -55,14 +63,23 @@ describe('route table (bundled copy, then the latest from 01 Arrangement Support
     requestEngine.mockRejectedValueOnce(new Error('offline'));
     await refreshRouteTable(1);
     expect(currentRouteTable().origin.kind).toBe('bundled');
-    // Offline, opening the live sheet again does not reload the engine at once.
+    // Offline, opening the live sheet again (in any tab) does not reload the engine at once.
     await refreshRouteTable(1 + ROUTE_TABLE_RETRY_MS - 1);
     expect(requestEngine).toHaveBeenCalledTimes(1);
+    expect(localStorage.getItem(ROUTE_TABLE_FAILED_KEY)).toBe('1');
     resetRouteTableForTests();
 
     const broken = engineTable();
     requestEngine.mockResolvedValueOnce({ data: { table: { ...broken, three: { ...broken.three, 121: { route: ['T20', 'T20', 'D20'], source: 'excel-first-candidate', review: 'none' } } } }, engine: ENGINE });
     await refreshRouteTable(2);
+    expect(checkoutRoute(121)).toEqual(['T20', 'S11', 'BULL']);
+
+    // A table missing a leaf would hide its route: not taken.
+    const partial: Record<number, unknown> = { ...engineTable().three };
+    delete partial[121];
+    requestEngine.mockResolvedValueOnce({ data: { table: { ...engineTable(), three: partial } }, engine: ENGINE });
+    resetRouteTableForTests();
+    await refreshRouteTable(3);
     expect(checkoutRoute(121)).toEqual(['T20', 'S11', 'BULL']);
 
     requestEngine.mockResolvedValueOnce({ data: { table: { three: {}, two: {} } }, engine: ENGINE });

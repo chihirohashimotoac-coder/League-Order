@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { ARRANGE_ORIGIN } from './config';
-import { EngineError, READY_TIMEOUT_MS, REQUEST_TIMEOUT_MS, requestEngine, resetEngineForTests } from './engineClient';
+import { EngineError, READY_TIMEOUT_MS, REQUEST_TIMEOUT_MS, dropEngine, engineGeneration, requestEngine, resetEngineForTests } from './engineClient';
 
 const ENGINE = { name: '01ArrangementSupport', appVersion: 'v1.8.0', commit: 'abc', protocolVersion: 1 };
 
@@ -37,9 +37,9 @@ describe('engine client (01 Arrangement Support protocol v1)', () => {
     expect(sent[0].origin).toBe(ARRANGE_ORIGIN);
     expect(sent[0].message).toMatchObject({ protocol: 'oas-engine', version: 1, type: 'evaluate-rounds', requestId: 'r1' });
     // Another origin, or another window, is ignored.
-    reply({ protocol: 'oas-engine', type: 'result', requestId: 'r1', engine: ENGINE, rounds: ['forged'] }, 'https://evil.example');
-    reply({ protocol: 'oas-engine', type: 'result', requestId: 'r1', engine: ENGINE, rounds: ['forged'] }, ARRANGE_ORIGIN, window);
-    reply({ protocol: 'oas-engine', type: 'result', requestId: 'r1', engine: ENGINE, rounds: [] });
+    reply({ protocol: 'oas-engine', version: 1, type: 'result', requestId: 'r1', engine: ENGINE, rounds: ['forged'] }, 'https://evil.example');
+    reply({ protocol: 'oas-engine', version: 1, type: 'result', requestId: 'r1', engine: ENGINE, rounds: ['forged'] }, ARRANGE_ORIGIN, window);
+    reply({ protocol: 'oas-engine', version: 1, type: 'result', requestId: 'r1', engine: ENGINE, rounds: [] });
     const { data, engine } = await pending;
     expect(data.rounds).toEqual([]);
     expect(engine.appVersion).toBe('v1.8.0');
@@ -52,7 +52,7 @@ describe('engine client (01 Arrangement Support protocol v1)', () => {
     reply({ protocol: 'oas-engine', type: 'ready', engine: ENGINE, supportedVersions: [1] });
     await flush();
     expect(sent).toHaveLength(1);
-    reply({ protocol: 'oas-engine', type: 'standard-routes', requestId: 'same', engine: ENGINE, table: {} });
+    reply({ protocol: 'oas-engine', version: 1, type: 'standard-routes', requestId: 'same', engine: ENGINE, table: {} });
     expect((await a).data).toBe((await b).data);
   });
 
@@ -87,5 +87,34 @@ describe('engine client (01 Arrangement Support protocol v1)', () => {
     await vi.advanceTimersByTimeAsync(REQUEST_TIMEOUT_MS);
     await check2;
     expect(document.querySelector('iframe.arrange-engine-frame')).toBeNull();
+  });
+
+  it('rejects an answer of the wrong type or version for the request', async () => {
+    const pending = requestEngine('evaluate-rounds', 'w');
+    const { reply } = engineFrame();
+    reply({ protocol: 'oas-engine', type: 'ready', engine: ENGINE, supportedVersions: [1] });
+    await flush();
+    reply({ protocol: 'oas-engine', version: 1, type: 'standard-routes', requestId: 'w', engine: ENGINE, table: {} });
+    await expect(pending).rejects.toMatchObject({ code: 'BAD_RESPONSE' });
+    const other = requestEngine('evaluate-rounds', 'w2');
+    await flush();
+    reply({ protocol: 'oas-engine', version: 2, type: 'result', requestId: 'w2', engine: ENGINE, rounds: [] });
+    await expect(other).rejects.toMatchObject({ code: 'BAD_RESPONSE' });
+  });
+
+  it('a dropped engine fails every request still waiting, and the next request loads it afresh', async () => {
+    const a = requestEngine('evaluate-rounds', 'a');
+    const b = requestEngine('evaluate-rounds', 'b');
+    const first = engineFrame();
+    first.reply({ protocol: 'oas-engine', type: 'ready', engine: ENGINE, supportedVersions: [1] });
+    await flush();
+    const before = engineGeneration();
+    dropEngine();
+    await expect(a).rejects.toMatchObject({ code: 'UNAVAILABLE' });
+    await expect(b).rejects.toMatchObject({ code: 'UNAVAILABLE' });
+    expect(engineGeneration()).toBe(before + 1);
+    expect(document.querySelector('iframe.arrange-engine-frame')).toBeNull();
+    void requestEngine('standard-routes', 'c').catch(() => undefined);
+    expect(engineFrame().frame).not.toBe(first.frame);
   });
 });

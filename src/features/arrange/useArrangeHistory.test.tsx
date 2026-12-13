@@ -16,8 +16,8 @@ const back = async (): Promise<void> => {
 
 function useShell() {
   const [page, setPage] = useState<Page>('more');
-  useArrangeHistory(page, setPage);
-  return { page, setPage };
+  const returnTo = useArrangeHistory(page, setPage);
+  return { page, setPage, returnTo };
 }
 
 describe('アレンジ練習 and the back button', () => {
@@ -34,16 +34,20 @@ describe('アレンジ練習 and the back button', () => {
   it('left by the app’s own buttons, a later back skips the leftover entry', async () => {
     window.history.replaceState(null, '');
     const { result } = renderHook(useShell);
-    act(() => result.current.setPage('arrange'));
     act(() => result.current.setPage('home'));
+    act(() => result.current.setPage('arrange'));
+    expect(result.current.returnTo()).toBe('home'); // the header's back
+    act(() => result.current.setPage('more'));
+    // The entry left behind is now the menu's: no mark to skip it by.
+    expect((window.history.state as Record<string, unknown> | null)?.leagueOrderArrange).toBeUndefined();
     await back(); // to the entry before the practice: nothing to do
-    expect(result.current.page).toBe('home');
+    expect(result.current.page).toBe('more');
     // Forward lands on the leftover entry: it is skipped, the practice does not reopen.
     await act(async () => {
       window.history.forward();
       await new Promise((resolve) => setTimeout(resolve, 60));
     });
-    expect(result.current.page).toBe('home');
+    expect(result.current.page).toBe('more');
     expect((window.history.state as Record<string, unknown> | null)?.leagueOrderArrange).toBeUndefined();
   });
 });

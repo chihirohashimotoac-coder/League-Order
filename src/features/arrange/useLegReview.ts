@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import type { ThrowLeg } from '../matches/parse';
-import { EngineError, requestEngine, type EngineInfo } from './engineClient';
+import { EngineError, engineGeneration, requestEngine, type EngineInfo } from './engineClient';
 import { RULES, parseLegReview, roundsKey, roundsOfLeg, type RoundInput, type RoundReview, type SkippedRound } from './review';
 
 export type LegReviewState =
@@ -9,7 +9,10 @@ export type LegReviewState =
   | { status: 'done'; reviews: Map<string, RoundReview>; engine: EngineInfo }
   | { status: 'error'; error: EngineError };
 
-/** Answers already received this session, by request: reopening a leg does not ask again. */
+/**
+ * Answers already received this session, by engine load and request: reopening a leg does not
+ * ask again, and a reloaded (possibly updated) engine is asked afresh.
+ */
 const answers = new Map<string, { reviews: Map<string, RoundReview>; engine: EngineInfo }>();
 const MAX_ANSWERS = 100;
 
@@ -21,31 +24,33 @@ const MAX_ANSWERS = 100;
 export function useLegReview(leg: ThrowLeg | null, open: boolean): { rounds: RoundInput[]; skipped: SkippedRound[]; state: LegReviewState; retry: () => void } {
   const { rounds, skipped } = useMemo(() => (leg ? roundsOfLeg(leg) : { rounds: [], skipped: [] }), [leg]);
   const requestId = rounds.length ? `leg-${roundsKey(rounds)}` : null;
-  const [state, setState] = useState<LegReviewState>({ status: 'idle' });
+  // Tagged with the request it answers, so a corrected record never shows the earlier answer.
+  const [tagged, setState] = useState<{ requestId: string | null; state: LegReviewState }>({ requestId: null, state: { status: 'idle' } });
   const [attempt, setAttempt] = useState(0);
 
   useEffect(() => {
     if (!open || !requestId) {
-      setState({ status: 'idle' });
+      setState({ requestId, state: { status: 'idle' } });
       return;
     }
-    const held = answers.get(requestId);
+    const held = answers.get(`${engineGeneration()}:${requestId}`);
     if (held) {
-      setState({ status: 'done', ...held });
+      setState({ requestId, state: { status: 'done', ...held } });
       return;
     }
     let live = true;
-    setState({ status: 'loading' });
+    setState({ requestId, state: { status: 'loading' } });
+    const generation = engineGeneration();
     requestEngine('evaluate-rounds', requestId, { rules: RULES, rounds })
       .then(({ data, engine }) => {
         const reviews = parseLegReview(data.rounds, rounds);
         if (!reviews) throw new EngineError('BAD_RESPONSE', '評価エンジンの応答を読めません。');
         if (answers.size >= MAX_ANSWERS) answers.delete(answers.keys().next().value as string);
-        answers.set(requestId, { reviews, engine });
-        if (live) setState({ status: 'done', reviews, engine });
+        answers.set(`${generation}:${requestId}`, { reviews, engine });
+        if (live) setState({ requestId, state: { status: 'done', reviews, engine } });
       })
       .catch((error: unknown) => {
-        if (live) setState({ status: 'error', error: error instanceof EngineError ? error : new EngineError('ENGINE_ERROR', '評価できませんでした。') });
+        if (live) setState({ requestId, state: { status: 'error', error: error instanceof EngineError ? error : new EngineError('ENGINE_ERROR', '評価できませんでした。') } });
       });
     return () => {
       live = false;
@@ -54,6 +59,7 @@ export function useLegReview(leg: ThrowLeg | null, open: boolean): { rounds: Rou
   }, [open, requestId, attempt]);
 
   const retry = useCallback(() => setAttempt((n) => n + 1), []);
+  const state: LegReviewState = tagged.requestId === requestId ? tagged.state : open && requestId ? { status: 'loading' } : { status: 'idle' };
   return { rounds, skipped, state, retry };
 }
 

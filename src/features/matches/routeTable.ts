@@ -1,5 +1,5 @@
 import { useSyncExternalStore } from 'react';
-import { EngineError, requestEngine, type EngineInfo } from '../arrange/engineClient';
+import { EngineError, dropEngine, requestEngine, type EngineInfo } from '../arrange/engineClient';
 import type { StandardRoute } from './standardRoutes.generated';
 import { STANDARD_ROUTES_COMMIT } from './standardRoutes.generated';
 import { BUNDLED_ROUTES, type RouteTableData } from './checkout';
@@ -53,13 +53,18 @@ function parseEntries(value: unknown, maxDarts: number, withSecond: boolean): Re
   return out;
 }
 
+/** The same leaves as the bundled table: a table missing some would hide their routes. */
+const sameLeaves = (table: Record<number, unknown>, bundled: Record<number, unknown>): boolean => {
+  const keys = Object.keys(bundled);
+  return Object.keys(table).length === keys.length && keys.every((key) => key in table);
+};
+
 /** A table from the engine (or storage), checked field by field; `null` when anything is off. */
 export function parseRouteTable(value: unknown): RouteTableData | null {
   if (!isRec(value)) return null;
   const three = parseEntries(value.three, 3, true);
   const two = parseEntries(value.two, 2, false);
-  // A table without its routes would hide every route: never take an empty one.
-  return three && two && Object.keys(three).length > 100 ? { three, two } : null;
+  return three && two && sameLeaves(three, BUNDLED_ROUTES.three) && sameLeaves(two, BUNDLED_ROUTES.two) ? { three, two } : null;
 }
 
 function readStored(): RouteTable | null {
@@ -96,15 +101,33 @@ export function useRouteTable(): RouteTable {
 }
 
 let refreshing: Promise<void> | null = null;
-/** When the last fetch failed (this session): offline, the engine is not loaded again at once. */
-let failedAt = -Infinity;
+/** When the last fetch failed, on this device (every tab): offline, the engine is not loaded again at once. */
+export const ROUTE_TABLE_FAILED_KEY = 'league-order:standard-routes-failed-at';
 export const ROUTE_TABLE_RETRY_MS = 10 * 60 * 1000;
+
+function failedAt(): number {
+  try {
+    return Number(window.localStorage.getItem(ROUTE_TABLE_FAILED_KEY)) || -Infinity;
+  } catch {
+    return -Infinity;
+  }
+}
+
+const isFresh = (table: RouteTable | null, now: number): table is RouteTable => table?.origin.kind === 'engine' && now - table.origin.fetchedAt < ROUTE_TABLE_REFRESH_MS;
 
 /** Fetches the latest table from the engine when the held one is a day old (or bundled). */
 export function refreshRouteTable(now = Date.now()): Promise<void> {
-  const held = currentRouteTable();
-  if (held.origin.kind === 'engine' && now - held.origin.fetchedAt < ROUTE_TABLE_REFRESH_MS) return Promise.resolve();
-  if (now - failedAt < ROUTE_TABLE_RETRY_MS) return Promise.resolve();
+  if (isFresh(currentRouteTable(), now)) return Promise.resolve();
+  // Another tab may have fetched it meanwhile.
+  const stored = readStored();
+  if (isFresh(stored, now)) {
+    current = stored;
+    listeners.forEach((listener) => listener());
+    return Promise.resolve();
+  }
+  if (now - failedAt() < ROUTE_TABLE_RETRY_MS) return Promise.resolve();
+  // A day-old engine may be an older 01 Arrangement Support: load the latest one.
+  if (!refreshing) dropEngine();
   refreshing ??= requestEngine('standard-routes', `routes-${now}`)
     .then(({ data, engine }) => {
       const table = parseRouteTable(data.table);
@@ -118,7 +141,12 @@ export function refreshRouteTable(now = Date.now()): Promise<void> {
       listeners.forEach((listener) => listener());
     })
     .catch(() => {
-      failedAt = now; // keep what is held; try again after a while
+      // Keep what is held; try again after a while.
+      try {
+        window.localStorage.setItem(ROUTE_TABLE_FAILED_KEY, String(now));
+      } catch {
+        // Storage blocked: every refresh tries again, as before.
+      }
     })
     .finally(() => {
       refreshing = null;
@@ -130,5 +158,5 @@ export function refreshRouteTable(now = Date.now()): Promise<void> {
 export function resetRouteTableForTests(): void {
   current = null;
   refreshing = null;
-  failedAt = -Infinity;
+  window.localStorage.removeItem(ROUTE_TABLE_FAILED_KEY);
 }

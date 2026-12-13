@@ -81,6 +81,26 @@ describe('アレンジ評価 (Leg 履歴)', () => {
     expect(screen.getByTestId('leg-review-error').textContent).toContain('応答を読めません');
   });
 
+  it('heads a visit with what the engine found, not the raw finish flag', async () => {
+    const inconsistent = { id: '0:0:5', status: 'not-evaluated', reason: 'INCONSISTENT', noteJa: '記録のつじつまが合いません。', start: null, outcome: null, alternatives: [], improvementJa: null };
+    requestEngine.mockResolvedValue({ data: { rounds: [...fixture.results.filter((r) => r.id !== '0:0:5'), inconsistent] }, engine: ENGINE });
+    render(<LegReview leg={LEG} names={['青木', '加藤']} at={(side) => side} />);
+    open();
+    await flush();
+    const text = screen.getByTestId('leg-review').textContent ?? '';
+    expect(text).toContain('R5 ・ 40 → 記録の整合なし');
+    expect(text).not.toContain('R5 ・ 40 → アガリ');
+  });
+
+  it('shows a leg with no visit to send without asking the engine', async () => {
+    const noStart: ThrowLeg = { ...LEG, start: null, throws: [{ kind: '01', side: 1, round: 1, score: 60, left: 41, darts: 3, finish: false, member: null }] };
+    render(<LegReview leg={noStart} names={['青木', '加藤']} at={(side) => side} />);
+    open();
+    await flush();
+    expect(requestEngine).not.toHaveBeenCalled();
+    expect(screen.getByTestId('leg-review').textContent).toContain('R1 ・ 判定不能');
+  });
+
   it('is hidden when turned off in the settings', () => {
     saveArrangeReviewEnabled(false);
     render(<LegReview leg={LEG} names={['青木', '加藤']} at={(side) => side} />);

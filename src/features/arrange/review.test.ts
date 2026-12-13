@@ -64,6 +64,21 @@ describe('rounds sent for evaluation', () => {
     ]);
   });
 
+  it('after a visit that does not add up, the next start is unknown (a bust keeps the chain)', () => {
+    const { rounds, skipped } = roundsOfLeg(leg([
+      [0, 1, 180, 321],
+      [0, 2, 100, 200],
+      [0, 3, 60, 140],
+      [0, 4, 0, 140],
+      [0, 5, 100, 40],
+    ]));
+    // R2 is sent (01 Arrangement Support says it does not add up); R3 has no sure start.
+    expect(rounds.map((round) => round.id)).toEqual(['0:0:1', '0:0:2', '0:0:4', '0:0:5']);
+    expect(skipped).toEqual([{ id: '0:0:3', side: 0, round: 3, reason: 'AFTER_INCONSISTENT' }]);
+    expect(rounds[2]).toMatchObject({ start: 140, scored: 0, left: 140 });
+    expect(rounds[3]).toMatchObject({ start: 140, scored: 100, left: 40 });
+  });
+
   it('sends nothing for an unfinished leg or a leg decided at the bull', () => {
     expect(roundsOfLeg({ ...FIXTURE_LEG, ended: false }).rounds).toEqual([]);
     expect(roundsOfLeg({ ...FIXTURE_LEG, bull: true }).rounds).toEqual([]);
@@ -96,5 +111,21 @@ describe('the engine’s answer', () => {
     expect(parseRoundReview({ ...first, status: 'great' })).toBeNull();
     expect(parseRoundReview({ ...first, start: { ...first.start, left: '121' } })).toBeNull();
     expect(parseRoundReview({ ...fixture.results[3], outcome: { ...fixture.results[3].outcome, reasons: [{ label: 1 }] } })).toBeNull();
+  });
+
+  it('rejects an answer for other numbers than were sent', () => {
+    const swap = (i: number, result: unknown): unknown[] => fixture.results.map((r, j) => (j === i ? result : r));
+    const third = fixture.results[3];
+    expect(parseLegReview(swap(3, { ...third, start: { ...third.start, left: third.start!.left + 1 } }), fixture.rounds)).toBeNull();
+    expect(parseLegReview(swap(3, { ...third, outcome: { ...third.outcome, left: third.outcome!.left + 1 } }), fixture.rounds)).toBeNull();
+    expect(parseLegReview(swap(3, { ...third, outcome: { ...third.outcome, finished: true } }), fixture.rounds)).toBeNull();
+  });
+
+  it('accepts an answer without the optional tier label', () => {
+    const third = fixture.results[3];
+    const outcome: Record<string, unknown> = { ...third.outcome };
+    delete outcome.tierJa;
+    const review = parseRoundReview({ ...third, outcome });
+    expect(review?.outcome?.tierJa).toBeNull();
   });
 });
