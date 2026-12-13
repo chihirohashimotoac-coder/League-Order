@@ -1,7 +1,8 @@
 import { describe, expect, it } from 'vitest';
 import type { ThrowLeg } from '../matches/parse';
 import fixture from './legReview.fixture.json';
-import { afterInconsistent, parseLegReview, parseRoundReview, roundsKey, roundsOfLeg, type RoundReview } from './review';
+import { parseThrowLeg } from '../matches/parse';
+import { afterInconsistent, parseLegReview, parseRoundReview, roundsKey, roundsOfLeg, type RoundInput, type RoundReview, type SkippedRound } from './review';
 
 /** A finished 01 leg from visits [side, round, score, left, darts?, finish?]. */
 function leg(visits: [0 | 1, number, number, number, number?, boolean?][], extra: Partial<ThrowLeg> = {}): ThrowLeg {
@@ -52,8 +53,13 @@ describe('rounds sent for evaluation', () => {
       [0, 2, 140, 181],
       [0, 4, 81, 40],
       [0, 5, 40, 0, 1, true],
+      [1, 1, 100, 401],
+      [1, 2, 100, 301],
+      [1, 3, 100, 201],
+      [1, 4, 100, 101],
     ]));
-    expect(gap.rounds.map((round) => round.id)).toEqual(['0:0:1', '0:0:2']);
+    expect(gap.rounds.filter((round) => round.id.startsWith('0:1:'))).toHaveLength(4);
+    expect(gap.rounds.filter((round) => round.id.startsWith('0:0:')).map((round) => round.id)).toEqual(['0:0:1', '0:0:2']);
     expect(gap.skipped).toEqual([
       { id: '0:0:4', side: 0, round: 4, reason: 'GAP' },
       { id: '0:0:5', side: 0, round: 5, reason: 'GAP' },
@@ -61,7 +67,6 @@ describe('rounds sent for evaluation', () => {
 
     // A missing round number (read as 0) or a repeated one breaks the chain too.
     expect(roundsOfLeg(leg([[0, 0, 180, 321], [0, 2, 140, 181]])).skipped.map((entry) => entry.reason)).toEqual(['ABOVE_RANGE', 'NO_START']);
-    expect(roundsOfLeg(leg([[0, 1, 180, 321], [0, 1, 100, 221], [0, 2, 21, 200]])).rounds.map((round) => round.id)).toEqual(['0:0:1']);
 
     const noStart = roundsOfLeg(leg([[0, 1, 180, 321], [1, 1, 60, 41]], { start: null }));
     expect(noStart.skipped).toEqual([
@@ -96,7 +101,7 @@ describe('rounds sent for evaluation', () => {
   });
 
   it('a finish without its darts, or one that does not fit the leg, is never evaluated', () => {
-    const noDarts = leg([[0, 1, 180, 321], [0, 2, 151, 170]]);
+    const noDarts = leg([[0, 1, 180, 321], [0, 2, 151, 170], [1, 1, 100, 401], [1, 2, 100, 301]]);
     noDarts.throws.push({ kind: '01', side: 0, round: 3, score: 170, left: 0, darts: 3, dartsMissing: true, finish: true, member: null });
     expect(roundsOfLeg(noDarts).skipped).toEqual([{ id: '0:0:3', side: 0, round: 3, reason: 'NO_DARTS' }]);
 
@@ -118,6 +123,72 @@ describe('rounds sent for evaluation', () => {
     const { rounds } = roundsOfLeg(FIXTURE_LEG);
     expect(roundsKey(rounds)).toBe(roundsKey(roundsOfLeg(FIXTURE_LEG).rounds));
     expect(roundsKey(rounds)).not.toBe(roundsKey(rounds.map((round, i) => (i === 2 ? { ...round, scored: 57, left: 124 } : round))));
+  });
+});
+
+/** Each visit of the record is answered once: sent or skipped, never both, never twice. */
+function eachOnce({ rounds, skipped }: { rounds: RoundInput[]; skipped: SkippedRound[] }): boolean {
+  const ids = [...rounds.map((round) => round.id), ...skipped.map((entry) => entry.id)];
+  return new Set(ids).size === ids.length;
+}
+
+describe('the leg record is checked before anything is sent', () => {
+  it('a repeated identical row is one visit; both players’ same round number is not a repeat', () => {
+    const doubled = leg([[0, 1, 180, 321], [0, 1, 180, 321], [1, 1, 100, 401], [0, 2, 140, 181], [1, 2, 60, 341]], { winner: -1 });
+    const result = roundsOfLeg(doubled);
+    expect(result.rounds.map((round) => round.id)).toEqual(['0:0:1', '0:0:2', '0:1:1', '0:1:2']);
+    expect(result.skipped).toEqual([]);
+    expect(eachOnce(result)).toBe(true);
+  });
+
+  it('rows of the same round that disagree are neither picked nor merged: that round and the rest of the side are held', () => {
+    const result = roundsOfLeg(leg([[0, 1, 180, 321], [1, 1, 100, 401], [0, 2, 140, 181], [0, 2, 100, 221], [0, 3, 21, 160], [1, 2, 60, 341]], { winner: -1 }));
+    expect(result.rounds.map((round) => round.id)).toEqual(['0:0:1', '0:1:1', '0:1:2']);
+    expect(result.skipped).toEqual([
+      { id: '0:0:2', side: 0, round: 2, reason: 'DUPLICATE' },
+      { id: '0:0:3', side: 0, round: 3, reason: 'DUPLICATE' },
+    ]);
+    expect(eachOnce(result)).toBe(true);
+    // A disagreement on the finishing visit leaves the leg's end unknown: nothing is evaluated.
+    const finish = roundsOfLeg(leg([[0, 1, 180, 321], [1, 1, 100, 401], [0, 2, 321, 0, 3, true], [0, 2, 100, 221]]));
+    expect(finish.rounds).toEqual([]);
+    expect(new Set(finish.skipped.map((entry) => entry.reason))).toEqual(new Set(['LEG_MISMATCH']));
+  });
+
+  it('a row of the record that cannot be read holds the whole leg', () => {
+    const raw = {
+      leg: 0, first: 0, end: 1, winner: 0, start: [501, 501],
+      throws: [{ p: 0, r: 1, score: 180, left: 321, darts: 3 }, { p: 1, r: 1, left: 401, darts: 3 }, { p: 0, r: 2, score: 140, left: 181, darts: 3 }],
+    };
+    const parsed = parseThrowLeg(raw, false)!;
+    expect(parsed.unreadableThrows).toBe(1);
+    const result = roundsOfLeg(parsed);
+    expect(result.rounds).toEqual([]);
+    expect(new Set(result.skipped.map((entry) => entry.reason))).toEqual(new Set(['UNREADABLE']));
+    expect(parseThrowLeg({ ...raw, throws: raw.throws.slice(0, 1) }, false)!.unreadableThrows).toBeUndefined();
+  });
+
+  it('a finish is checked against the winner, the throwing order and the end of the leg', () => {
+    const held = (extra: Partial<ThrowLeg>, visits: [0 | 1, number, number, number, number?, boolean?][] = [[0, 1, 180, 321], [1, 1, 100, 401], [0, 2, 321, 0, 3, true]]): boolean => {
+      const result = roundsOfLeg(leg(visits, extra));
+      return result.rounds.length === 0 && result.skipped.every((entry) => entry.reason === 'LEG_MISMATCH');
+    };
+    expect(held({})).toBe(false); // the first thrower finishes in R2 before the other's R2
+    expect(held({ winner: -1 })).toBe(true); // a draw with a finish
+    expect(held({ winner: null })).toBe(true); // no winner to check against
+    expect(held({ first: 1 })).toBe(true); // the other threw first, so its R2 is missing
+    expect(held({ first: null })).toBe(true); // the order is unknown: not guessed
+    // The first thrower finishes, then the other throws the same round.
+    expect(held({}, [[0, 1, 180, 321], [1, 1, 100, 401], [0, 2, 321, 0, 3, true], [1, 2, 60, 341]])).toBe(true);
+    // The second thrower finishes after the first's visit of that round.
+    expect(held({ winner: 1 }, [[0, 1, 180, 321], [1, 1, 180, 321], [0, 2, 60, 261], [1, 2, 321, 0, 3, true]])).toBe(false);
+    // The end of the leg (n01's left and darts per side) agrees with the last visits, or the leg is held.
+    expect(held({ left: [0, 401], dartsTotal: [6, 3] })).toBe(false);
+    expect(held({ left: [0, 301] })).toBe(true);
+    expect(held({ dartsTotal: [5, 3] })).toBe(true);
+    // Without a finish (a round limit), the end is still checked.
+    expect(held({ winner: 1, left: [321, 401] }, [[0, 1, 180, 321], [1, 1, 100, 401]])).toBe(false);
+    expect(held({ winner: 1, left: [321, 301] }, [[0, 1, 180, 321], [1, 1, 100, 401]])).toBe(true);
   });
 });
 
@@ -159,6 +230,43 @@ describe('the engine’s answer', () => {
     expect(parseRoundReview({ ...third, reason: 'OUT_OF_RANGE' })).toBeNull();
     expect(parseRoundReview({ ...third, status: 'not-evaluated', reason: 'ZERO_SCORE' })).toBeNull();
     expect(parseRoundReview({ ...third, outcome: null })).toBeNull();
+  });
+
+  it('rejects an answer that contradicts itself or the visit it answers (the contract of protocol v1)', () => {
+    type Result = (typeof fixture.results)[number];
+    const byId = (id: string): Result => fixture.results.find((result) => result.id === id)!;
+    const rejected = (id: string, change: (result: Result) => unknown): boolean =>
+      parseLegReview(fixture.results.map((result) => (result.id === id ? change(structuredClone(result)) : result)), fixture.rounds) === null;
+    expect(parseLegReview(fixture.results, fixture.rounds)).not.toBeNull();
+    const setup = '0:0:3'; // 181 → 121, evaluated in the SETUP range
+    const checkout = '0:0:4'; // 121 → 40
+    const finish = '0:0:5'; // 40 → 0
+    const above = '0:0:1'; // 501: out of range
+    expect(byId(setup).alternatives.length).toBeGreaterThan(0);
+    const cases: [string, string, (result: Result) => unknown][] = [
+      ['a finish with a tenpai', finish, (r) => ({ ...r, outcome: { ...r.outcome, tenpai: true } })],
+      ['a finish with a tier', finish, (r) => ({ ...r, outcome: { ...r.outcome, tierJa: 'テンパイ' } })],
+      ['a finish with other leaves', finish, (r) => ({ ...r, alternatives: byId(setup).alternatives })],
+      ['tenpai and bogey at once', setup, (r) => ({ ...r, outcome: { ...r.outcome, bogey: true } })],
+      ['no tenpai answer without a finish', setup, (r) => ({ ...r, outcome: { ...r.outcome, tenpai: null } })],
+      ['a note on a tenpai', setup, (r) => ({ ...r, improvementJa: '届きました' })],
+      ['four other leaves', setup, (r) => ({ ...r, alternatives: [...r.alternatives, ...r.alternatives].slice(0, 4).map((a, i) => ({ ...a, leave: 40 + i })) })],
+      ['the same leave twice', setup, (r) => ({ ...r, alternatives: [r.alternatives[0], r.alternatives[0]] })],
+      ['a leave of 1', setup, (r) => ({ ...r, alternatives: [{ ...r.alternatives[0], leave: 1 }] })],
+      ['a leave not below the start', setup, (r) => ({ ...r, alternatives: [{ ...r.alternatives[0], leave: 181 }] })],
+      ['a checkout route that leaves points', checkout, (r) => ({ ...r, start: { ...r.start, recommended: { ...r.start!.recommended, leave: 20 } } })],
+      ['a setup route without a leave', setup, (r) => ({ ...r, start: { ...r.start, recommended: { ...r.start!.recommended, leave: null } } })],
+      ['a setup route leaving more than the start', setup, (r) => ({ ...r, start: { ...r.start, recommended: { ...r.start!.recommended, leave: 200 } } })],
+      ['a checkout route outside the checkout phase', setup, (r) => ({ ...r, start: { ...r.start, recommended: { ...r.start!.recommended, kind: 'checkout', leave: null } } })],
+      ['a checkout phase without the chance', checkout, (r) => ({ ...r, start: { ...r.start, checkoutChance: false } })],
+      ['other leaves in the checkout phase', checkout, (r) => ({ ...r, alternatives: byId(setup).alternatives.map((a) => ({ ...a, leave: 40 })).slice(0, 1) })],
+      ['a SETUP start above 350', setup, (r) => ({ ...r, start: { ...r.start, phase: 'above-range' } })],
+      ['out of range at a start of 350 or below', setup, (r) => ({ ...r, status: 'not-evaluated', reason: 'OUT_OF_RANGE', outcome: null, alternatives: [], improvementJa: null })],
+      ['no score for a visit that scored', setup, (r) => ({ ...r, status: 'not-evaluated', reason: 'ZERO_SCORE', outcome: null, alternatives: [], improvementJa: null })],
+      ['an inconsistent visit with a start', setup, (r) => ({ ...r, status: 'not-evaluated', reason: 'INCONSISTENT', outcome: null, alternatives: [], improvementJa: null })],
+      ['an evaluation above 350', above, (r) => ({ ...r, status: 'evaluated', reason: null, outcome: byId(setup).outcome })],
+    ];
+    expect(cases.filter(([, id, change]) => !rejected(id, change)).map(([name]) => name)).toEqual([]);
   });
 
   it('accepts an answer without the optional tier label', () => {

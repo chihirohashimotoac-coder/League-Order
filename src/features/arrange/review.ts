@@ -26,12 +26,14 @@ export interface SkippedRound {
   side: 0 | 1;
   round: number;
   /**
-   * `NO_START` / `GAP`: the leg's start or an earlier visit is missing. `AFTER_INCONSISTENT`: an
-   * earlier visit does not add up. `ABOVE_RANGE`: the start is unknown but certainly above 350
-   * (out of range either way). `NO_DARTS`: a finish without its number of darts. `LEG_MISMATCH`:
-   * the record's finish does not match the leg (its winner, or the last visit).
+   * `NO_START` / `GAP`: the leg's start or an earlier visit is missing. `DUPLICATE`: rows of this
+   * (or an earlier) round of the side disagree. `AFTER_INCONSISTENT`: an earlier visit does not
+   * add up. `ABOVE_RANGE`: the start is unknown but certainly above 350 (out of range either way).
+   * `NO_DARTS`: a finish without its number of darts. `LEG_MISMATCH`: the finish, the winner, the
+   * throwing order and the end of the leg do not agree. `UNREADABLE`: a row of the leg's record
+   * could not be read.
    */
-  reason: 'NO_START' | 'GAP' | 'ABOVE_RANGE' | 'AFTER_INCONSISTENT' | 'NO_DARTS' | 'LEG_MISMATCH';
+  reason: 'NO_START' | 'GAP' | 'DUPLICATE' | 'ABOVE_RANGE' | 'AFTER_INCONSISTENT' | 'NO_DARTS' | 'LEG_MISMATCH' | 'UNREADABLE';
 }
 
 /** 01 Arrangement Support evaluates visits from 350 or below (its SETUP range). */
@@ -39,44 +41,85 @@ const EVALUATED_UP_TO = 350;
 
 export const roundId = (leg: number, side: 0 | 1, round: number): string => `${leg}:${side}:${round}`;
 
-/** A finish that does not fit the leg: more than one, by the loser, or with a visit after it. */
-function finishMismatch(leg: ThrowLeg, visits: LiveThrow01[]): boolean {
-  const finishes = visits.filter((visit) => visit.finish);
+/** One round of one side: its distinct rows (identical repeats are one row; more than one = they disagree). */
+interface RoundRecord {
+  round: number;
+  rows: LiveThrow01[];
+}
+
+const sameRow = (a: LiveThrow01, b: LiveThrow01): boolean =>
+  a.score === b.score && a.left === b.left && a.darts === b.darts && a.finish === b.finish && !a.dartsMissing === !b.dartsMissing;
+
+/** The rows of one side, grouped by round number, in round order. */
+function sideRecord(all: LiveThrow01[], side: 0 | 1): RoundRecord[] {
+  const byRound = new Map<number, LiveThrow01[]>();
+  for (const row of all) {
+    if (row.side !== side) continue;
+    const rows = byRound.get(row.round) ?? [];
+    if (!rows.some((held) => sameRow(held, row))) rows.push(row);
+    byRound.set(row.round, rows);
+  }
+  return [...byRound].sort((a, b) => a[0] - b[0]).map(([round, rows]) => ({ round, rows }));
+}
+
+/**
+ * Whether the record of the leg contradicts itself: the end of each side (n01's `left` and
+ * `darts`) against its last visit, and a finish against the winner, the throwing order (`first`)
+ * and the visits after it. An unknown winner or order is not guessed: it holds the leg.
+ */
+function legMismatch(leg: ThrowLeg, sides: [RoundRecord[], RoundRecord[]]): boolean {
+  for (const side of [0, 1] as const) {
+    const records = sides[side];
+    const last = records.at(-1);
+    // A side whose rows disagree is held at that round anyway; its end cannot be compared.
+    if (!last || records.some((record) => record.rows.length > 1)) continue;
+    if (leg.left && leg.left[side] !== last.rows[0].left) return true;
+    const visits = records.map((record) => record.rows[0]);
+    if (leg.dartsTotal && !visits.some((visit) => visit.dartsMissing) && leg.dartsTotal[side] !== visits.reduce((sum, visit) => sum + visit.darts, 0)) return true;
+  }
+  const finishes = ([0, 1] as const).flatMap((side) => sides[side].filter((record) => record.rows.some((row) => row.finish)).map((record) => ({ side, record })));
   if (finishes.length === 0) return false; // ended without a finish (a round limit): nothing claims one
-  const [finish] = finishes;
   if (finishes.length > 1) return true;
-  if ((leg.winner === 0 || leg.winner === 1) && finish.side !== leg.winner) return true;
-  return visits.some((visit) => visit !== finish && (visit.round > finish.round || (visit.side === finish.side && visit.round === finish.round)));
+  const [{ side, record }] = finishes;
+  if (record.rows.length > 1 || leg.winner !== side || sides[side].at(-1) !== record) return true;
+  if (leg.first !== 0 && leg.first !== 1) return true;
+  // The other side threw this round before the finish (it threw first), or had not thrown it yet.
+  const otherLast = sides[side === 0 ? 1 : 0].at(-1)?.round ?? 0;
+  return otherLast !== (leg.first === side ? record.round - 1 : record.round);
 }
 
 /**
  * The visits of a finished 01 leg, in order, each with the score it started from (the leg's
- * start, then the previous visit's left). A side's chain stops at the first thing the record
- * cannot vouch for — no start, a missing or repeated round number, a visit that does not add up
- * (start − scored ≠ left; a bust keeps the start with 0 scored), a finish without its darts — and
- * every later visit of that side is skipped, never guessed. A finish that does not fit the leg
- * skips the whole leg. Unfinished legs and legs decided at the bull give nothing.
+ * start, then the previous visit's left). The record is checked first: a row that cannot be read
+ * or a finish that does not fit the leg holds the whole leg; identical repeats of a row count
+ * once. A side's chain then stops at the first thing the record cannot vouch for — no start, a
+ * missing round, rows of a round that disagree, a visit that does not add up (start − scored ≠
+ * left; a bust keeps the start with 0 scored), a finish without its darts — and every later visit
+ * of that side is skipped, never guessed. Each visit is sent or skipped once. Unfinished legs and
+ * legs decided at the bull give nothing.
  */
 export function roundsOfLeg(leg: ThrowLeg): { rounds: RoundInput[]; skipped: SkippedRound[] } {
   const rounds: RoundInput[] = [];
   const skipped: SkippedRound[] = [];
   if (!leg.ended || leg.bull) return { rounds, skipped };
   const all = leg.throws.filter((entry): entry is LiveThrow01 => entry.kind === '01');
-  const mismatch = finishMismatch(leg, all);
+  const sides: [RoundRecord[], RoundRecord[]] = [sideRecord(all, 0), sideRecord(all, 1)];
+  const held: SkippedRound['reason'] | null = leg.unreadableThrows ? 'UNREADABLE' : legMismatch(leg, sides) ? 'LEG_MISMATCH' : null;
   for (const side of [0, 1] as const) {
-    const visits = all.filter((entry) => entry.side === side).sort((a, b) => a.round - b.round);
     let before: number | null = leg.start?.[side] ?? null;
-    let broken: SkippedRound['reason'] | null = mismatch ? 'LEG_MISMATCH' : before === null ? 'NO_START' : null;
+    let broken: SkippedRound['reason'] | null = held ?? (before === null ? 'NO_START' : null);
     let expected = 1;
-    for (const visit of visits) {
-      const id = roundId(leg.index, side, visit.round);
-      if (!broken && visit.round !== expected) broken = expected === 1 ? 'NO_START' : 'GAP';
+    for (const { round, rows } of sides[side]) {
+      const id = roundId(leg.index, side, round);
+      const visit = rows[0];
+      if (!broken && round !== expected) broken = expected === 1 ? 'NO_START' : 'GAP';
+      if (!broken && rows.length > 1) broken = 'DUPLICATE';
       if (!broken && visit.finish && visit.dartsMissing) broken = 'NO_DARTS';
-      expected = visit.round + 1;
+      expected = round + 1;
       if (broken || before === null) {
         // The start is at least score + left (or left, after a bust): above 350 it needs no guess.
-        const reason = broken !== 'LEG_MISMATCH' && visit.score + visit.left > EVALUATED_UP_TO ? 'ABOVE_RANGE' : (broken ?? 'NO_START');
-        skipped.push({ id, side, round: visit.round, reason });
+        const above = rows.every((row) => row.score + row.left > EVALUATED_UP_TO);
+        skipped.push({ id, side, round, reason: broken !== held && above ? 'ABOVE_RANGE' : (broken ?? 'NO_START') });
         continue;
       }
       rounds.push({ id, start: before, scored: visit.score, left: visit.left, darts: visit.darts, finished: visit.finish });
@@ -199,7 +242,7 @@ export function parseRoundReview(value: unknown): RoundReview | null {
       ? value.reason === null && start !== null && outcome !== null
       : value.reason !== null && outcome === null && alternatives.length === 0 && value.improvementJa === null;
   if (!fits) return null;
-  return {
+  const review: RoundReview = {
     id: value.id,
     status: value.status,
     reason: value.reason,
@@ -209,11 +252,52 @@ export function parseRoundReview(value: unknown): RoundReview | null {
     alternatives: alternatives.map((a) => ({ routeText: a.routeText as string, leave: a.leave as number, tierJa: (a.tierJa as string | undefined) ?? null, tenpai: a.tenpai as boolean, gradeLabel: a.gradeLabel as string })),
     improvementJa: value.improvementJa,
   };
+  return keepsContract(review) ? review : null;
 }
 
-/** A review that answers this round: the same start, and the same left and finish when evaluated. */
+/** Rules of the game (Double Out): no visit leaves 1, and the lowest finish is 2. */
+const MIN_LEFT = 2;
+const MAX_ALTERNATIVES = 3;
+
+/**
+ * Whether the answer keeps the contract of protocol v1 between its own fields
+ * (01 Arrangement Support docs/INTEGRATION.md "応答の不変条件", checked there by a contract test).
+ * These are checks of the answer's form, not tactics: League Order never works out a route.
+ */
+function keepsContract(review: RoundReview): boolean {
+  const { start, outcome, alternatives } = review;
+  if (start) {
+    const { phase, recommended } = start;
+    if ((phase === 'checkout') !== start.checkoutChance) return false;
+    if ((phase === 'above-range') !== start.left > EVALUATED_UP_TO) return false;
+    if (phase === 'above-range' ? recommended !== null || review.reason !== 'OUT_OF_RANGE' : review.reason === 'OUT_OF_RANGE') return false;
+    if (recommended) {
+      if ((recommended.kind === 'checkout') !== (phase === 'checkout')) return false;
+      if (recommended.kind === 'checkout' ? recommended.leave !== null : recommended.leave === null || recommended.leave < MIN_LEFT || recommended.leave >= start.left) return false;
+    }
+    if (phase === 'checkout' && (alternatives.length > 0 || review.improvementJa !== null)) return false;
+    if (start.left < MIN_LEFT) return false;
+  } else if (review.status === 'evaluated' || review.reason === 'OUT_OF_RANGE' || review.reason === 'ZERO_SCORE') return false;
+  if (review.reason === 'INCONSISTENT' && start !== null) return false;
+  if (alternatives.length > MAX_ALTERNATIVES || new Set(alternatives.map((a) => a.leave)).size !== alternatives.length) return false;
+  if (alternatives.some((a) => a.leave < MIN_LEFT || (start !== null && a.leave >= start.left))) return false;
+  if (outcome) {
+    if (outcome.finished) {
+      const quiet = outcome.tenpai === null && !outcome.bogey && outcome.tierJa === null && outcome.profileJa === null && outcome.standardRoute === null && outcome.reasons.length === 0;
+      if (outcome.left !== 0 || !quiet || alternatives.length > 0 || review.improvementJa !== null || start?.phase !== 'checkout') return false;
+    } else if (outcome.left < MIN_LEFT || outcome.tenpai === null || (outcome.tenpai && (outcome.bogey || review.improvementJa !== null))) return false;
+  }
+  return true;
+}
+
+/**
+ * A review that answers this round: the same start, the same left and finish when evaluated,
+ * and a reason that fits the numbers sent (no score only for a visit that scored nothing).
+ */
 function answers(review: RoundReview, round: RoundInput): boolean {
   if (review.start !== null && review.start.left !== round.start) return false;
+  if (review.reason === 'ZERO_SCORE' && (round.scored !== 0 || round.finished)) return false;
+  if (review.status === 'evaluated' && round.scored === 0 && !round.finished) return false;
   return review.outcome === null || (review.outcome.finished === round.finished && review.outcome.left === round.left);
 }
 

@@ -10,8 +10,10 @@ const SKIP_NOTE: Record<SkippedRound['reason'], string> = {
   NO_START: '開始の残りが記録に無いため判定できません。',
   GAP: '前のラウンドの記録が欠けているため、開始の残りが分からず判定できません。',
   AFTER_INCONSISTENT: '前のラウンドの記録のつじつまが合わないため、開始の残りが分からず判定できません。',
+  DUPLICATE: '同じラウンドに食い違う記録が複数あるため、このラウンド以降は開始の残りが分からず判定できません。',
   NO_DARTS: '上がりの本数が記録に無いため判定できません。',
-  LEG_MISMATCH: '上がりの記録が Leg の結果と合わないため、この Leg は判定できません。',
+  LEG_MISMATCH: '上がり・勝者・先攻後攻・終了時の残りの記録が互いに合わないため、この Leg は判定できません。',
+  UNREADABLE: '読み取れない投擲の記録があるため、この Leg は判定できません。',
 };
 
 /** Why a visit was not evaluated, in a few words for its row header (an unknown code shows '—'). */

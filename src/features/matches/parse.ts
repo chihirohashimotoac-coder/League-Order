@@ -523,6 +523,8 @@ export interface LiveLeg {
   bull: boolean;
   /** Darts thrown per side in the leg, as n01 counts them (`darts`). */
   dartsTotal: [number, number] | null;
+  /** Rows of `throws` that could not be read (left out of `throws`); absent when none. */
+  unreadableThrows?: number;
 }
 
 export interface LiveSide {
@@ -612,6 +614,9 @@ export function parseLiveLeg(value: unknown, cricket: boolean): LiveLeg | null {
   const winner = num(value.winner);
   const thrower = num(value.thrower);
   const marksRaw = Array.isArray(value.marks) && value.marks.length === 2 && value.marks.every(Array.isArray) ? (value.marks as number[][]) : null;
+  const rows = Array.isArray(value.throws) ? value.throws : [];
+  const throws = rows.map((t) => liveThrow(t, cricket)).filter((t): t is LiveThrow => t !== null);
+  const unreadable = rows.length - throws.length;
   return {
     index: num(value.leg) ?? 0,
     first: first === 0 || first === 1 ? first : null,
@@ -625,9 +630,10 @@ export function parseLiveLeg(value: unknown, cricket: boolean): LiveLeg | null {
     numbers: Array.isArray(value.numbers) ? value.numbers.map((n) => num(n) ?? 0) : null,
     marks: marksRaw ? [marksRaw[0].map((n) => num(n) ?? 0), marksRaw[1].map((n) => num(n) ?? 0)] : null,
     points: pair(value.score),
-    throws: Array.isArray(value.throws) ? value.throws.map((t) => liveThrow(t, cricket)).filter((t): t is LiveThrow => t !== null) : [],
+    throws,
     bull: num(value.middle_for_diddle) === 1,
     dartsTotal: pair(value.darts),
+    ...(unreadable > 0 ? { unreadableThrows: unreadable } : {}),
   };
 }
 
