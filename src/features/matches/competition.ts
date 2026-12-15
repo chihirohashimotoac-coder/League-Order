@@ -1,5 +1,7 @@
 import { isTeamEvent } from './parse';
 import type { GameRow } from './parse';
+import { parseDraw } from './draw';
+import type { TournamentDraw } from './draw';
 
 /**
  * Any n01 competition, not only league seasons: tournaments (elimination brackets), round
@@ -70,6 +72,8 @@ export interface CompetitionDoc {
   divisions: string[];
   rrGroups: string[];
   rounds: Record<string, string[]>;
+  /** 対戦表 (トーナメント表・予選グループ)。n01 の大会文書のまま、表示できる形式だけ。 */
+  draw: TournamentDraw;
 }
 
 export function parseCompetition(raw: unknown, tdid: string): CompetitionDoc {
@@ -94,6 +98,7 @@ export function parseCompetition(raw: unknown, tdid: string): CompetitionDoc {
     divisions: titles(t.lg_title),
     rrGroups: titles(t.rr_title),
     rounds,
+    draw: parseDraw(t),
   };
 }
 
