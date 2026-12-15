@@ -3,7 +3,7 @@ import { act, cleanup, fireEvent, render, screen, within } from '@testing-librar
 import { MatchesApi } from '../api';
 import type { AnalyticsOperation, AnalyticsTransport } from '../../analytics/api/readApi';
 import { RequestGovernor } from '../governor';
-import { HUB_DRAW_MS, HUB_LIVE_MS, TournamentHub } from './CompetitionViews';
+import { HUB_DRAW_MS, HUB_IDLE_MS, HUB_LIVE_MS, TournamentHub } from './CompetitionViews';
 import { WatchShownContext } from './useScreenWake';
 
 /**
@@ -315,7 +315,7 @@ describe('対戦表の更新', () => {
     }
   });
 
-  it('試合ページの下で隠れている間・一覧表示の間は、進行中に大会文書を読み直さない', async () => {
+  it('試合ページの下で隠れている間・一覧表示の間は、進行中に対戦表のための読み直し (30 秒) はしない。大会の状態の確認だけ 60 秒ごと', async () => {
     vi.useFakeTimers();
     const { api, calls } = serve();
     render(
@@ -325,23 +325,55 @@ describe('対戦表の更新', () => {
     );
     await flush();
     await act(async () => {
-      await vi.advanceTimersByTimeAsync(HUB_DRAW_MS * 3);
+      await vi.advanceTimersByTimeAsync(HUB_DRAW_MS * 1.3);
     });
     expect(calls.filter((operation) => operation === 'tournament/get')).toHaveLength(1);
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(HUB_IDLE_MS);
+    });
+    expect(calls.filter((operation) => operation === 'tournament/get')).toHaveLength(2);
   });
 
-  it('終了した大会では、対戦表を見ていても大会文書を読み直し続けない', async () => {
+  it('終了した大会に未終了の記録が残っていても、大会文書を読み直して終了を確かめたら更新を止める', async () => {
     vi.useFakeTimers();
-    // 記録の行が終わっていない (中断などで残った) 終了大会: 行の更新は続くが、文書は読み直さない。
+    // 記録の行が終わっていない (中断などで残った) 終了大会。
     const { api, calls } = serve(() => docOf({}, 40));
     render(<TournamentHub api={api} tdid={T} tab="results" onGame={() => undefined} />);
     await flush();
     await act(async () => {
       await vi.advanceTimersByTimeAsync(HUB_DRAW_MS * 3);
     });
-    expect(calls.filter((operation) => operation === 'tournament/get')).toHaveLength(1);
+    // 開いたときの文書 (保存済みかもしれない) と、終了を確かめる新しい読み直し 1 回だけ。
+    expect(calls.filter((operation) => operation === 'tournament/get')).toHaveLength(2);
+    const settled = calls.length;
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(10 * 60_000);
+    });
+    expect(calls.length).toBe(settled);
     // 終了大会では LIVE を出さない。
     expect(screen.queryByText('LIVE')).toBeNull();
+  });
+
+  it('開催中の大会は、未終了の記録が続いている間は更新を続け、終了に変わったら止める', async () => {
+    vi.useFakeTimers();
+    let status = 30;
+    const { api, calls } = serve(() => docOf({}, status));
+    render(<TournamentHub api={api} tdid={T} tab="results" onGame={() => undefined} />);
+    await flush();
+    const lists = () => calls.filter((operation) => operation === 'match/list').length;
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(HUB_IDLE_MS * 2);
+    });
+    expect(lists()).toBeGreaterThan(8);
+    status = 40;
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(HUB_IDLE_MS * 1.5);
+    });
+    const settled = calls.length;
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(10 * 60_000);
+    });
+    expect(calls.length).toBe(settled);
   });
 
   it('対戦表を表示できるか、文書を読んだとき 1 度だけ知らせる', async () => {
