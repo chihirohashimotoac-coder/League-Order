@@ -1,6 +1,7 @@
 import { readFileSync } from 'node:fs';
 import { expect, test, type Page } from '@playwright/test';
 import { serveN01Canned } from './cannedN01';
+import { tab } from './nav';
 import AxeBuilder from '@axe-core/playwright';
 import type { TestInfo } from '@playwright/test';
 import { waitForRest } from './axe';
@@ -169,7 +170,7 @@ test('同じ大会グループの部門へ: 移る前にほかの大会へ移っ
   });
   // 部門一覧 (league/tournament/list) の応答を、合図があるまで止める。
   let release = (): void => undefined;
-  const held = new Promise<void>((resolve) => (release = resolve));
+  let held = new Promise<void>((resolve) => (release = resolve));
   await page.route('**/api/v1/league/tournament/list**', async (route) => {
     await held;
     await route.fallback();
@@ -186,8 +187,34 @@ test('同じ大会グループの部門へ: 移る前にほかの大会へ移っ
   await expect(page).toHaveURL(/k=t_Tour_0001/u);
   await expect(page).not.toHaveURL(/l=lg_Race_0001/u);
   await expect(page.getByTestId('tournament-hub')).toContainText('Autumn Open');
+  // 読んでいる間に観戦を離れた (ホームへ): 遅れて届いても観戦へ連れ戻さない。
+  held = new Promise<void>((resolve) => (release = resolve));
+  await page.evaluate((id) => (window.location.hash = `#/watch?k=${id}`), T);
+  await page.getByTestId('hub-league').click();
+  await tab(page, 'ホーム').click();
+  await expect(page.getByTestId('watch-page')).toHaveCount(0);
+  release();
+  await page.waitForTimeout(500);
+  await expect(page.getByTestId('watch-page')).toHaveCount(0);
+  await expect(page).not.toHaveURL(/l=lg_Race_0001/u);
   // 移らずに待てば、その大会グループの部門へ移る。
+  await tab(page, '観戦').click();
   await page.evaluate((id) => (window.location.hash = `#/watch?k=${id}`), T);
   await page.getByTestId('hub-league').click();
   await expect(page).toHaveURL(new RegExp(`l=${LG}`, 'u'));
+});
+
+test('大会の ID・リンクを検索欄に直接入力したときは、リンクから開いたときと同じく最初のタブのまま', async ({ page }) => {
+  await serveN01Canned(page, undefined, (operation, q) => {
+    if (operation === 'tournament/get' && q.get('tdid') === T) return doc;
+    if (operation === 'tournament/standings' && q.get('tdid') === T) return { result: -51 };
+    if (operation === 'match/list' && q.get('tdid') === T) return { result: 0, list: rows };
+    return null;
+  });
+  await page.goto('/#/watch');
+  await page.getByRole('searchbox', { name: 'リーグ・大会を検索' }).or(page.getByRole('textbox', { name: 'リーグ・大会を検索' })).fill(T);
+  await page.getByRole('searchbox', { name: 'リーグ・大会を検索' }).or(page.getByRole('textbox', { name: 'リーグ・大会を検索' })).press('Enter');
+  await expect(page.getByTestId('tournament-hub')).toBeVisible();
+  await expect(page.getByTestId('tournament-hub')).toContainText('取得');
+  await expect(page.getByRole('tab', { name: 'ライブ' })).toHaveAttribute('aria-selected', 'true');
 });

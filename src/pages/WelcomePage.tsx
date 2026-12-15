@@ -101,8 +101,8 @@ export function WelcomePage({ onCreated, onWatchBack }: { onCreated?: (next: Fir
             n01 のリーグ・トーナメント・個別の試合をライブで観戦し、結果・順位・選手スタッツを見られます。チームに所属していなくても使えます。
           </p>
           <LeaguePicker
-            onPick={(target) => {
-              requestWatchDraw(target.id);
+            onPick={(target, listed) => {
+              if (listed) requestWatchDraw(target.id);
               store.updateSettings({ watch: target });
             }}
           />

@@ -213,6 +213,8 @@ export const matchLive = (match: CompetitionMatch | null): boolean => !!match &&
  * 対戦表と逆のことがある)。a・b のどちらでもない行は `null`。
  */
 export function rowScore(match: CompetitionMatch, a: string, b: string): [number, number] | null {
+  // 取ったレッグが欠けた行がある: 集計 (欠けを 0 と数える) は使わず、スコアを出さない。
+  if (match.games.some((game) => game.sides.some((side) => side.legsWon === null))) return null;
   const left = match.games[0]?.sides[0].teamId;
   const right = match.games[0]?.sides[1].teamId;
   if (left === a && right === b) return match.score;

@@ -204,6 +204,13 @@ describe('drawIndex: 記録された試合との照合 (ID だけ)', () => {
     expect(rowScore(hit!, 'A', 'C')).toBeNull();
   });
 
+  it('取ったレッグが欠けた行 (進行中) は、記録のスコアを出さない (0 で埋めない)', () => {
+    const missing = { ...row('m1', `${T}_t_0_A_B`, 'A', 'B', [2, 0], false), statsData: [{ name: 'A', tpid: 'A' }, { name: 'B', tpid: 'B', winLegs: 2 }] };
+    const hit = drawIndex(matchesOf([missing]))('t', 0, 'A', 'B');
+    expect(hit?.games[0].mid).toBe('m1');
+    expect(rowScore(hit!, 'A', 'B')).toBeNull();
+  });
+
   it('別のラウンド・別の形式・別の大会・候補が 2 つ・片側が空きでは対応しない', () => {
     const find = drawIndex(
       matchesOf([

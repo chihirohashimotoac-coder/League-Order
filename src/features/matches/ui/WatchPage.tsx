@@ -97,6 +97,13 @@ export default function WatchPage({ initialTab, onNavigate }: { initialTab: Watc
   const [tournamentId, setTournamentId] = useState<string | null>(link?.season ?? null);
   // Another league: its own current season — unless a link names the season.
   const shownTarget = useRef(target?.id);
+  const mounted = useRef(true);
+  useEffect(
+    () => () => {
+      mounted.current = false;
+    },
+    [],
+  );
   useEffect(() => {
     if (shownTarget.current === target?.id) return;
     shownTarget.current = target?.id;
@@ -243,8 +250,9 @@ export default function WatchPage({ initialTab, onNavigate }: { initialTab: Watc
     wantDraw.current = null;
     setTabState(next);
   };
-  const pick = (next: WatchSettings): void => {
-    wantDraw.current = next.id;
+  const pick = (next: WatchSettings, listed = false): void => {
+    // ID・リンクを直接入力したときは、リンクから開いたときと同じく従来のタブのまま。
+    wantDraw.current = listed ? next.id : null;
     if (link) replaceWatchLink(null);
     store.updateSettings({ watch: next });
     setPicking(false);
@@ -413,7 +421,7 @@ export default function WatchPage({ initialTab, onNavigate }: { initialTab: Watc
         {now ? (
           <>
             <BrowseLinks onBrowse={openBrowse} onFollowed={openFollowed} />
-            <NowView factory={factory} onCompetition={(id, title) => pick({ kind: 'tournament', id, title })} onGame={openNowGame} />
+            <NowView factory={factory} onCompetition={(id, title) => pick({ kind: 'tournament', id, title }, true)} onGame={openNowGame} />
           </>
         ) : (
           <Card kicker="WATCH" title="見るリーグ・大会を選んでください">
@@ -508,13 +516,14 @@ export default function WatchPage({ initialTab, onNavigate }: { initialTab: Watc
             onDraw={onDraw(target.id)}
             onLeague={(leagueId) => {
               // リーグ名は部門の一覧 (リーグ画面が読むものと同じ、1 回だけ) から。読めなければ ID。
+              const from = window.location.href;
               void api
                 .seasons(leagueId)
                 .then((result) => result.league.title || leagueId)
                 .catch(() => leagueId)
                 .then((title) => {
-                  // 読んでいる間にほかの大会・リーグへ移っていたら、その選択を上書きしない。
-                  if (shownTarget.current !== target.id) return;
+                  // 読んでいる間に観戦を離れた・ほかの大会や試合へ移ったら、その選択を上書きしない。
+                  if (!mounted.current || window.location.href !== from || shownTarget.current !== target.id) return;
                   store.updateSettings({ watch: { kind: 'league', id: leagueId, title } });
                   pushWatchLink({ league: leagueId, season: target.id });
                 });

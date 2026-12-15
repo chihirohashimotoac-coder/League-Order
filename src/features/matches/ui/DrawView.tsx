@@ -140,6 +140,7 @@ export function DrawView({
   useEffect(() => setCursor(0), [query, shownSection]);
 
   const scroller = useRef<HTMLDivElement | null>(null);
+  const root = useRef<HTMLDivElement | null>(null);
   const bring = (element: Element | null | undefined, inline: 'start' | 'center' = 'center'): void => {
     const box = scroller.current;
     if (!box || !element) return;
@@ -152,8 +153,9 @@ export function DrawView({
   };
   const jumpTo = (key: string | null): void => {
     if (!key) return;
-    const element = scroller.current?.querySelector(`[data-draw-key="${key}"]`);
-    if (bracket) bring(element);
+    const element = root.current?.querySelector(`[data-draw-key="${key}"]`);
+    // 表の中の対戦は表の中で、表の外 (予選グループ・3 位決定戦) はページで移動する。
+    if (bracket && element && scroller.current?.contains(element)) bring(element);
     else element?.scrollIntoView?.({ block: 'center', behavior: motion() });
   };
   useEffect(() => jumpTo(currentKey), [currentKey]);
@@ -196,7 +198,7 @@ export function DrawView({
 
   const rows = bracket ? bracket.rounds[0].length : 0;
   return (
-    <div className="draw" data-testid="draw-view">
+    <div className="draw" ref={root} data-testid="draw-view">
       <div className="draw-tools">
         {sections.length > 1 ? (
           <div className="chip-row" role="radiogroup" aria-label="予選・決勝" onKeyDown={onRadioGroupKeyDown} data-testid="draw-sections">

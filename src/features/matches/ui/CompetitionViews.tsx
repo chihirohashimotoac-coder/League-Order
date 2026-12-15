@@ -183,7 +183,8 @@ export function TournamentHub({
           // Nothing in progress: read the status again (the event may have finished since the page opened).
           // A game on and the draw on screen: read it again too (other matches move the bracket on), at most every 30 s.
           const inProgress = games.games.some((game) => !game.finished);
-          const again = !inProgress || (drawShown.current && (latest ?? first).status !== FINISHED && Date.now() - readAt >= HUB_DRAW_MS);
+          // 試合一覧を読んでいる間に非表示になったら、新しい読み直しは始めない (await の後で読み直すので型を広げる)。
+          const again = (document.visibilityState as DocumentVisibilityState) !== 'hidden' && (!inProgress || (drawShown.current && (latest ?? first).status !== FINISHED && Date.now() - readAt >= HUB_DRAW_MS));
           if (again) readAt = Date.now();
           const fresh = again
             ? await api.competitionNow(tdid, controller.signal).catch((reason: unknown) => {
@@ -334,8 +335,9 @@ export function TournamentHub({
       {tab === 'results' && doc.draw.skipped.length > 0 ? (
         <p className="muted small-text" data-testid="draw-skipped">
           {drawAvailable ? 'この大会の対戦表の一部 (ダブルイリミネーションなど) は表示に対応していません。' : 'この大会の対戦表の形式 (ダブルイリミネーションなど) は表示に対応していません。'}
-          {/* 記録された試合がない大会では、一覧に結果は出ない: n01 の大会ページ (上のリンク) へ。 */}
-          {matches.length > 0 ? (drawAvailable ? 'その試合は「試合一覧」で見られます。' : '記録された試合を試合一覧で表示しています。') : doc.url ? '結果は上の「n01 の大会ページを開く」で確認できます。' : ''}
+          {/* 試合一覧に出るのは記録された試合だけ: 結果は n01 の大会ページ (上のリンク) へ。 */}
+          {doc.url ? '結果は上の「n01 の大会ページを開く」で確認できます。' : ''}
+          {matches.length > 0 ? (drawAvailable ? '試合の記録がある対戦は「試合一覧」にも出ます。' : '記録された試合を試合一覧で表示しています。') : ''}
         </p>
       ) : null}
       {tab === 'results' && !showDraw ? (

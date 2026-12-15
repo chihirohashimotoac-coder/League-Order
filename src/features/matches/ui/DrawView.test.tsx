@@ -227,6 +227,28 @@ describe('対戦表 (トーナメント表)', () => {
   });
 });
 
+describe('対戦表の検索 (表の外の対戦)', () => {
+  it('3 位決定戦の一致を選ぶと、表の外にあるそのカードへ移動する', async () => {
+    const scrolled: string[] = [];
+    const original = Element.prototype.scrollIntoView;
+    Element.prototype.scrollIntoView = function (this: Element) {
+      scrolled.push(this.getAttribute('aria-label') ?? '');
+    };
+    try {
+      const { api } = serve(() => docOf({ t3_table: [['B', 'C'], ['']] }));
+      render(<TournamentHub api={api} tdid={T} tab="results" onGame={() => undefined} />);
+      await flush();
+      fireEvent.change(screen.getByRole('searchbox', { name: '選手名で対戦表を検索' }), { target: { value: 'Carol' } });
+      // 1 回戦 (表の中) と 3 位決定戦 (表の外) の 2 件。
+      expect(screen.getByTestId('draw-hits').textContent).toBe('一致 2 件中 1 件目');
+      fireEvent.click(screen.getByRole('button', { name: '次の一致' }));
+      expect(scrolled.some((label) => label.startsWith('Bob 対 Carol'))).toBe(true);
+    } finally {
+      Element.prototype.scrollIntoView = original;
+    }
+  });
+});
+
 describe('対戦表の更新', () => {
   it('ほかの試合の進行中も、対戦表を見ていれば大会文書を読み直して勝ち上がりを反映する。失敗しても前の表を残す', async () => {
     vi.useFakeTimers();
@@ -266,6 +288,31 @@ describe('対戦表の更新', () => {
     });
     await flush();
     expect(screen.getByTestId('tournament-hub').textContent).not.toContain('更新エラー');
+  });
+
+  it('試合一覧を読んでいる間に非表示になったら、大会文書の読み直しを始めない', async () => {
+    vi.useFakeTimers();
+    let hidden = false;
+    const visibility = vi.spyOn(document, 'visibilityState', 'get').mockImplementation(() => (hidden ? 'hidden' : 'visible'));
+    try {
+      const { api, calls } = apiOf((operation) => {
+        if (operation === 'tournament/get') return docOf();
+        if (operation === 'tournament/standings') return { result: -51 };
+        // 2 回目以降の試合一覧の応答を待つ間に、タブが非表示になる。
+        if (calls.filter((entry) => entry === 'match/list').length > 1) hidden = true;
+        return { result: 0, list: ROWS };
+      });
+      render(<TournamentHub api={api} tdid={T} tab="results" onGame={() => undefined} />);
+      await flush();
+      const reads = calls.filter((operation) => operation === 'tournament/get').length;
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(HUB_DRAW_MS * 1.3);
+      });
+      expect(hidden).toBe(true);
+      expect(calls.filter((operation) => operation === 'tournament/get').length).toBe(reads);
+    } finally {
+      visibility.mockRestore();
+    }
   });
 
   it('試合ページの下で隠れている間・一覧表示の間は、進行中に大会文書を読み直さない', async () => {

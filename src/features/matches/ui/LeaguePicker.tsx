@@ -37,7 +37,8 @@ export function LeaguePicker({
   onFollowed,
   current,
 }: {
-  onPick: (target: WatchSettings) => void;
+  /** `listed`: 一覧・検索結果から選んだ (ID やリンクを直接入力したときは `false`)。 */
+  onPick: (target: WatchSettings, listed?: boolean) => void;
   /** A pasted match id or link: open that one game. */
   onMatch?: (mid: string) => void;
   /** n01 公式メニューの一覧 (n01オンライン → n01トーナメント → n01リーグ) を開く。 */
@@ -99,7 +100,7 @@ export function LeaguePicker({
             type="button"
             className="chip"
             aria-pressed={current === league.leagueId}
-            onClick={() => onPick({ kind: 'league', id: league.leagueId, title: league.title })}
+            onClick={() => onPick({ kind: 'league', id: league.leagueId, title: league.title }, true)}
           >
             {league.title}
           </button>
@@ -176,7 +177,7 @@ export function LeaguePicker({
           <ul className="league-hits">
             {state.hits.map((hit) => (
               <li key={`${hit.target.kind}:${hit.target.id}`}>
-                <button type="button" className="btn ghost small" onClick={() => onPick(hit.target)}>
+                <button type="button" className="btn ghost small" onClick={() => onPick(hit.target, true)}>
                   {hit.target.title} <span className="muted small-text">({hit.note})</span>
                 </button>
               </li>
