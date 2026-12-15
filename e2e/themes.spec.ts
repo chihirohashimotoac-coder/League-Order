@@ -79,13 +79,12 @@ for (const theme of THEMES) {
 }
 
 /*
- * 観戦の画面には、テーマと関係なく既定のテーマでも出る既存の ARIA の指摘が 2 つある
- * (タブの aria-pressed、スコア表の読み込み中の印 .ns-dot の aria-label)。マークアップの問題で、
+ * 観戦の画面には、テーマと関係なく既定のテーマでも出る既存の ARIA の指摘が 1 つある
+ * (スコア表の読み込み中の印 .ns-dot の aria-label)。マークアップの問題で、
  * このテーマの変更の範囲外 (PR に報告済み)。ここでは色のコントラストを含むその他の規則を確かめる。
  */
 /** 既知の指摘: 規則と、その指摘を受けている要素 (axe の target) の組だけを除く。 */
 const KNOWN_WATCH_ARIA: { id: string; target: RegExp }[] = [
-  { id: 'aria-allowed-attr', target: /^#watch-tab-/u },
   { id: 'aria-prohibited-attr', target: /\.ns-dot$/u },
 ];
 
