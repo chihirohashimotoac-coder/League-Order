@@ -202,7 +202,10 @@ test('a league whose event is a knockout tournament (JDO) shows its matches', as
   await expect(page.getByTestId('watch-page')).toBeVisible();
   const hub = page.getByTestId('tournament-hub');
   await expect(hub).toBeVisible();
+  // 対戦表のある大会: 「試合」タブは対戦表から。従来の一覧へも切り替えられる。
   await page.getByRole('tab', { name: '試合' }).click();
+  await expect(hub.getByTestId('draw-view')).toBeVisible();
+  await hub.getByTestId('results-view').getByRole('radio', { name: '試合一覧' }).click();
   await expect(hub.getByTestId('competition-match')).toContainText('山田 太郎');
   await expect(hub.getByTestId('competition-match')).toContainText('3 - 1');
   await noSidewaysScroll(page);
