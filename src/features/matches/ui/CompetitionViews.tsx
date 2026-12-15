@@ -410,9 +410,9 @@ export function TournamentHub({
                       <tr key={row.teamId}>
                         <td>{row.rank > 0 ? row.rank : '—'}</td>
                         <th scope="row">{row.name}</th>
-                        <td>{row.played}</td>
-                        <td>{row.won}</td>
-                        <td>{row.lost}</td>
+                        <td>{row.played ?? '—'}</td>
+                        <td>{row.won ?? '—'}</td>
+                        <td>{row.lost ?? '—'}</td>
                         <td>{row.diff ?? '—'}</td>
                         <td>{row.points ?? '—'}</td>
                       </tr>

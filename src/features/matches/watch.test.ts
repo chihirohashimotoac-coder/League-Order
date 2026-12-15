@@ -229,6 +229,23 @@ describe('competitions of any kind', () => {
     expect(groups[0]).toMatchObject({ kind: 'rr', index: 1, rows: [{ teamId: 'a', won: 2, diff: 4, points: null }] });
     expect(parseAllStandings({ result: -51, error: 'no league' })).toEqual([]);
   });
+
+  it('round robin groups of n01 (win / lose / leg_win / leg_lose): counts, leg difference, the official rank', () => {
+    const player = (tpid: string, rank: number, win: number, lose: number, leg_win: number, leg_lose: number) => ({ tpid, name: tpid, rank, win, lose, leg_win, leg_lose });
+    const [group] = parseAllStandings({ result: 0, groups: [{ kind: 'rr', index: 0, title: 'Group 1', players: [player('a', 1, 3, 0, 9, 0), player('b', 2, 2, 1, 6, 3), player('c', 3, 1, 2, 3, 7), player('d', 4, 0, 3, 1, 9)] }] });
+    expect(group.rows.map((row) => [row.rank, row.played, row.won, row.lost, row.diff, row.points])).toEqual([
+      [1, 3, 3, 0, 9, null],
+      [2, 3, 2, 1, 3, null],
+      [3, 3, 1, 2, -4, null],
+      [4, 3, 0, 3, -8, null],
+    ]);
+  });
+
+  it('a missing count stays unknown (null), not 0 wins / 0 losses', () => {
+    const [group] = parseAllStandings({ result: 0, groups: [{ kind: 'rr', index: 0, title: 'G', players: [{ tpid: 'a', name: 'A', rank: 1, win: 2, leg_win: 6 }, { tpid: 'b', name: 'B', rank: 2 }] }] });
+    expect(group.rows[0]).toMatchObject({ won: 2, lost: null, played: null, diff: null });
+    expect(group.rows[1]).toMatchObject({ won: null, lost: null, played: null, diff: null });
+  });
 });
 
 describe('the board of the day', () => {

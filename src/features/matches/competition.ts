@@ -121,10 +121,11 @@ export interface StandingRow {
   teamId: string;
   name: string;
   rank: number;
-  played: number;
-  won: number;
-  drawn: number;
-  lost: number;
+  /** 項目が応答に無いときは null (0 勝・0 敗の 0 とは区別する)。 */
+  played: number | null;
+  won: number | null;
+  drawn: number | null;
+  lost: number | null;
   diff: number | null;
   points: number | null;
 }
@@ -136,7 +137,11 @@ export interface StandingGroup {
   rows: StandingRow[];
 }
 
-/** `tournament/standings`, every kind (league divisions and round-robin groups). */
+/**
+ * `tournament/standings`, every kind (league divisions and round-robin groups).
+ * リーグは p/w/d/l/diff/pts、総当たりグループは win/lose/leg_win/leg_lose (n01 の実データ、2026-12-15 確認)。
+ * 総当たりは引分が無いので、試合数 = 勝 + 敗。順位は n01 の rank のまま (並べ替えない)。
+ */
 export function parseAllStandings(raw: unknown): StandingGroup[] {
   if (!isRec(raw)) return [];
   if (typeof raw.result === 'number' && raw.result < 0) return [];
@@ -145,17 +150,24 @@ export function parseAllStandings(raw: unknown): StandingGroup[] {
     kind: str(group.kind) ?? '',
     index: num(group.index) ?? 0,
     title: str(group.title) ?? '',
-    rows: (Array.isArray(group.players) ? group.players : []).filter(isRec).map((row) => ({
-      teamId: str(row.tpid) ?? '',
-      name: str(row.name) ?? '',
-      rank: num(row.rank) ?? 0,
-      played: num(row.p) ?? 0,
-      won: num(row.w) ?? 0,
-      drawn: num(row.d) ?? 0,
-      lost: num(row.l) ?? 0,
-      diff: num(row.diff),
-      points: num(row.pts),
-    })),
+    rows: (Array.isArray(group.players) ? group.players : []).filter(isRec).map((row) => {
+      const [win, lose] = [num(row.win), num(row.lose)];
+      const won = num(row.w) ?? win;
+      const lost = num(row.l) ?? lose;
+      const legWon = num(row.leg_win);
+      const legLost = num(row.leg_lose);
+      return {
+        teamId: str(row.tpid) ?? '',
+        name: str(row.name) ?? '',
+        rank: num(row.rank) ?? 0,
+        played: num(row.p) ?? (win !== null && lose !== null ? win + lose : null),
+        won,
+        drawn: num(row.d),
+        lost,
+        diff: num(row.diff) ?? (legWon !== null && legLost !== null ? legWon - legLost : null),
+        points: num(row.pts),
+      };
+    }),
   }));
 }
 
