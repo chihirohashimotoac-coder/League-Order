@@ -9301,6 +9301,252 @@ ul.plain {
   color: var(--color-text-secondary);
   font-weight: 700;
 }
+
+/* --- 対戦表 (トーナメント表・予選グループ, DrawView) ---------------------------
+   表は専用の領域の中だけで縦横にスクロールし、ページは横に広がらない。
+   1 回戦の 1 試合 = 64px の高さ。次のラウンドは 2 試合分の高さの中央に並ぶ (flex で等分)。
+   接続線は枠の左右の短い線 + 2 試合をつなぐ縦線 (CSS だけ)。 */
+.draw {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  min-width: 0;
+}
+.draw-tools {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.draw-search {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+.draw-search .ranking-search {
+  flex: 1 1 220px;
+}
+.draw-search-nav {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+}
+.draw-search-nav .btn {
+  min-width: 44px;
+  min-height: 44px;
+}
+.draw-scroll {
+  --draw-gap: 12px;
+  --draw-unit: 64px;
+  position: relative;
+  max-width: 100%;
+  max-height: min(78vh, 960px);
+  overflow: auto;
+  scroll-padding-top: 40px;
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-md);
+  background: var(--color-paper);
+}
+.draw-scroll:focus-visible {
+  outline: 2px solid var(--color-accent);
+  outline-offset: 2px;
+}
+.draw-grid {
+  display: flex;
+  width: max-content;
+  padding: 0 4px 8px;
+}
+.draw-round {
+  flex: none;
+  width: 176px;
+}
+@media (min-width: 700px) {
+  .draw-round {
+    width: 208px;
+  }
+}
+.draw-round-head {
+  position: sticky;
+  top: 0;
+  z-index: 2;
+  margin: 0;
+  padding: 8px var(--draw-gap);
+  font-size: 13px;
+  font-weight: 700;
+  color: var(--color-text-secondary);
+  background: var(--color-paper);
+  border-bottom: 1px solid var(--color-border);
+}
+.draw-col {
+  display: flex;
+  flex-direction: column;
+  height: calc(var(--draw-rows) * var(--draw-unit));
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.draw-pair {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  position: relative;
+}
+.draw-pair:not(.single)::after {
+  content: '';
+  position: absolute;
+  right: 0;
+  top: 25%;
+  bottom: 25%;
+  border-right: 1px solid var(--color-border-strong);
+}
+.draw-slot {
+  flex: 1;
+  display: flex;
+  align-items: center;
+  position: relative;
+  padding: 4px var(--draw-gap);
+}
+.draw-slot::after,
+.draw-round + .draw-round .draw-slot::before {
+  content: '';
+  position: absolute;
+  top: 50%;
+  width: var(--draw-gap);
+  border-top: 1px solid var(--color-border-strong);
+}
+.draw-slot::after {
+  right: 0;
+}
+.draw-round + .draw-round .draw-slot::before {
+  left: 0;
+}
+.draw-champion .draw-slot::after {
+  content: none;
+}
+.draw-card {
+  position: relative;
+  width: 100%;
+  min-height: 48px;
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  gap: 2px;
+  padding: 5px 8px;
+  border: 1px solid var(--color-border);
+  border-radius: 8px;
+  background: var(--color-surface-1);
+  color: var(--color-text);
+  font: inherit;
+  font-size: 13px;
+  line-height: 1.35;
+  text-align: left;
+}
+/* 試合の記録を開ける対戦: 左の帯と枠線で示す (結果だけの対戦は押せる見た目にしない)。 */
+.draw-card.is-link {
+  cursor: pointer;
+  border-color: var(--color-control-border);
+  box-shadow: inset 3px 0 0 var(--color-accent);
+}
+@media (hover: hover) {
+  .draw-card.is-link:hover {
+    background: var(--color-accent-tint);
+  }
+}
+.draw-card.is-link:focus-visible {
+  outline: 2px solid var(--color-accent);
+  outline-offset: 2px;
+}
+.draw-card.is-live {
+  border-color: var(--color-danger);
+}
+.draw-card.hit {
+  background: var(--color-accent-tint);
+}
+.draw-card.current {
+  outline: 2px solid var(--color-accent);
+  outline-offset: 1px;
+}
+.draw-side {
+  display: grid;
+  grid-template-columns: 0.9em minmax(0, 1fr) auto;
+  gap: 4px;
+  align-items: center;
+}
+.draw-mark {
+  font-size: 10px;
+  color: var(--color-accent-text);
+}
+.draw-name {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.draw-score {
+  min-width: 1.4em;
+  text-align: right;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+}
+.draw-side.win {
+  font-weight: 700;
+}
+.draw-side.lose {
+  color: var(--color-text-muted);
+}
+.draw-side.empty .draw-name {
+  color: var(--color-text-dim);
+}
+.draw-flag {
+  position: absolute;
+  top: -8px;
+  right: 6px;
+  padding: 0 6px;
+  font-size: 11px;
+  font-weight: 700;
+  line-height: 15px;
+  border: 1px solid var(--color-border-strong);
+  border-radius: 999px;
+  background: var(--color-surface-1);
+  color: var(--color-text-secondary);
+}
+.draw-flag.live {
+  border-color: var(--color-danger);
+  color: var(--color-danger);
+}
+.draw-card.champion {
+  font-weight: 700;
+  border-color: var(--color-accent);
+}
+.draw-card.champion.empty {
+  font-weight: 400;
+  border-style: dashed;
+  border-color: var(--color-border-strong);
+  color: var(--color-text-dim);
+}
+.draw-third {
+  max-width: 260px;
+}
+.draw-groups {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(260px, 1fr));
+  gap: 12px;
+}
+.draw-group {
+  min-width: 0;
+  padding: 8px 10px 10px;
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-md);
+  background: var(--color-paper);
+}
+.draw-group-matches {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
 .stats-split {
   display: flex;
   flex-direction: column;

@@ -1,5 +1,5 @@
-import { useEffect, useMemo, useRef, useState } from 'react';
-import { onRadioGroupKeyDown, rovingTabIndex } from '../../../components/ui';
+import { useContext, useEffect, useMemo, useRef, useState } from 'react';
+import { Sheet, onRadioGroupKeyDown, rovingTabIndex } from '../../../components/ui';
 import { describeN01Error } from '../../../integrations/n01/client';
 import type { MatchesApi } from '../api';
 import type { CompetitionDoc, CompetitionMatch, StandingGroup } from '../competition';
@@ -15,11 +15,17 @@ import { ListCoverage, listIncomplete } from './ListCoverage';
 import { N01Row } from './BrowseView';
 import { competitionOf, followedGames } from '../followedNow';
 import type { ListCoverageState } from './ListCoverage';
+import { hasDraw } from '../draw';
+import { DrawView, defaultSection } from './DrawView';
+import type { DrawSection } from './DrawView';
+import { WatchShownContext } from './useScreenWake';
 
 /** Refresh of a competition's games: while a game is on, and while it is running but between games. */
 export const HUB_LIVE_MS = 10_000;
 export const HUB_IDLE_MS = 60_000;
 export const HUB_ERROR_MS = 20_000;
+/** 対戦表を見ている間、試合の進行中に大会文書 (勝ち上がり) を読み直す間隔。 */
+export const HUB_DRAW_MS = 30_000;
 /** n01 tournament status 40 = finished (manual): no more games will start. */
 const FINISHED = 40;
 
@@ -98,6 +104,8 @@ export function TournamentHub({
   onGame,
   onTitle,
   onMatches,
+  onDraw,
+  onLeague,
 }: {
   api: MatchesApi;
   /** Accepted for the call sites; a match now always opens on its own page. */
@@ -111,6 +119,10 @@ export function TournamentHub({
   onTitle?: (title: string) => void;
   /** Reports the competition's matches and their round names (for a match's page: 勝ち上がり). */
   onMatches?: (matches: readonly CompetitionMatch[], labels: ReadonlyMap<string, string>) => void;
+  /** 大会文書を初めて読んだとき: 対戦表を表示できるか。 */
+  onDraw?: (available: boolean) => void;
+  /** 大会がリーグ (大会グループ) に属するとき、そのリーグで開く (部門の切り替え)。 */
+  onLeague?: (leagueId: string) => void;
 }): React.JSX.Element {
   const [doc, setDoc] = useState<CompetitionDoc | null>(null);
   const [rows, setRows] = useState<GameRow[] | null>(null);
@@ -125,11 +137,28 @@ export function TournamentHub({
   const [stage, setStage] = useState<string>('all');
   const [statsQuery, setStatsQuery] = useState('');
   const [picked, setPicked] = useState<PickedPlayer | null>(null);
+  // 「試合」タブの表示: 対戦表 (表示できる大会では既定) か、従来の試合一覧か。
+  const [view, setView] = useState<'draw' | 'list'>('draw');
+  const [drawSection, setDrawSection] = useState<DrawSection | null>(null);
+  const [drawQuery, setDrawQuery] = useState('');
+  // 対戦表から開いた、複数ゲームの対戦 (チーム戦・セット): そのゲームを選ぶシート。
+  const [sheet, setSheet] = useState<string | null>(null);
   const reportTitle = useRef(onTitle);
   reportTitle.current = onTitle;
   useEffect(() => {
     if (doc) reportTitle.current?.(doc.title);
   }, [doc]);
+  const reportDraw = useRef(onDraw);
+  reportDraw.current = onDraw;
+  const drawKnown = doc !== null;
+  const drawAvailable = doc !== null && hasDraw(doc.draw);
+  useEffect(() => {
+    if (drawKnown) reportDraw.current?.(drawAvailable);
+  }, [drawKnown, drawAvailable]);
+  // 対戦表が見えている間だけ、試合の進行中にも大会文書を読み直す (試合ページの下で隠れている間は読まない)。
+  const shown = useContext(WatchShownContext);
+  const drawShown = useRef(false);
+  drawShown.current = shown && tab === 'results' && view === 'draw' && drawAvailable;
 
   // The document once; the games now, then every 10 s while a game is in progress, every 60 s
   // while the event runs with nothing on (before the first game, between rounds) — a game that
@@ -139,6 +168,11 @@ export function TournamentHub({
     let alive = true;
     let timer: ReturnType<typeof setTimeout> | null = null;
     const controller = new AbortController();
+    // The document last shown (a failed re-read keeps it, never the older first read), when it was last
+    // asked for, and why the last re-read failed (shown until one succeeds, even while the games are read).
+    let latest: CompetitionDoc | null = null;
+    let readAt = 0;
+    let docError: string | null = null;
     const load = async (): Promise<void> => {
       timer = null;
       let delay = HUB_LIVE_MS;
@@ -147,13 +181,26 @@ export function TournamentHub({
           const [first, games] = await Promise.all([api.competition(tdid), api.competitionGames(tdid, { signal: controller.signal })]);
           if (!alive) return;
           // Nothing in progress: read the status again (the event may have finished since the page opened).
-          const competition = games.games.some((game) => !game.finished) ? first : await api.competitionNow(tdid, controller.signal).catch(() => first);
+          // A game on and the draw on screen: read it again too (other matches move the bracket on), at most every 30 s.
+          const inProgress = games.games.some((game) => !game.finished);
+          // 試合一覧を読んでいる間に非表示になったら、新しい読み直しは始めない (await の後で読み直すので型を広げる)。
+          const again = (document.visibilityState as DocumentVisibilityState) !== 'hidden' && (!inProgress || (drawShown.current && (latest ?? first).status !== FINISHED && Date.now() - readAt >= HUB_DRAW_MS));
+          if (again) readAt = Date.now();
+          const fresh = again
+            ? await api.competitionNow(tdid, controller.signal).catch((reason: unknown) => {
+                docError = describeN01Error(reason);
+                return null;
+              })
+            : null;
           if (!alive) return;
+          if (fresh) docError = null;
+          const competition = fresh ?? latest ?? first;
+          latest = competition;
           setDoc(competition);
           setRows(games.games);
           setCoverage({ truncated: games.truncated, unreadable: games.unreadable, unsure: games.unsure });
           setFetchedAt(Date.now());
-          setError(null);
+          setError(docError);
           const live = games.games.some((game) => !game.finished);
           if (!live && competition.status === FINISHED) return;
           delay = live ? HUB_LIVE_MS : HUB_IDLE_MS;
@@ -196,6 +243,7 @@ export function TournamentHub({
   const stats = usePlayerStats(api, tdid, tab === 'stats', source);
 
   if (error && !rows) return <p className="small-text" role="alert">取得エラー: {error}</p>;
+  const sheetMatch = sheet ? matches.find((match) => match.key === sheet) ?? null : null;
   if (!rows || !doc) return <p className="muted small-text">読み込み中…</p>;
 
   const labelOf = (match: CompetitionMatch): string => (match.place ? stageLabel(match.place, { rrGroups: doc.rrGroups, divisions: doc.divisions, rounds: doc.rounds }) : 'その他');
@@ -219,6 +267,12 @@ export function TournamentHub({
     if (match.games.length === 1) onGame(match.games[0].mid, titleOf(match));
     else setOpen(match.key === open ? null : match.key);
   };
+  // 対戦表から: 1 ゲームならそのまま開き、複数ゲーム (チーム戦・セット) は選ぶシートを出す。
+  const openDrawMatch = (match: CompetitionMatch): void => {
+    if (match.games.length === 1) onGame(match.games[0].mid, titleOf(match));
+    else setSheet(match.key);
+  };
+  const showDraw = drawAvailable && view === 'draw';
   const pickedMatches = picked ? matchesOfPlayer(matches, picked) : [];
   const rowOf = (match: CompetitionMatch): React.JSX.Element => (
     <li key={match.key}>
@@ -241,6 +295,14 @@ export function TournamentHub({
           </>
         ) : null}
         {error ? ' ・ 更新エラー (前回の値を表示中)' : ''}
+        {doc.leagueId && onLeague ? (
+          <>
+            {' ・ '}
+            <button type="button" className="linklike" onClick={() => onLeague(doc.leagueId!)} data-testid="hub-league">
+              同じ大会グループの部門を見る
+            </button>
+          </>
+        ) : null}
       </p>
       <ListCoverage state={coverage} kind="competition" />
       {tab === 'live' ? (
@@ -253,7 +315,32 @@ export function TournamentHub({
           <ul className="match-list">{liveMatches.map(rowOf)}</ul>
         )
       ) : null}
-      {tab === 'results' ? (
+      {tab === 'results' && drawAvailable ? (
+        <div className="chip-row" role="radiogroup" aria-label="試合の表示" onKeyDown={onRadioGroupKeyDown} data-testid="results-view">
+          {(
+            [
+              ['draw', '対戦表'],
+              ['list', '試合一覧'],
+            ] as const
+          ).map(([key, label], index) => (
+            <button key={key} type="button" className="chip" role="radio" aria-checked={view === key} tabIndex={rovingTabIndex(view === key, index, true)} onClick={() => setView(key)}>
+              {label}
+            </button>
+          ))}
+        </div>
+      ) : null}
+      {tab === 'results' && showDraw ? (
+        <DrawView doc={doc} matches={matches} section={drawSection ?? defaultSection(doc)} onSection={setDrawSection} query={drawQuery} onQuery={setDrawQuery} onOpen={openDrawMatch} />
+      ) : null}
+      {tab === 'results' && doc.draw.skipped.length > 0 ? (
+        <p className="muted small-text" data-testid="draw-skipped">
+          {drawAvailable ? 'この大会の対戦表の一部 (ダブルイリミネーションなど) は表示に対応していません。' : 'この大会の対戦表の形式 (ダブルイリミネーションなど) は表示に対応していません。'}
+          {/* 試合一覧に出るのは記録された試合だけ: 結果は n01 の大会ページ (上のリンク) へ。 */}
+          {doc.url ? '結果は上の「n01 の大会ページを開く」で確認できます。' : ''}
+          {matches.length > 0 ? (drawAvailable ? '試合の記録がある対戦は「試合一覧」にも出ます。' : '記録された試合を試合一覧で表示しています。') : ''}
+        </p>
+      ) : null}
+      {tab === 'results' && !showDraw ? (
         <div className="rounds" data-testid="rounds">
           <div className="rounds-list">
             <RankingSearch value={matchQuery} onChange={setMatchQuery} label={doc.teamGames ? 'チーム名・選手名で試合を検索' : '選手名で試合を検索'} />
@@ -285,6 +372,18 @@ export function TournamentHub({
             ))}
           </div>
         </div>
+      ) : null}
+      {sheetMatch ? (
+        <Sheet title={titleOf(sheetMatch)} onClose={() => setSheet(null)}>
+          <p className="muted small-text">見るゲームを選んでください。</p>
+          <CardGames
+            match={sheetMatch}
+            onGame={(game) => {
+              setSheet(null);
+              onGame(game.mid, titleOf(sheetMatch));
+            }}
+          />
+        </Sheet>
       ) : null}
       {tab === 'standings' ? (
         standings && standings.length > 0 ? (

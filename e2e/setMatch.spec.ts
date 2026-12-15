@@ -231,6 +231,9 @@ test('大会・リーグ: a game of a competition opens on the same page; back (
   await openOldList(page);
   await page.getByTestId('now-view').getByRole('button', { name: /Sample Open/ }).click();
   const hub = page.getByTestId('tournament-hub');
+  // 一覧から選んだ、対戦表のある大会は対戦表で開く。ここではライブの試合の行から開く。
+  await expect(hub.getByTestId('draw-view')).toBeVisible();
+  await page.getByRole('tab', { name: 'ライブ' }).click();
   await expect(hub.getByTestId('competition-match').first()).toBeVisible();
   // By keyboard: the page takes the focus (the list under it is hidden), and back returns it.
   await hub.getByTestId('competition-match').first().focus();
