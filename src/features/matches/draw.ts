@@ -172,6 +172,8 @@ export function parseDraw(t: Rec): TournamentDraw {
     ['t3', draw.thirds],
     ['s2_3', draw.thirds],
   ] as const) {
+    // 3 位決定戦なしの設定 (`t_setting.t3` が 0) でも `t3_table` が残ることがある: 表示しない。
+    if (ttype === 't3' && isRec(t.t_setting) && t.t_setting.t3 === 0) continue;
     const bracket = parseBracket(t, ttype);
     if (bracket === 'unreadable') draw.skipped.push(ttype);
     else if (bracket) into.push(bracket);

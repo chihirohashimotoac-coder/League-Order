@@ -13,7 +13,7 @@ import { useMatchesApiFactory } from '../environment';
 import type { MatchesApiFactory } from '../environment';
 import { shortTitles } from '../titles';
 import type { WatchLink } from '../watchLink';
-import { closeWatchLink, currentWatchDepth, pushWatchLink, replaceWatchLink, returnToWatchEntry, shareLinkUrl, takeRequestedWatchTab, useWatchLink, watchLinkUrl } from '../watchLink';
+import { closeWatchLink, currentWatchDepth, pushWatchLink, replaceWatchLink, returnToWatchEntry, shareLinkUrl, takeRequestedWatchDraw, takeRequestedWatchTab, useWatchLink, watchLinkUrl } from '../watchLink';
 import type { SeasonData } from './useMatchContext';
 import { formatClock, formatRate, seasonGamesGap, seasonStatsSource, usePlayerStats, useRegisteredTeamMap, useSeasonData, useSeasons } from './useMatchContext';
 import { RankingFooter, RankingSearch, matchesQuery, rankThenSearch } from './rankingList';
@@ -139,8 +139,9 @@ export default function WatchPage({ initialTab, onNavigate }: { initialTab: Watc
   const [team, setTeam] = useState<string | null>(null);
   const [statsView, setStatsView] = useState<StatsView>(STATS_VIEW);
   // 一覧・検索から選んだ大会 (リーグ配下の大会を含む): 対戦表を表示できれば「試合」タブ (対戦表) で開く。
-  // リンクから開いたとき・通常のリーグは、これまでどおり。
-  const wantDraw = useRef<string | null>(null);
+  // リンクから開いたとき・通常のリーグ・利用者がタブを選んだあとは、これまでどおり。
+  const [drawRequest] = useState(takeRequestedWatchDraw);
+  const wantDraw = useRef<string | null>(drawRequest);
   const onDraw = (id: string) => (available: boolean): void => {
     if (wantDraw.current !== id) return;
     wantDraw.current = null;
@@ -239,6 +240,7 @@ export default function WatchPage({ initialTab, onNavigate }: { initialTab: Watc
     if (gameMid) replaceWatchLink(base);
     // A link that names its tab keeps naming the one shown (a reload stays on it).
     else if (link?.tab && link.league) replaceWatchLink({ ...base, tab: next });
+    wantDraw.current = null;
     setTabState(next);
   };
   const pick = (next: WatchSettings): void => {
@@ -511,6 +513,8 @@ export default function WatchPage({ initialTab, onNavigate }: { initialTab: Watc
                 .then((result) => result.league.title || leagueId)
                 .catch(() => leagueId)
                 .then((title) => {
+                  // 読んでいる間にほかの大会・リーグへ移っていたら、その選択を上書きしない。
+                  if (shownTarget.current !== target.id) return;
                   store.updateSettings({ watch: { kind: 'league', id: leagueId, title } });
                   pushWatchLink({ league: leagueId, season: target.id });
                 });

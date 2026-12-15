@@ -157,3 +157,37 @@ test('主要大会から探して選んだ大会は、対戦表 (「試合」タ
   await expect(page.getByTestId('tournament-hub')).toBeVisible();
   await expect(page.getByRole('tab', { name: 'ライブ' })).toHaveAttribute('aria-selected', 'true');
 });
+
+test('同じ大会グループの部門へ: 移る前にほかの大会へ移ったら、遅れて届いた部門一覧でその選択を上書きしない', async ({ page }) => {
+  const LG = 'lg_Race_0001';
+  const inLeague = { ...doc, tournament: { ...doc.tournament, lgid: LG } };
+  await serveN01Canned(page, undefined, (operation, q) => {
+    if (operation === 'tournament/get' && q.get('tdid') === T) return inLeague;
+    if (operation === 'tournament/standings' && q.get('tdid') === T) return { result: -51 };
+    if (operation === 'match/list' && q.get('tdid') === T) return { result: 0, list: rows };
+    return null;
+  });
+  // 部門一覧 (league/tournament/list) の応答を、合図があるまで止める。
+  let release = (): void => undefined;
+  const held = new Promise<void>((resolve) => (release = resolve));
+  await page.route('**/api/v1/league/tournament/list**', async (route) => {
+    await held;
+    await route.fallback();
+  });
+  await page.goto('/#/watch?k=t_Tour_0001');
+  await expect(page.getByTestId('tournament-hub')).toContainText('Autumn Open');
+  await page.evaluate((id) => (window.location.hash = `#/watch?k=${id}`), T);
+  await page.getByTestId('hub-league').click();
+  // 部門一覧を読んでいる間に、前の大会へ戻る。
+  await page.goBack();
+  await expect(page.getByTestId('tournament-hub')).toContainText('Autumn Open');
+  release();
+  await page.waitForTimeout(500);
+  await expect(page).toHaveURL(/k=t_Tour_0001/u);
+  await expect(page).not.toHaveURL(/l=lg_Race_0001/u);
+  await expect(page.getByTestId('tournament-hub')).toContainText('Autumn Open');
+  // 移らずに待てば、その大会グループの部門へ移る。
+  await page.evaluate((id) => (window.location.hash = `#/watch?k=${id}`), T);
+  await page.getByTestId('hub-league').click();
+  await expect(page).toHaveURL(new RegExp(`l=${LG}`, 'u'));
+});

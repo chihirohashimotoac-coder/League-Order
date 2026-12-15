@@ -212,6 +212,19 @@ describe('対戦表 (トーナメント表)', () => {
     expect(screen.getByTestId('draw-view')).toBeTruthy();
     expect(screen.getByTestId('draw-skipped').textContent).toContain('一部');
   });
+
+  it('表示できない形式で記録された試合もない大会は、試合一覧ではなく n01 の大会ページへ案内する', async () => {
+    const { api } = serve(
+      () => ({ ...docOf({ t_table: [], t_result: [], dw_table: [['A', 'B']] }), url: 'https://n01darts.com/n01/tournament/?id=t_Draw_0001' }),
+      () => [],
+    );
+    render(<TournamentHub api={api} tdid={T} tab="results" onGame={() => undefined} />);
+    await flush();
+    const note = screen.getByTestId('draw-skipped').textContent ?? '';
+    expect(note).toContain('n01 の大会ページ');
+    expect(note).not.toContain('試合一覧');
+    expect(screen.getByRole('link', { name: 'n01 の大会ページを開く' })).toBeTruthy();
+  });
 });
 
 describe('対戦表の更新', () => {
@@ -241,6 +254,18 @@ describe('対戦表の更新', () => {
     await flush();
     expect(calls.filter((operation) => operation === 'tournament/get').length).toBeGreaterThan(reads);
     expect(card(/^Alice 対 Dave/)).toBeTruthy();
+    // 文書が更新できていないことは、試合一覧が読めても表示したまま (次の読み直しまで)。
+    expect(screen.getByTestId('tournament-hub').textContent).toContain('更新エラー');
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(HUB_LIVE_MS * 1.25);
+    });
+    expect(screen.getByTestId('tournament-hub').textContent).toContain('更新エラー');
+    doc = docOf({ t_table: [['A', 'B', 'C', 'D'], ['A', 'D'], ['']] });
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(HUB_DRAW_MS * 1.3);
+    });
+    await flush();
+    expect(screen.getByTestId('tournament-hub').textContent).not.toContain('更新エラー');
   });
 
   it('試合ページの下で隠れている間・一覧表示の間は、進行中に大会文書を読み直さない', async () => {

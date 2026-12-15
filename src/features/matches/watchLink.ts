@@ -208,6 +208,17 @@ export function takeRequestedWatchTab(): 'live' | 'results' | 'standings' | 'sta
   return tab;
 }
 
+/** ほかの画面 (ウェルカム画面) の一覧・検索で選んだ観戦対象: 対戦表があれば「試合」タブで開く。次の観戦画面が 1 回だけ読む。 */
+let requestedDraw: string | null = null;
+export function requestWatchDraw(id: string): void {
+  requestedDraw = id;
+}
+export function takeRequestedWatchDraw(): string | null {
+  const id = requestedDraw;
+  requestedDraw = null;
+  return id;
+}
+
 /**
  * 観戦のスタッツを開く。選んでいるリーグがあれば、そのリーグ (既定のシーズン) のスタッツを直接開く
  * (アドレスにタブも入るので、戻る・再読み込みでもスタッツのまま)。選んでいなければ観戦で対象を選ぶ画面に

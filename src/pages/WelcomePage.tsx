@@ -1,6 +1,6 @@
 import { LeaguePicker } from '../features/matches/ui/LeaguePicker';
 import { KNOWN_LEAGUES } from '../integrations/n01/leagueRegistry';
-import { replaceWatchLink, requestWatchTab } from '../features/matches/watchLink';
+import { replaceWatchLink, requestWatchDraw, requestWatchTab } from '../features/matches/watchLink';
 import type { WatchSettings } from '../domain/types';
 import { useState } from 'react';
 import type { DartsDiscipline, Player, Team } from '../domain/types';
@@ -100,7 +100,12 @@ export function WelcomePage({ onCreated, onWatchBack }: { onCreated?: (next: Fir
           <p className="start-note">
             n01 のリーグ・トーナメント・個別の試合をライブで観戦し、結果・順位・選手スタッツを見られます。チームに所属していなくても使えます。
           </p>
-          <LeaguePicker onPick={(target) => store.updateSettings({ watch: target })} />
+          <LeaguePicker
+            onPick={(target) => {
+              requestWatchDraw(target.id);
+              store.updateSettings({ watch: target });
+            }}
+          />
         </section>
 
         <h2 className="welcome-divider">チームを登録する</h2>

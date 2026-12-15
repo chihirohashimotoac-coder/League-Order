@@ -105,6 +105,17 @@ describe('parseDraw: 実在大会の対戦表', () => {
     expect(value.groups).toHaveLength(2);
   });
 
+  it('Nooit te laat: 3 位決定戦なし (t_setting.t3 = 0) の大会に残った t3_table は表示しない。本戦はそのまま', () => {
+    const value = draw('nooit-t3-off');
+    expect(value.thirds).toEqual([]);
+    expect(value.skipped).toEqual([]);
+    expect(value.brackets[0].rounds[0]).toHaveLength(8);
+    // 設定がない表 (ここでは同じ大会の t_setting を除いたもの) は、これまでどおり表示する。
+    const unset = fixture('nooit-t3-off');
+    delete unset.t_setting;
+    expect(parseDraw(unset).thirds).toHaveLength(1);
+  });
+
   it('開始前の表: 対戦だけで、勝者もスコアもない', () => {
     const [main] = draw('friday-pre-start').brackets;
     expect(main.rounds[0].every((match) => match.winner === null && match.score === null)).toBe(true);

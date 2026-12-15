@@ -168,9 +168,11 @@ export function TournamentHub({
     let alive = true;
     let timer: ReturnType<typeof setTimeout> | null = null;
     const controller = new AbortController();
-    // The document last shown (a failed re-read keeps it, never the older first read) and when it was read.
+    // The document last shown (a failed re-read keeps it, never the older first read), when it was last
+    // asked for, and why the last re-read failed (shown until one succeeds, even while the games are read).
     let latest: CompetitionDoc | null = null;
     let readAt = 0;
+    let docError: string | null = null;
     const load = async (): Promise<void> => {
       timer = null;
       let delay = HUB_LIVE_MS;
@@ -182,16 +184,22 @@ export function TournamentHub({
           // A game on and the draw on screen: read it again too (other matches move the bracket on), at most every 30 s.
           const inProgress = games.games.some((game) => !game.finished);
           const again = !inProgress || (drawShown.current && (latest ?? first).status !== FINISHED && Date.now() - readAt >= HUB_DRAW_MS);
-          const fresh = again ? await api.competitionNow(tdid, controller.signal).catch(() => null) : null;
+          if (again) readAt = Date.now();
+          const fresh = again
+            ? await api.competitionNow(tdid, controller.signal).catch((reason: unknown) => {
+                docError = describeN01Error(reason);
+                return null;
+              })
+            : null;
           if (!alive) return;
-          if (fresh) readAt = Date.now();
+          if (fresh) docError = null;
           const competition = fresh ?? latest ?? first;
           latest = competition;
           setDoc(competition);
           setRows(games.games);
           setCoverage({ truncated: games.truncated, unreadable: games.unreadable, unsure: games.unsure });
           setFetchedAt(Date.now());
-          setError(null);
+          setError(docError);
           const live = games.games.some((game) => !game.finished);
           if (!live && competition.status === FINISHED) return;
           delay = live ? HUB_LIVE_MS : HUB_IDLE_MS;
@@ -325,9 +333,9 @@ export function TournamentHub({
       ) : null}
       {tab === 'results' && doc.draw.skipped.length > 0 ? (
         <p className="muted small-text" data-testid="draw-skipped">
-          {drawAvailable
-            ? 'この大会の対戦表の一部 (ダブルイリミネーションなど) は表示に対応していません。その試合は「試合一覧」で見られます。'
-            : 'この大会の対戦表の形式 (ダブルイリミネーションなど) は表示に対応していないため、試合一覧で表示しています。'}
+          {drawAvailable ? 'この大会の対戦表の一部 (ダブルイリミネーションなど) は表示に対応していません。' : 'この大会の対戦表の形式 (ダブルイリミネーションなど) は表示に対応していません。'}
+          {/* 記録された試合がない大会では、一覧に結果は出ない: n01 の大会ページ (上のリンク) へ。 */}
+          {matches.length > 0 ? (drawAvailable ? 'その試合は「試合一覧」で見られます。' : '記録された試合を試合一覧で表示しています。') : doc.url ? '結果は上の「n01 の大会ページを開く」で確認できます。' : ''}
         </p>
       ) : null}
       {tab === 'results' && !showDraw ? (
