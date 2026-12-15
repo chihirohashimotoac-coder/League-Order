@@ -138,6 +138,14 @@ export default function WatchPage({ initialTab, onNavigate }: { initialTab: Watc
   const [fromBrowse, setFromBrowse] = useState<{ category: BrowseCategory; id: string; depth: number } | null>(null);
   const [team, setTeam] = useState<string | null>(null);
   const [statsView, setStatsView] = useState<StatsView>(STATS_VIEW);
+  // 一覧・検索から選んだ大会 (リーグ配下の大会を含む): 対戦表を表示できれば「試合」タブ (対戦表) で開く。
+  // リンクから開いたとき・通常のリーグは、これまでどおり。
+  const wantDraw = useRef<string | null>(null);
+  const onDraw = (id: string) => (available: boolean): void => {
+    if (wantDraw.current !== id) return;
+    wantDraw.current = null;
+    if (available && !gameMid) setTabState('results');
+  };
   const season = data.kind === 'ready' ? data.value.season : null;
   // A league's event that is not played as a league table (an open tournament kept under a
   // league, as JDO's are: brackets, round robins): shown with the tournament views.
@@ -210,6 +218,7 @@ export default function WatchPage({ initialTab, onNavigate }: { initialTab: Watc
     pushWatchLink({ browse: category });
   };
   const pickFromBrowse = (next: WatchSettings, category: BrowseCategory): void => {
+    wantDraw.current = next.id;
     store.updateSettings({ watch: next });
     if (next.kind === 'tournament') setHubTitle({ id: next.id, title: next.title });
     setNow(false);
@@ -233,6 +242,7 @@ export default function WatchPage({ initialTab, onNavigate }: { initialTab: Watc
     setTabState(next);
   };
   const pick = (next: WatchSettings): void => {
+    wantDraw.current = next.id;
     if (link) replaceWatchLink(null);
     store.updateSettings({ watch: next });
     setPicking(false);
@@ -493,6 +503,18 @@ export default function WatchPage({ initialTab, onNavigate }: { initialTab: Watc
             link={{ tournament: target.id }}
             onTitle={(title) => setHubTitle((held) => (held?.id === target.id && held.title === title ? held : { id: target.id, title }))}
             onMatches={(matches, labels) => setHubMatches({ matches, labels })}
+            onDraw={onDraw(target.id)}
+            onLeague={(leagueId) => {
+              // リーグ名は部門の一覧 (リーグ画面が読むものと同じ、1 回だけ) から。読めなければ ID。
+              void api
+                .seasons(leagueId)
+                .then((result) => result.league.title || leagueId)
+                .catch(() => leagueId)
+                .then((title) => {
+                  store.updateSettings({ watch: { kind: 'league', id: leagueId, title } });
+                  pushWatchLink({ league: leagueId, season: target.id });
+                });
+            }}
           />
         </div>
         <BrowseLinks onBrowse={openBrowse} onFollowed={openFollowed} />
@@ -530,6 +552,7 @@ export default function WatchPage({ initialTab, onNavigate }: { initialTab: Watc
             onGame={openGame}
             link={base}
             onMatches={(matches, labels) => setHubMatches({ matches, labels })}
+            onDraw={onDraw(target.id)}
           />
         ) : data.kind === 'ready' ? (
           <>

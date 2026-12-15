@@ -22,10 +22,11 @@ interface Hit {
 }
 
 /**
- * Organisations whose competitions are looked up by name on n01 each time (never a list baked
- * into the build: JDO keeps every open tournament as its own n01 league, new ones each season).
+ * 主要大会を探す語: 押すたびに n01 を名前で検索する (大会の一覧はアプリに持たない: JDO は
+ * オープン大会ごとに n01 のリーグを作り、毎シーズン新しくなる)。名前の一致だけで公式大会とは
+ * 判断しない。部門 (メンズ・レディース・ダブルス…) はリーグの中の大会として選べる。
  */
-const ORGANISATIONS = ['JDO'] as const;
+const MAJOR_EVENTS = ['JDO', 'ATDO', 'AKDO', 'D-TOUR', 'THE STEEL', 'JAPAN OPEN'] as const;
 
 const STATUS: Record<number, string> = { 10: '準備中', 20: '受付中', 25: '作成中', 30: '開催中', 40: '終了' };
 
@@ -120,21 +121,27 @@ export function LeaguePicker({
           </span>
         </div>
       ) : null}
-      <div className="chip-row" role="group" aria-label="団体から探す">
-        {ORGANISATIONS.map((name) => (
-          <button
-            key={name}
-            type="button"
-            className="chip"
-            disabled={state.kind === 'busy'}
-            onClick={() => {
-              setQuery(name);
-              void search(name);
-            }}
-          >
-            {name} の大会・リーグを探す
-          </button>
-        ))}
+      <div className="browse-entries" role="group" aria-labelledby="major-events-label" data-testid="major-events">
+        <span id="major-events-label" className="muted small-text">
+          主要大会を探す (名前で n01 を検索。大会グループを開くと部門を選べます)
+        </span>
+        <span className="chip-row">
+          {MAJOR_EVENTS.map((name) => (
+            <button
+              key={name}
+              type="button"
+              className="chip"
+              aria-label={`${name} の大会・リーグを探す`}
+              disabled={state.kind === 'busy'}
+              onClick={() => {
+                setQuery(name);
+                void search(name);
+              }}
+            >
+              {name}
+            </button>
+          ))}
+        </span>
       </div>
       <form
         className="row"
