@@ -354,6 +354,37 @@ describe('対戦表の更新', () => {
     expect(screen.queryByText('LIVE')).toBeNull();
   });
 
+  it('古い「終了」の文書で、読み直しが失敗している間は、進行中の試合を隠さず更新も止めない (読み直せたら終了を信じる)', async () => {
+    vi.useFakeTimers();
+    let reads = 0;
+    // 1 回目 (開いたときの文書) だけ終了。以降の読み直しは、失敗してから実際の状態 (開催中 → 終了) を返す。
+    const { api, calls } = serve(() => {
+      reads += 1;
+      if (reads === 1) return docOf({}, 40);
+      if (reads <= 3) return new Error('down');
+      return docOf({}, reads <= 5 ? 30 : 40);
+    });
+    render(<TournamentHub api={api} tdid={T} tab="live" onGame={() => undefined} />);
+    await flush();
+    expect(screen.getAllByTestId('competition-match').length).toBeGreaterThan(0);
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(HUB_LIVE_MS * 1.5);
+    });
+    expect(reads).toBeGreaterThanOrEqual(2);
+    expect(screen.getAllByTestId('competition-match').length).toBeGreaterThan(0);
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(HUB_IDLE_MS * 2.5);
+    });
+    // 開催中と確かめられた間は更新が続き、終了を確かめたら止まって、進行中として出さない。
+    expect(reads).toBeGreaterThanOrEqual(6);
+    expect(screen.queryAllByTestId('competition-match')).toHaveLength(0);
+    const settled = calls.length;
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(10 * 60_000);
+    });
+    expect(calls.length).toBe(settled);
+  });
+
   it('開催中の大会は、未終了の記録が続いている間は更新を続け、終了に変わったら止める', async () => {
     vi.useFakeTimers();
     let status = 30;

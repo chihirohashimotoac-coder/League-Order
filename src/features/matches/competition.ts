@@ -140,7 +140,7 @@ export interface StandingGroup {
 /**
  * `tournament/standings`, every kind (league divisions and round-robin groups).
  * リーグは p/w/d/l/diff/pts、総当たりグループは win/lose/leg_win/leg_lose (n01 の実データ、2026-12-15 確認)。
- * 総当たりは引分が無いので、試合数 = 勝 + 敗。順位は n01 の rank のまま (並べ替えない)。
+ * 順位は n01 の rank のまま (並べ替えない)。
  */
 export function parseAllStandings(raw: unknown): StandingGroup[] {
   if (!isRec(raw)) return [];
@@ -151,16 +151,16 @@ export function parseAllStandings(raw: unknown): StandingGroup[] {
     index: num(group.index) ?? 0,
     title: str(group.title) ?? '',
     rows: (Array.isArray(group.players) ? group.players : []).filter(isRec).map((row) => {
-      const [win, lose] = [num(row.win), num(row.lose)];
-      const won = num(row.w) ?? win;
-      const lost = num(row.l) ?? lose;
+      const won = num(row.w) ?? num(row.win);
+      const lost = num(row.l) ?? num(row.lose);
       const legWon = num(row.leg_win);
       const legLost = num(row.leg_lose);
       return {
         teamId: str(row.tpid) ?? '',
         name: str(row.name) ?? '',
         rank: num(row.rank) ?? 0,
-        played: num(row.p) ?? (win !== null && lose !== null ? win + lose : null),
+        // win + lose は試合数にならない場合がある (Leg 数が複数の引分あり設定の引分は勝敗に入らない) ので、公式の p だけ。
+        played: num(row.p),
         won,
         drawn: num(row.d),
         lost,

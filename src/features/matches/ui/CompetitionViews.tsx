@@ -129,6 +129,8 @@ export function TournamentHub({
   const [coverage, setCoverage] = useState<ListCoverageState>({ truncated: false, unreadable: 0 });
   const [standings, setStandings] = useState<StandingGroup[] | null>(null);
   const [error, setError] = useState<string | null>(null);
+  // 大会の終了を、今回読み直した文書で確かめたか (確かめるまでは、未終了の記録を進行中として出す)。
+  const [ended, setEnded] = useState(false);
   const [fetchedAt, setFetchedAt] = useState<number | null>(null);
   const [open, setOpen] = useState<string | null>(null);
   // What is searched and chosen is the hub's, not a tab's: it is still there after a visit to
@@ -169,6 +171,7 @@ export function TournamentHub({
     let alive = true;
     let timer: ReturnType<typeof setTimeout> | null = null;
     const controller = new AbortController();
+    setEnded(false);
     // The document last shown (a failed re-read keeps it, never the older first read), when it was last
     // asked for, and why the last re-read failed (shown until one succeeds, even while the games are read).
     let latest: CompetitionDoc | null = null;
@@ -209,8 +212,11 @@ export function TournamentHub({
           setFetchedAt(Date.now());
           setError(docError);
           const live = games.games.some((game) => !game.finished);
-          // 終了は、進行中の記録が無いか、今回読み直した文書で確認できたときだけ信じる。
-          if (competition.status === FINISHED && (!live || fresh)) return;
+          // 終了は、今回読み直した文書で確かめられたときだけ信じる (保存された文書や、読み直しの失敗では止めない)。
+          if (competition.status === FINISHED && fresh) {
+            setEnded(true);
+            return;
+          }
           delay = live ? HUB_LIVE_MS : HUB_IDLE_MS;
         } catch (reason) {
           if (!alive) return;
@@ -269,7 +275,7 @@ export function TournamentHub({
     .filter(([, list]) => list.length > 0);
   const visibleCount = visibleStages.reduce((sum, [, list]) => sum + list.length, 0);
   // 終了した大会に残った未終了の記録は、進行中として出さない。
-  const liveMatches = doc.status === FINISHED ? [] : matches.filter((match) => !match.finished);
+  const liveMatches = ended ? [] : matches.filter((match) => !match.finished);
   const opened = open ? matches.find((match) => match.key === open) ?? null : null;
   const titleOf = (match: CompetitionMatch): string => `${match.names[0]} vs ${match.names[1]}`;
   const openMatch = (match: CompetitionMatch): void => {
