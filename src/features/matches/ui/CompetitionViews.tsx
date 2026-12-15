@@ -195,7 +195,14 @@ export function TournamentHub({
           const again =
             (document.visibilityState as DocumentVisibilityState) !== 'hidden' &&
             (!inProgress || (latest ?? first).status === FINISHED || Date.now() - checkedAt >= HUB_IDLE_MS || (drawShown.current && Date.now() - readAt >= HUB_DRAW_MS));
-          if (again) readAt = checkedAt = Date.now();
+          if (again) {
+            readAt = checkedAt = Date.now();
+            // 文書の読み直しの応答を待つ間も、読めた試合一覧は先に出す (文書の応答が遅くても一覧を遅らせない)。
+            latest ??= first;
+            setDoc(latest);
+            setRows(games.games);
+            setCoverage({ truncated: games.truncated, unreadable: games.unreadable, unsure: games.unsure });
+          }
           const fresh = again
             ? await api.competitionNow(tdid, controller.signal).catch((reason: unknown) => {
                 docError = describeN01Error(reason);

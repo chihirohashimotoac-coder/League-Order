@@ -385,6 +385,25 @@ describe('対戦表の更新', () => {
     expect(calls.length).toBe(settled);
   });
 
+  it('大会文書の読み直しの応答が来なくても、読めた試合一覧は先に表示する', async () => {
+    vi.useFakeTimers();
+    let docReads = 0;
+    const opened = Date.now();
+    // 新しい試合は、60 秒ごとの大会状態の確認 (応答が来ない) に当たる更新から現れる。
+    const { api } = serve(
+      () => (++docReads === 1 ? docOf({}, 30) : new Promise(() => undefined)),
+      () => (Date.now() - opened >= HUB_IDLE_MS ? [...ROWS, row('m3', 't_0_F_E', 'F', 'E', [0, 0], false)] : ROWS),
+    );
+    render(<TournamentHub api={api} tdid={T} tab="live" onGame={() => undefined} />);
+    await flush();
+    const before = screen.getAllByTestId('competition-match').length;
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(HUB_IDLE_MS * 1.5);
+    });
+    expect(docReads).toBeGreaterThanOrEqual(2);
+    expect(screen.getAllByTestId('competition-match').length).toBe(before + 1);
+  });
+
   it('開催中の大会は、未終了の記録が続いている間は更新を続け、終了に変わったら止める', async () => {
     vi.useFakeTimers();
     let status = 30;
