@@ -97,12 +97,13 @@ export default function WatchPage({ initialTab, onNavigate }: { initialTab: Watc
   const [tournamentId, setTournamentId] = useState<string | null>(link?.season ?? null);
   // Another league: its own current season — unless a link names the season.
   const shownTarget = useRef(target?.id);
-  const mounted = useRef(true);
+  // 観戦の対象・アドレスが変わるたび (観戦を離れたときも) 数える: 部門一覧の遅れた応答が、その後の移動を上書きしないように。
+  const moves = useRef(0);
   useEffect(
     () => () => {
-      mounted.current = false;
+      moves.current += 1;
     },
-    [],
+    [target?.id, link],
   );
   useEffect(() => {
     if (shownTarget.current === target?.id) return;
@@ -516,14 +517,14 @@ export default function WatchPage({ initialTab, onNavigate }: { initialTab: Watc
             onDraw={onDraw(target.id)}
             onLeague={(leagueId) => {
               // リーグ名は部門の一覧 (リーグ画面が読むものと同じ、1 回だけ) から。読めなければ ID。
-              const from = window.location.href;
+              const at = moves.current;
               void api
                 .seasons(leagueId)
                 .then((result) => result.league.title || leagueId)
                 .catch(() => leagueId)
                 .then((title) => {
-                  // 読んでいる間に観戦を離れた・ほかの大会や試合へ移ったら、その選択を上書きしない。
-                  if (!mounted.current || window.location.href !== from || shownTarget.current !== target.id) return;
+                  // 読んでいる間に観戦を離れた・ほかの大会や試合へ移った (戻ってきた場合も) なら、上書きしない。
+                  if (moves.current !== at) return;
                   store.updateSettings({ watch: { kind: 'league', id: leagueId, title } });
                   pushWatchLink({ league: leagueId, season: target.id });
                 });

@@ -159,8 +159,9 @@ test('主要大会から探して選んだ大会は、対戦表 (「試合」タ
   await expect(page.getByRole('tab', { name: 'ライブ' })).toHaveAttribute('aria-selected', 'true');
 });
 
-test('同じ大会グループの部門へ: 移る前にほかの大会へ移ったら、遅れて届いた部門一覧でその選択を上書きしない', async ({ page }) => {
-  const LG = 'lg_Race_0001';
+/** 同じ大会グループの部門へ: 部門一覧 (league/tournament/list) の応答を `release` まで止め、大会 T を開いた状態から。 */
+const LG = 'lg_Race_0001';
+async function openHeld(page: Page): Promise<() => void> {
   const inLeague = { ...doc, tournament: { ...doc.tournament, lgid: LG } };
   await serveN01Canned(page, undefined, (operation, q) => {
     if (operation === 'tournament/get' && q.get('tdid') === T) return inLeague;
@@ -168,9 +169,8 @@ test('同じ大会グループの部門へ: 移る前にほかの大会へ移っ
     if (operation === 'match/list' && q.get('tdid') === T) return { result: 0, list: rows };
     return null;
   });
-  // 部門一覧 (league/tournament/list) の応答を、合図があるまで止める。
   let release = (): void => undefined;
-  let held = new Promise<void>((resolve) => (release = resolve));
+  const held = new Promise<void>((resolve) => (release = resolve));
   await page.route('**/api/v1/league/tournament/list**', async (route) => {
     await held;
     await route.fallback();
@@ -178,30 +178,54 @@ test('同じ大会グループの部門へ: 移る前にほかの大会へ移っ
   await page.goto('/#/watch?k=t_Tour_0001');
   await expect(page.getByTestId('tournament-hub')).toContainText('Autumn Open');
   await page.evaluate((id) => (window.location.hash = `#/watch?k=${id}`), T);
+  await expect(page.getByTestId('hub-league')).toBeVisible();
+  return release;
+}
+
+/** 遅れて届いた部門一覧が、その後の移動を上書きしていない (部門へ移っていない)。 */
+async function notMoved(page: Page): Promise<void> {
+  await page.waitForTimeout(500);
+  await expect(page).not.toHaveURL(/l=lg_Race_0001/u);
+}
+
+test('同じ大会グループの部門へ: 待てば部門へ移る', async ({ page }) => {
+  const release = await openHeld(page);
   await page.getByTestId('hub-league').click();
-  // 部門一覧を読んでいる間に、前の大会へ戻る。
+  release();
+  await expect(page).toHaveURL(new RegExp(`l=${LG}`, 'u'));
+});
+
+test('同じ大会グループの部門へ: 読んでいる間にほかの大会へ移ったら、遅れた応答で上書きしない', async ({ page }) => {
+  const release = await openHeld(page);
+  await page.getByTestId('hub-league').click();
   await page.goBack();
   await expect(page.getByTestId('tournament-hub')).toContainText('Autumn Open');
   release();
-  await page.waitForTimeout(500);
+  await notMoved(page);
   await expect(page).toHaveURL(/k=t_Tour_0001/u);
-  await expect(page).not.toHaveURL(/l=lg_Race_0001/u);
   await expect(page.getByTestId('tournament-hub')).toContainText('Autumn Open');
-  // 読んでいる間に観戦を離れた (ホームへ): 遅れて届いても観戦へ連れ戻さない。
-  held = new Promise<void>((resolve) => (release = resolve));
-  await page.evaluate((id) => (window.location.hash = `#/watch?k=${id}`), T);
+});
+
+test('同じ大会グループの部門へ: ほかの大会へ移って元の大会へ戻ってきても、遅れた応答では移らない', async ({ page }) => {
+  const release = await openHeld(page);
+  await page.getByTestId('hub-league').click();
+  await page.goBack();
+  await expect(page.getByTestId('tournament-hub')).toContainText('Autumn Open');
+  await page.goForward();
+  await expect(page).toHaveURL(new RegExp(`k=${T}`, 'u'));
+  release();
+  await notMoved(page);
+  await expect(page).toHaveURL(new RegExp(`k=${T}`, 'u'));
+});
+
+test('同じ大会グループの部門へ: 読んでいる間に観戦を離れたら (ホームへ)、観戦へ連れ戻さない', async ({ page }) => {
+  const release = await openHeld(page);
   await page.getByTestId('hub-league').click();
   await tab(page, 'ホーム').click();
   await expect(page.getByTestId('watch-page')).toHaveCount(0);
   release();
-  await page.waitForTimeout(500);
+  await notMoved(page);
   await expect(page.getByTestId('watch-page')).toHaveCount(0);
-  await expect(page).not.toHaveURL(/l=lg_Race_0001/u);
-  // 移らずに待てば、その大会グループの部門へ移る。
-  await tab(page, '観戦').click();
-  await page.evaluate((id) => (window.location.hash = `#/watch?k=${id}`), T);
-  await page.getByTestId('hub-league').click();
-  await expect(page).toHaveURL(new RegExp(`l=${LG}`, 'u'));
 });
 
 test('大会の ID・リンクを検索欄に直接入力したときは、リンクから開いたときと同じく最初のタブのまま', async ({ page }) => {
