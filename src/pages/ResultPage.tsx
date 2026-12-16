@@ -646,27 +646,37 @@ function CandidateGrid({
             <dl>
               {showPredictions && candidate.prediction ? (
                 <>
-                  <dt>推定勝率</dt>
-                  <dd>
-                    {formatProbability(candidate.prediction.win)}
-                    <span className="c-conf"> ({CONFIDENCE_LABELS[candidate.prediction.confidence]})</span>
-                  </dd>
-                  <dt>期待勝数</dt>
-                  <dd>{candidate.prediction.expectedGames.toFixed(1)}</dd>
+                  <div>
+                    <dt>推定勝率</dt>
+                    <dd>
+                      {formatProbability(candidate.prediction.win)}
+                      <span className="c-conf"> ({CONFIDENCE_LABELS[candidate.prediction.confidence]})</span>
+                    </dd>
+                  </div>
+                  <div>
+                    <dt>期待勝数</dt>
+                    <dd>{candidate.prediction.expectedGames.toFixed(1)}</dd>
+                  </div>
                 </>
               ) : null}
-              <dt>出場差</dt>
-              <dd>{candidate.metrics.appearanceSpread}</dd>
+              <div>
+                <dt>出場差</dt>
+                <dd>{candidate.metrics.appearanceSpread}</dd>
+              </div>
               {candidate.metrics.maxRoleConcentration !== undefined ? (
-                <>
+                <div>
                   <dt title="同じ役割 (Singles 等) を 1 人が担う最多回数">役割最多</dt>
                   <dd>{candidate.metrics.maxRoleConcentration}</dd>
-                </>
+                </div>
               ) : null}
-              <dt>連続</dt>
-              <dd>{candidate.metrics.maxConsecutive}</dd>
-              <dt>平均</dt>
-              <dd>{formatRating(candidate.metrics.averageRating)}</dd>
+              <div>
+                <dt>連続</dt>
+                <dd>{candidate.metrics.maxConsecutive}</dd>
+              </div>
+              <div>
+                <dt>平均</dt>
+                <dd>{formatRating(candidate.metrics.averageRating)}</dd>
+              </div>
             </dl>
             {candidate.meta.alternativeTo ? (
               <span className="c-note">{candidate.meta.alternativeTo}と同じ最適解のため次点</span>

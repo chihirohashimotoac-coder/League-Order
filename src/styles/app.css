@@ -2438,12 +2438,21 @@ input[type='range'] {
   color: var(--color-text-muted);
 }
 
+/* 1 行 = 1 組 (dt + dd)。列を揃える表にすると「最も長い項目名 + 最も長い値」の幅になり、
+   狭いカードからはみ出すため、行ごとに並べる。収まらない行は値だけ次の行の右端に回る。 */
 .candidate-tab dl {
   display: grid;
-  grid-template-columns: auto 1fr;
-  gap: 1px 6px;
+  gap: 1px;
   margin: 6px 0 0;
   font-size: 12px;
+}
+
+.candidate-tab dl > div {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  column-gap: 6px;
+  min-width: 0;
 }
 
 .candidate-tab dt {
@@ -2452,7 +2461,7 @@ input[type='range'] {
 }
 
 .candidate-tab dd {
-  margin: 0;
+  margin: 0 0 0 auto;
   text-align: right;
   font-weight: 800;
   font-variant-numeric: tabular-nums;
@@ -2485,12 +2494,11 @@ input[type='range'] {
   color: var(--color-accent-text);
 }
 
-/* スマホで候補カードが 3 枚並ぶとき: 数値 (「役割最多 1」「平均 Rt.10.2」) を少し小さくして、
-   カードの右端の枠に接しないようにする。 */
+/* スマホで候補カードが 3 枚並ぶとき: 項目名と値 (「役割最多 1」「平均 Rt.10.2」) の間を詰めて、
+   1 行に収まりやすくする。 */
 @media (max-width: 419px) {
-  .candidate-tab dl {
-    font-size: 12px;
-    gap: 1px 3px;
+  .candidate-tab dl > div {
+    column-gap: 3px;
   }
 }
 
@@ -2511,9 +2519,8 @@ input[type='range'] {
     padding-inline: 6px;
   }
 
-  .candidate-tab dl {
-    font-size: 12px;
-    gap: 1px 3px;
+  .candidate-tab dl > div {
+    column-gap: 3px;
   }
 }
 
