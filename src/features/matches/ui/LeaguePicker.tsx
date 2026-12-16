@@ -25,8 +25,9 @@ interface Hit {
  * 主要大会を探す語: 押すたびに n01 を名前で検索する (大会の一覧はアプリに持たない: JDO は
  * オープン大会ごとに n01 のリーグを作り、毎シーズン新しくなる)。名前の一致だけで公式大会とは
  * 判断しない。部門 (メンズ・レディース・ダブルス…) はリーグの中の大会として選べる。
+ * ATDO・AKDO は JDO に内包されるため、独立した検索の入口は出さない (通常の検索では引き続き探せる)。
  */
-const MAJOR_EVENTS = ['JDO', 'ATDO', 'AKDO', 'D-TOUR', 'THE STEEL', 'JAPAN OPEN'] as const;
+const MAJOR_EVENTS = ['JDO', 'D-TOUR', 'THE STEEL', 'JAPAN OPEN'] as const;
 
 const STATUS: Record<number, string> = { 10: '準備中', 20: '受付中', 25: '作成中', 30: '開催中', 40: '終了' };
 

@@ -30,6 +30,17 @@ export interface ChangelogEntry {
  */
 export const CHANGELOG: ChangelogEntry[] = [
   {
+    id: 'pr-80',
+    prs: [80],
+    version: '1.16.2',
+    date: '2026-12-16',
+    title: '主要大会の検索メニューを整理',
+    items: [
+      '主要大会の検索メニューから重複する ATDO・AKDO のボタンを削除しました。これらの大会は引き続き JDO や通常検索から探せます',
+      '残る JDO・D-TOUR・THE STEEL・JAPAN OPEN の検索と、観戦・大会データの表示は、これまでと変わりません',
+    ],
+  },
+  {
     id: 'pr-79',
     prs: [79],
     version: '1.16.1',
