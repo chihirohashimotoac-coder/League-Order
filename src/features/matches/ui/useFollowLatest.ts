@@ -76,12 +76,16 @@ export function useFollowLatest<T extends HTMLElement>(options: {
     setFollowingState(true);
   }
 
+  // Where the box was last seen (its own scroll events and its own moves): what "up" is measured from.
+  const lastTop = useRef(0);
+
   const toLatest = useCallback(() => {
     const element = ref.current;
     if (!element) return;
     // `instant` also cancels a scroll animation still running in the box (a keyboard Home/End).
     if (typeof element.scrollTo === 'function') element.scrollTo({ top: element.scrollHeight, behavior: 'instant' });
     else element.scrollTop = element.scrollHeight;
+    lastTop.current = element.scrollTop;
   }, []);
 
   // Each update (and the first render, and a new game): to the newest row while following.
@@ -101,8 +105,7 @@ export function useFollowLatest<T extends HTMLElement>(options: {
     if (!enabled || !element) return;
     const sizeOf = (): string => `${element.clientWidth}x${element.clientHeight}`;
     let size = sizeOf();
-    let lastTop = element.scrollTop;
-    let lastHeight = element.scrollHeight;
+    lastTop.current = element.scrollTop;
     // Set by a resize of the window until the end of the next frame (resize events run before
     // scroll events in a frame; one more frame of margin for a scroll event dispatched late).
     let windowResized = false;
@@ -120,10 +123,11 @@ export function useFollowLatest<T extends HTMLElement>(options: {
       const now = sizeOf();
       const resized = now !== size || windowResized;
       size = now;
-      // Up by the viewer: not the browser pulling the position in after rows were removed (undo).
-      const up = element.scrollTop < lastTop && element.scrollHeight >= lastHeight;
-      lastTop = element.scrollTop;
-      lastHeight = element.scrollHeight;
+      // Up by the viewer: above where the box was, that place pulled in to the new end when rows
+      // were removed (an undo moves the position, the viewer does not). 1 px for fractional
+      // positions against the whole-pixel scrollHeight.
+      const up = element.scrollTop < Math.min(lastTop.current, element.scrollHeight - element.clientHeight) - 1;
+      lastTop.current = element.scrollTop;
       if (resized && followingRef.current) {
         toLatest();
         return;

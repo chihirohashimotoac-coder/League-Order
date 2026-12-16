@@ -204,6 +204,41 @@ describe('useFollowLatest', () => {
     expect(gap()).toBe(0);
   });
 
+  it('a finger moving up right after the box moved itself to a new row stops following', () => {
+    const { rerender, getByTestId } = render(<Sheet update="visits:24" />);
+    const box = getByTestId('box');
+    expect(layout.scrollTop).toBe(371);
+    // A new row: the box moves itself to 414 before its scroll event is seen…
+    layout.scrollHeight = 832;
+    rerender(<Sheet update="visits:25" />);
+    expect(layout.scrollTop).toBe(414);
+    // …and the finger is already 5 px up when the event comes (still above 371).
+    act(() => {
+      box.scrollTop = 409;
+      box.dispatchEvent(new Event('scroll'));
+    });
+    expect(box.getAttribute('data-following')).toBe('false');
+    rerender(<Sheet update="visits:25*" />);
+    expect(layout.scrollTop).toBe(409);
+  });
+
+  it('an undo and a move up seen in the same scroll event: still the viewer moving up', () => {
+    const { getByTestId } = render(<Sheet update="visits:24" />);
+    const box = getByTestId('box');
+    act(() => {
+      box.scrollTop = 330;
+      box.dispatchEvent(new Event('scroll'));
+    });
+    expect(box.getAttribute('data-following')).toBe('false');
+    // The content is 43 px shorter (the end is now 328) and the viewer is at 323, above it.
+    layout.scrollHeight = 746;
+    act(() => {
+      box.scrollTop = 323;
+      box.dispatchEvent(new Event('scroll'));
+    });
+    expect(box.getAttribute('data-following')).toBe('false');
+  });
+
   it('keys and wheel that do not scroll up, and a box at its start, keep following', () => {
     const { box, following } = mount();
     for (const event of [
