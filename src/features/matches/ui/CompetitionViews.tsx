@@ -129,6 +129,8 @@ export function TournamentHub({
   const [coverage, setCoverage] = useState<ListCoverageState>({ truncated: false, unreadable: 0 });
   const [standings, setStandings] = useState<StandingGroup[] | null>(null);
   const [error, setError] = useState<string | null>(null);
+  // 大会の終了を、今回読み直した文書で確かめたか (確かめるまでは、未終了の記録を進行中として出す)。
+  const [ended, setEnded] = useState(false);
   const [fetchedAt, setFetchedAt] = useState<number | null>(null);
   const [open, setOpen] = useState<string | null>(null);
   // What is searched and chosen is the hub's, not a tab's: it is still there after a visit to
@@ -163,15 +165,19 @@ export function TournamentHub({
   // The document once; the games now, then every 10 s while a game is in progress, every 60 s
   // while the event runs with nothing on (before the first game, between rounds) — a game that
   // starts later appears without a manual refresh — and not at all once the event is finished
-  // with nothing in progress. Hidden: no request; visible again: read at once.
+  // with nothing in progress — or, whatever the game records say, once a fresh read of the document shows
+  // it finished (a record left unfinished must not keep it polling). Hidden: no request; visible again: read at once.
   useEffect(() => {
     let alive = true;
     let timer: ReturnType<typeof setTimeout> | null = null;
     const controller = new AbortController();
+    setEnded(false);
     // The document last shown (a failed re-read keeps it, never the older first read), when it was last
     // asked for, and why the last re-read failed (shown until one succeeds, even while the games are read).
     let latest: CompetitionDoc | null = null;
     let readAt = 0;
+    // 進行中の記録が残っている間の、大会の状態の確認 (終了の検出) の最終時刻。開いた時点の読み込みを 1 回目とする。
+    let checkedAt = Date.now();
     let docError: string | null = null;
     const load = async (): Promise<void> => {
       timer = null;
@@ -182,10 +188,21 @@ export function TournamentHub({
           if (!alive) return;
           // Nothing in progress: read the status again (the event may have finished since the page opened).
           // A game on and the draw on screen: read it again too (other matches move the bracket on), at most every 30 s.
+          // A game on without the draw: the status alone, at most every 60 s — a record left unfinished must not hide the event's end.
+          // The document says finished but a game is still on: read it fresh once before trusting it (it is memoised per visit).
           const inProgress = games.games.some((game) => !game.finished);
           // 試合一覧を読んでいる間に非表示になったら、新しい読み直しは始めない (await の後で読み直すので型を広げる)。
-          const again = (document.visibilityState as DocumentVisibilityState) !== 'hidden' && (!inProgress || (drawShown.current && (latest ?? first).status !== FINISHED && Date.now() - readAt >= HUB_DRAW_MS));
-          if (again) readAt = Date.now();
+          const again =
+            (document.visibilityState as DocumentVisibilityState) !== 'hidden' &&
+            (!inProgress || (latest ?? first).status === FINISHED || Date.now() - checkedAt >= HUB_IDLE_MS || (drawShown.current && Date.now() - readAt >= HUB_DRAW_MS));
+          if (again) {
+            readAt = checkedAt = Date.now();
+            // 文書の読み直しの応答を待つ間も、読めた試合一覧は先に出す (文書の応答が遅くても一覧を遅らせない)。
+            latest ??= first;
+            setDoc(latest);
+            setRows(games.games);
+            setCoverage({ truncated: games.truncated, unreadable: games.unreadable, unsure: games.unsure });
+          }
           const fresh = again
             ? await api.competitionNow(tdid, controller.signal).catch((reason: unknown) => {
                 docError = describeN01Error(reason);
@@ -202,7 +219,11 @@ export function TournamentHub({
           setFetchedAt(Date.now());
           setError(docError);
           const live = games.games.some((game) => !game.finished);
-          if (!live && competition.status === FINISHED) return;
+          // 終了は、今回読み直した文書で確かめられたときだけ信じる (保存された文書や、読み直しの失敗では止めない)。
+          if (competition.status === FINISHED && fresh) {
+            setEnded(true);
+            return;
+          }
           delay = live ? HUB_LIVE_MS : HUB_IDLE_MS;
         } catch (reason) {
           if (!alive) return;
@@ -260,7 +281,8 @@ export function TournamentHub({
     .map(([label, list]) => [label, [...list].reverse().filter((match) => matchesQuery(matchNames(match), matchQuery))] as const)
     .filter(([, list]) => list.length > 0);
   const visibleCount = visibleStages.reduce((sum, [, list]) => sum + list.length, 0);
-  const liveMatches = matches.filter((match) => !match.finished);
+  // 終了した大会に残った未終了の記録は、進行中として出さない。
+  const liveMatches = ended ? [] : matches.filter((match) => !match.finished);
   const opened = open ? matches.find((match) => match.key === open) ?? null : null;
   const titleOf = (match: CompetitionMatch): string => `${match.names[0]} vs ${match.names[1]}`;
   const openMatch = (match: CompetitionMatch): void => {
@@ -410,9 +432,9 @@ export function TournamentHub({
                       <tr key={row.teamId}>
                         <td>{row.rank > 0 ? row.rank : '—'}</td>
                         <th scope="row">{row.name}</th>
-                        <td>{row.played}</td>
-                        <td>{row.won}</td>
-                        <td>{row.lost}</td>
+                        <td>{row.played ?? '—'}</td>
+                        <td>{row.won ?? '—'}</td>
+                        <td>{row.lost ?? '—'}</td>
                         <td>{row.diff ?? '—'}</td>
                         <td>{row.points ?? '—'}</td>
                       </tr>

@@ -482,7 +482,6 @@ export default function WatchPage({ initialTab, onNavigate }: { initialTab: Watc
           id={`watch-tab-${key}`}
           aria-controls="watch-panel"
           aria-selected={tab === key}
-          aria-pressed={tab === key}
           tabIndex={tab === key ? 0 : -1}
           onClick={() => setTab(key)}
         >

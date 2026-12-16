@@ -58,12 +58,12 @@ async function open(page: Page, theme?: string): Promise<void> {
   await expect(page.getByTestId('draw-view')).toBeVisible();
 }
 
-/** WCAG 2.1 AA。観戦タブの既知の指摘 (aria-pressed、themes.spec.ts と同じ・今回の範囲外) だけを除く。 */
+/** WCAG 2.1 AA。 */
 async function expectNoAxeViolations(page: Page, info: TestInfo): Promise<void> {
   await waitForRest(page);
   const results = await new AxeBuilder({ page }).withTags(['wcag2a', 'wcag2aa', 'wcag21a', 'wcag21aa']).analyze();
   const violations = results.violations
-    .map((violation) => ({ id: violation.id, nodes: violation.nodes.filter((node) => !(violation.id === 'aria-allowed-attr' && /^#watch-tab-/u.test(node.target.join(' ')))).map((node) => `${node.target.join(' ')} — ${node.failureSummary ?? ''}`) }))
+    .map((violation) => ({ id: violation.id, nodes: violation.nodes.map((node) => `${node.target.join(' ')} — ${node.failureSummary ?? ''}`) }))
     .filter((violation) => violation.nodes.length > 0);
   if (violations.length > 0) await info.attach('axe-violations.json', { body: JSON.stringify(results.violations, null, 2), contentType: 'application/json' });
   expect(violations).toEqual([]);
