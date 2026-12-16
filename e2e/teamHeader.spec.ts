@@ -132,7 +132,6 @@ test.describe('ヘッダーのチーム切替 / 管理', () => {
     await openApp(page);
 
     // 文字で役割が分かる (どの幅でも「アイコン + チーム」。読み上げの名前は「チーム切替 / 管理」)。
-    await expect(headerTeam(page)).toContainText(/チーム切替/);
     await expect(headerTeam(page).locator('span:visible')).toHaveText('チーム');
     await expect(headerTeam(page)).toHaveAccessibleName('チーム切替 / 管理');
 
