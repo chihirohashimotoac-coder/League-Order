@@ -167,6 +167,43 @@ describe('useFollowLatest', () => {
     }
   });
 
+  it('a finger starting to drag up stops following even within a row of the end; back down follows again', () => {
+    const { rerender, getByTestId } = render(<Sheet update="visits:24" />);
+    const box = getByTestId('box');
+    const scroll = (top: number): void =>
+      act(() => {
+        box.scrollTop = top;
+        box.dispatchEvent(new Event('scroll'));
+      });
+    scroll(366); // 5 px up, no key or wheel (touch)
+    expect(box.getAttribute('data-following')).toBe('false');
+    rerender(<Sheet update="visits:25" />);
+    expect(layout.scrollTop).toBe(366);
+    scroll(369); // down, within a row of the end
+    expect(box.getAttribute('data-following')).toBe('true');
+  });
+
+  it('rows removed by an undo pulling the position in to the end are not the viewer scrolling up: following again', () => {
+    const { rerender, getByTestId } = render(<Sheet update="visits:24" />);
+    const box = getByTestId('box');
+    act(() => {
+      box.scrollTop = 330; // reading, 41 px above the end
+      box.dispatchEvent(new Event('scroll'));
+    });
+    expect(box.getAttribute('data-following')).toBe('false');
+    // The last row is removed: the content is 43 px shorter and the browser clamps the position.
+    layout.scrollHeight = 746;
+    act(() => {
+      box.scrollTop = 330;
+      box.dispatchEvent(new Event('scroll'));
+    });
+    expect(layout.scrollTop).toBe(328);
+    expect(box.getAttribute('data-following')).toBe('true');
+    layout.scrollHeight = 789;
+    rerender(<Sheet update="visits:23+" />);
+    expect(gap()).toBe(0);
+  });
+
   it('keys and wheel that do not scroll up, and a box at its start, keep following', () => {
     const { box, following } = mount();
     for (const event of [

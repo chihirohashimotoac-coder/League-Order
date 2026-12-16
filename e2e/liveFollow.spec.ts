@@ -87,6 +87,16 @@ const gap = (box: Locator): Promise<number> => box.evaluate((el) => el.scrollHei
 const top = (box: Locator): Promise<number> => box.evaluate((el) => el.scrollTop);
 const pageTop = (page: Page): Promise<number> => page.evaluate(() => document.scrollingElement!.scrollTop);
 const following = (box: Locator): Promise<string | null> => box.getAttribute('data-following');
+/** Waits until the box's own smooth scroll has stopped (the same position 150 ms apart). */
+async function settled(page: Page, box: Locator): Promise<void> {
+  await expect
+    .poll(async () => {
+      const before = await top(box);
+      await page.waitForTimeout(150);
+      return (await top(box)) - before;
+    })
+    .toBe(0);
+}
 /** Visits drawn in the box (Scored cells holding a number). */
 const drawn = (box: Locator): Promise<number> => box.evaluate((el) => [...el.querySelectorAll('tbody tr:not(.start) td.sc')].filter((td) => /^\d+$/u.test(td.textContent ?? '')).length);
 
@@ -148,6 +158,7 @@ test.describe('U02: the live score sheet follows the newest visit', () => {
     // Reading earlier rounds: following stops, the position is kept through two more updates.
     await readHistory(page, box, isMobile);
     await expect.poll(() => following(box)).toBe('false');
+    await settled(page, box); // the wheel stops following as it turns: read the position once it stopped
     const reading = await top(box);
     expect(await gap(box)).toBeGreaterThan(40);
     await expect(page.getByTestId('follow-latest')).toBeVisible();
@@ -257,6 +268,9 @@ test.describe('U02: the live score sheet follows the newest visit', () => {
       }) as typeof el.scrollTo;
     });
     const moves = (): Promise<number> => page.evaluate(() => (window as unknown as { sheetMoves: number }).sheetMoves);
+    // Count from two frames on: a first size notice of the box still due is not a re-read.
+    await page.evaluate(() => new Promise<void>((resolve) => requestAnimationFrame(() => requestAnimationFrame(() => resolve()))));
+    await page.evaluate(() => ((window as unknown as { sheetMoves: number }).sheetMoves = 0));
     const reads = (): number => log.filter((entry) => entry.startsWith('match/live')).length;
 
     // Two more reads with the same visits: the sheet is not touched.

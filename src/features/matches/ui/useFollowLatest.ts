@@ -7,8 +7,10 @@ import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react
  * - **Following** is decided from where the viewer is, never from what changed: at (or within
  *   about one row of) the bottom of the box, the sheet follows; scrolled further up to read the
  *   history, it does not. The box only scrolls when someone scrolls it, so new rows growing the
- *   content below never read as "the viewer scrolled up". A key or wheel that scrolls up stops
- *   following as it is pressed, before the box has moved, and moving up never starts following.
+ *   content below never read as "the viewer scrolled up". Scrolling up by hand stops following at
+ *   once (a key or wheel as it is pressed, before the box has moved), and back down to within
+ *   about a row of the bottom it follows again. Rows removed (an undo) pulling the position in
+ *   are not the viewer scrolling up.
  * - On every update while following (a new visit, a changed cell in the same row, a corrected or
  *   removed visit), the box is set to its newest row before the browser paints, with no
  *   animation — nothing to pile up, nothing to tone down for reduced motion.
@@ -100,6 +102,7 @@ export function useFollowLatest<T extends HTMLElement>(options: {
     const sizeOf = (): string => `${element.clientWidth}x${element.clientHeight}`;
     let size = sizeOf();
     let lastTop = element.scrollTop;
+    let lastHeight = element.scrollHeight;
     // Set by a resize of the window until the end of the next frame (resize events run before
     // scroll events in a frame; one more frame of margin for a scroll event dispatched late).
     let windowResized = false;
@@ -117,15 +120,21 @@ export function useFollowLatest<T extends HTMLElement>(options: {
       const now = sizeOf();
       const resized = now !== size || windowResized;
       size = now;
-      const up = element.scrollTop < lastTop;
+      // Up by the viewer: not the browser pulling the position in after rows were removed (undo).
+      const up = element.scrollTop < lastTop && element.scrollHeight >= lastHeight;
       lastTop = element.scrollTop;
+      lastHeight = element.scrollHeight;
       if (resized && followingRef.current) {
         toLatest();
         return;
       }
-      // Moving up never starts following: a smooth Home/PageUp/wheel passes within a row of the
-      // end in its first frames, and following again there let an update pull the box back down.
-      if (up && !resized && !followingRef.current) return;
+      // Moving up stops following at once, even within a row of the end (the first frames of a
+      // smooth Home/wheel, a finger starting to drag): an update arriving then would pull the box
+      // back down. Moving down to within a row of the end follows again.
+      if (up && !resized) {
+        setFollowing(false);
+        return;
+      }
       setFollowing(atBottom(element));
     };
     // Scrolling up by key or wheel stops following at once, before the box has moved: an update
