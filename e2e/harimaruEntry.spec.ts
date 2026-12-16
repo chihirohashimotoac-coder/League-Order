@@ -234,8 +234,9 @@ test('PC 1280・1920: ナビから本文へ渡れるとき (本文の行がナ�
       await page.reload();
       await expect(page.getByRole('heading', { name: 'サンプルチーム', level: 1 })).toBeVisible();
     }
-    // 本文の横長の行を、ナビの上辺から跳び上がれる高さ (jumpMaxRise 48px 以内) に置く。これでナビは「本文へ渡れる固定の足場」
-    // になり、PC の登場の順位 (左右から本文 → 左右から本文へ渡れる固定の足場 → 上端から本文 → ほかの固定の足場) の 2 番目が選ばれる。
+    // 本文の横長の行を、ナビの上辺から跳び上がれる高さ (jumpMaxRise 48px 以内) に置き、ナビを「本文へ渡れる固定の足場」にする
+    // (PC の登場の順位: 左右から本文 → 左右から本文へ渡れる固定の足場 → 上端から本文 → ほかの固定の足場)。ここで確かめるのは
+    // 左右からナビへ入ること・ナビの上の歩行・スクロール中の接地・ナビの操作で、2 番目と 4 番目のどちらで入ったかは区別しない。
     expect(await scrollRowAboveNav(page), `${size.width}: ナビのすぐ上に置ける本文の行`).toBe(true);
     await page.waitForTimeout(1_500);
     const trail = await record(page);
