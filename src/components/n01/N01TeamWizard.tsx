@@ -225,7 +225,7 @@ export function N01TeamWizard({
           <p className="small-text wizard-intro" data-testid="wizard-intro">
             {linkTeam
               ? `既存のチーム「${linkTeam.name}」に n01 League のチームを接続します。新しいチームは作られず、Rating・適性・履歴はそのまま残ります。`
-              : 'n01 League のチームから新しいチームを作成します。今あるチームに接続する場合は、ホームの「切替 / 管理」→ チームの「編集」→「n01と接続」から行います。'}
+              : 'n01 League のチームから新しいチームを作成します。今あるチームに接続する場合は、ホームの「切替・管理」→ チームの「編集」→「n01と接続」から行います。'}
           </p>
           <LeagueStep onChoose={chooseLeague} onManual={onManual} />
         </>
@@ -515,7 +515,7 @@ function TeamList({ choices, onChoose }: { choices: TeamChoice[]; onChoose: (cho
     <>
       {[...groups.entries()].map(([division, list]) => (
         <div key={division} className="team-group">
-          <p className="kicker">{division === '—' ? 'ディビジョンなし' : `${division} DIVISION`}</p>
+          <p className="kicker">{division === '—' ? 'ディビジョンなし' : divisionLabel(division)}</p>
           <ul className="choice-list">
             {list.map((choice) => (
               <li key={`${choice.identity.kind}:${choice.identity.value}`}>

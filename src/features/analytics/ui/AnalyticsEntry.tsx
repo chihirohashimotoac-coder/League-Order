@@ -18,7 +18,7 @@ class Boundary extends Component<{ children: ReactNode }, { failed: boolean }> {
   override render(): ReactNode {
     if (this.state.failed) {
       return (
-        <EmptyState kicker="ANALYTICS" title="分析画面を表示できませんでした" icon="alert">
+        <EmptyState title="分析画面を表示できませんでした" icon="alert">
           <p className="small-text">他の機能には影響しません。ホームに戻って、もう一度お試しください。</p>
         </EmptyState>
       );

@@ -313,6 +313,8 @@ function Inner({ initialMid, requestedMid, factory, onBack, onShown, knownMids, 
   const showSetList = scid !== null && view.sets.length > 0;
   const backToLive = chosen != null && latest !== null && chosen !== latest.mid;
   const liveOn = following && live !== null && !live.gameEnded;
+  // 再試行中の案内はスコアボードに出ないので、そのときは上の行に見えるまま残す。
+  const statusInSheet = liveOn && status.kind !== 'retrying';
   // The match's two sides (teams, or the players of a single game) and its score: sets won for a
   // set-format match, legs for a single game.
   const teams: [string, string] = scid ? [live?.sides[0].name ?? row.sides[0].name, live?.sides[1].name ?? row.sides[1].name] : names;
@@ -330,8 +332,9 @@ function Inner({ initialMid, requestedMid, factory, onBack, onShown, knownMids, 
         note={
           <>
             <span data-testid="set-page-title">{scid ? view.matchTitle : (live?.title ?? row.title)}</span>
-            {' ・ '}
-            <span className={`live-status ${status.kind}`} role="status" data-testid="set-page-status">
+            {statusInSheet ? null : ' ・ '}
+            {/* ライブのスコアボードが同じ状態と更新時刻を出している間は、ここは読み上げ用にだけ残す (見た目の重複をなくす)。 */}
+            <span className={`live-status ${status.kind}${statusInSheet ? ' visually-hidden' : ''}`} role="status" data-testid="set-page-status">
               {statusLine.text}
               {updated ? ` ・ n01 更新 ${updated}` : ''}
               {status.kind === 'retrying' ? ` ・ ${status.message}` : ''}

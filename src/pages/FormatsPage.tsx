@@ -100,7 +100,7 @@ export function FormatsPage({ initialEditId = null }: { initialEditId?: string |
     <>
       <Card flush>
         {store.teamFormats.length === 0 ? (
-          <EmptyState kicker="NO FORMATS" title="フォーマットがありません" icon="format">
+          <EmptyState title="フォーマットがありません" icon="format">
             下のボタンから作成してください。
           </EmptyState>
         ) : (

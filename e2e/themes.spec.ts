@@ -78,16 +78,6 @@ for (const theme of THEMES) {
   });
 }
 
-/*
- * 観戦の画面には、テーマと関係なく既定のテーマでも出る既存の ARIA の指摘が 1 つある
- * (スコア表の読み込み中の印 .ns-dot の aria-label)。マークアップの問題で、
- * このテーマの変更の範囲外 (PR に報告済み)。ここでは色のコントラストを含むその他の規則を確かめる。
- */
-/** 既知の指摘: 規則と、その指摘を受けている要素 (axe の target) の組だけを除く。 */
-const KNOWN_WATCH_ARIA: { id: string; target: RegExp }[] = [
-  { id: 'aria-prohibited-attr', target: /\.ns-dot$/u },
-];
-
 async function auditWatch(page: Page, info: TestInfo, label: string): Promise<void> {
   await noSidewaysScroll(page, label);
   await waitForRest(page);
@@ -95,9 +85,7 @@ async function auditWatch(page: Page, info: TestInfo, label: string): Promise<vo
   const violations = results.violations
     .map((violation) => ({
       id: violation.id,
-      nodes: violation.nodes
-        .filter((node) => !KNOWN_WATCH_ARIA.some((known) => known.id === violation.id && known.target.test(node.target.join(' '))))
-        .map((node) => `${node.target.join(' ')} — ${node.failureSummary ?? ''}`),
+      nodes: violation.nodes.map((node) => `${node.target.join(' ')} — ${node.failureSummary ?? ''}`),
     }))
     .filter((violation) => violation.nodes.length > 0);
   if (violations.length > 0) await info.attach(`axe-${label}.json`, { body: JSON.stringify(results.violations, null, 2), contentType: 'application/json' });
@@ -142,7 +130,7 @@ for (const theme of THEMES) {
     await audit(page, info, 'MENU');
     await page.keyboard.press('Escape');
 
-    await page.getByRole('button', { name: '切替 / 管理', exact: true }).click();
+    await page.getByRole('button', { name: '切替・管理', exact: true }).click();
     await audit(page, info, 'TEAM MANAGER');
     await page.keyboard.press('Escape');
 

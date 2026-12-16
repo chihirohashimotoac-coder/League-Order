@@ -1,4 +1,4 @@
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import type { OrderLifecycleState, Player, SavedOrder, Team } from '../domain/types';
 import { totalSlots } from '../domain/games/format';
 import { useAppStore } from '../state/appStore';
@@ -6,6 +6,7 @@ import {
   Card,
   ConfirmDialog,
   STATE_META,
+  SectionHeader,
   Sheet,
   StatusBadge,
 } from '../components/ui';
@@ -25,7 +26,7 @@ import { applyHistoryStrength } from '../domain/n01/historyStrength';
 import { formatPpr } from '../domain/players/strength';
 import { formatRating, onRadioGroupKeyDown, rovingTabIndex } from '../components/ui';
 import { Carousel } from '../components/Carousel';
-import { BarChart, KineticText, RingGauge, RollingNumber, StackedBar, type BarDatum } from '../components/motion';
+import { BarChart, RingGauge, RollingNumber, StackedBar, type BarDatum } from '../components/motion';
 
 /** What HOME needs to know about the order currently open in this session. */
 export interface WorkingOrderSummary {
@@ -36,13 +37,15 @@ export interface WorkingOrderSummary {
   saved: boolean;
 }
 
+/** HOME の「次の試合」の見出しの動き (オキ・ライン) は、アプリを開いて最初に HOME を出したときだけ流す。 */
+let signaturePlayed = false;
+
 /**
- * HOME — the face of the app.
+ * HOME — the face of the app (match sheet).
  *
- * The captain's order first — the next match (n01 teams) or the new order, with the one
- * button that opens ORDER SETUP — then the things the app is used for besides (watching:
- * ライブ, 日程・結果・順位; analysis), then the active team as a scoreboard and the rest in
- * decreasing weight: members and formats as tiles, pairs / history / settings as rows.
+ * Read top to bottom: the next match (n01 teams) or the new order, with the one button that
+ * opens ORDER SETUP; watching and analysis as rows; the active team and its figures; how the
+ * orders stand. Members, formats and the rest follow as tiles and rows.
  */
 export function HomePage({
   onNavigate,
@@ -72,6 +75,14 @@ export function HomePage({
   const [showChangelog, setShowChangelog] = useState(false);
   const [showStrength, setShowStrength] = useState(false);
   const [confirmOpen, setConfirmOpen] = useState<SavedOrder | null>(null);
+  // 一度流したら、再描画・データ更新・HOME への出入りでは流さない (StrictMode の再実行でも同じ値)。
+  const [signature, setSignature] = useState(() => !signaturePlayed);
+  useEffect(() => {
+    signaturePlayed = true;
+  }, []);
+  const endSignature = (event: React.AnimationEvent): void => {
+    if (event.animationName === 'oche-ring') setSignature(false);
+  };
 
   // Opening a saved order replaces the working copy: unsaved work is confirmed first.
   const openOrder = (order: SavedOrder): void => {
@@ -91,6 +102,12 @@ export function HomePage({
     ? (store.n01CacheFor(team.id).find((record): record is N01MatchIntelligenceSnapshot => record.kind === 'intel') ?? null)
     : null;
   const strengthPlayers = useMemo(() => applyHistoryStrength(store.teamPlayers, intel).players, [store.teamPlayers, intel]);
+
+  const watchRows: { testId: string; page: Page; icon: IconName; title: string; meta: string }[] = [
+    { testId: 'home-live', page: 'live', icon: 'target', title: 'ライブ', meta: team?.n01 ? `${team.n01.leagueTitle} の試合` : 'n01 の試合を観戦' },
+    { testId: 'home-results', page: 'matches', icon: 'trophy', title: '日程・結果', meta: '結果・順位・スタッツ' },
+    { testId: 'home-analytics', page: 'analytics', icon: 'chart', title: '分析', meta: '選手・チームの成績' },
+  ];
 
   const tertiary: { key: string; icon: IconName; title: string; meta: string; onSelect: () => void }[] = [
     {
@@ -155,45 +172,43 @@ export function HomePage({
       <div className="home-grid">
         <div>
           {team ? (
-            <OrderCard team={team} working={working} onStart={onStartOrder} onResume={onResume} onSync={() => setSyncing(team)} />
+            <>
+              <div className="section-head home-lead" data-signature={signature ? 'play' : undefined} onAnimationEnd={endSignature}>
+                <h2 className="section-title">
+                  <span className="section-name">{team.n01 ? '次の試合' : 'オーダー'}</span>
+                </h2>
+              </div>
+              <OrderCard team={team} working={working} onStart={onStartOrder} onResume={onResume} onSync={() => setSyncing(team)} />
+            </>
           ) : null}
-          <MyStatsCard />
-          <section className="watch-strip" aria-labelledby="watch-strip-title">
-            <h2 className="section-mini" id="watch-strip-title">
-              観戦・分析
-            </h2>
-            <div className="quick-grid watch-grid">
-              <button type="button" className="quick-tile" onClick={() => onNavigate('live')} data-testid="home-live">
-                <span className="tile-icon" aria-hidden="true">
-                  <Icon name="target" />
-                </span>
-                <span>
-                  <span className="title">ライブ</span>
-                  <span className="meta">{team?.n01 ? `${team.n01.leagueTitle} の試合` : 'n01 の試合を観戦'}</span>
-                </span>
-              </button>
-              <button type="button" className="quick-tile" onClick={() => onNavigate('matches')} data-testid="home-results">
-                <span className="tile-icon" aria-hidden="true">
-                  <Icon name="trophy" />
-                </span>
-                <span>
-                  <span className="title">日程・結果</span>
-                  <span className="meta">
-                    <span className="nowrap">結果・順位</span>・<span className="nowrap">スタッツ</span>
-                  </span>
-                </span>
-              </button>
-              <button type="button" className="quick-tile" onClick={() => onNavigate('analytics')} data-testid="home-analytics">
-                <span className="tile-icon" aria-hidden="true">
-                  <Icon name="chart" />
-                </span>
-                <span>
-                  <span className="title">分析</span>
-                  <span className="meta">{team?.n01 ? '選手・チームの成績' : 'n01 連携チームで利用'}</span>
-                </span>
-              </button>
-            </div>
+
+          <section className="home-section" aria-labelledby="watch-strip-title">
+            <SectionHeader
+              id="watch-strip-title"
+              title="観戦・分析"
+              action={team?.n01 ? <span className="section-aside">{team.n01.leagueTitle}</span> : undefined}
+            />
+            <Card flush>
+              <ul className="list">
+                {watchRows.map((row) => (
+                  <li key={row.testId}>
+                    <button type="button" className="list-row" onClick={() => onNavigate(row.page)} data-testid={row.testId}>
+                      <span className="lead" aria-hidden="true">
+                        <Icon name={row.icon} size={20} />
+                      </span>
+                      <span className="grow">
+                        <span className="title">{row.title}</span>
+                        <span className="meta">{row.meta}</span>
+                      </span>
+                      <Icon name="chevronRight" size={18} className="chevron" />
+                    </button>
+                  </li>
+                ))}
+              </ul>
+            </Card>
           </section>
+
+          <MyStatsCard />
 
           {store.teamOrders.length === 0 && !working && !team?.demo ? (
             <NextStepCard
@@ -204,95 +219,102 @@ export function HomePage({
             />
           ) : null}
 
-          <section className="card team-card" aria-label="アクティブなチーム">
-            <div className="team-card-top">
-              <span className="grow">
-                <span className="kicker">ACTIVE TEAM</span>
-                <span className="team-name">
-                  <KineticText text={team?.name ?? '未設定'} step={30} />
-                </span>
+          <section className="home-section" aria-labelledby="team-section-title">
+            <SectionHeader
+              id="team-section-title"
+              title="チーム"
+              action={
+                <button type="button" className="btn small" onClick={onOpenTeams} aria-haspopup="dialog">
+                  切替・管理
+                </button>
+              }
+            />
+            <div className="card team-card">
+              <div className="team-card-top">
+                <span className="team-name">{team?.name ?? '未設定'}</span>
                 {team?.leagueName ? <span className="team-league">{team.leagueName}</span> : null}
-              </span>
-              <button type="button" className="btn small" onClick={onOpenTeams} aria-haspopup="dialog">
-                切替 / 管理
-              </button>
-            </div>
-            {team?.n01 ? <N01TeamStatus team={team} /> : null}
-            <div className="scoreboard">
-              <div>
-                <span className="k">PLAYERS</span>
-                <RollingNumber className="v" value={store.teamPlayers.length} />
               </div>
-              <div>
-                <span className="k">FORMATS</span>
-                <RollingNumber className="v" value={store.teamFormats.length} />
-              </div>
-              <div>
-                <span className="k">ORDERS</span>
-                <RollingNumber className="v" value={store.teamOrders.length} />
+              {team?.n01 ? <N01TeamStatus team={team} /> : null}
+              <div className="scoreboard">
+                <div>
+                  <span className="k">メンバー</span>
+                  <RollingNumber className="v" value={store.teamPlayers.length} />
+                </div>
+                <div>
+                  <span className="k">フォーマット</span>
+                  <RollingNumber className="v" value={store.teamFormats.length} />
+                </div>
+                <div>
+                  <span className="k">オーダー</span>
+                  <RollingNumber className="v" value={store.teamOrders.length} />
+                </div>
               </div>
             </div>
           </section>
-
-          {store.teamOrders.length > 0 && onOpenOrder ? (
-            <RecentOrdersCarousel orders={store.teamOrders} onOpen={openOrder} />
-          ) : (
-            <GuideCarousel
-              players={store.teamPlayers.length}
-              formats={store.teamFormats.length}
-              managedFormats={store.teamFormats.filter((entry) => entry.source).length}
-              onNavigate={onNavigate}
-            />
-          )}
         </div>
 
         <div>
-          <TeamInsight orders={store.teamOrders} players={strengthPlayers} onShowStrength={() => setShowStrength(true)} />
+          <section className="home-section" aria-labelledby="order-status-title">
+            <SectionHeader id="order-status-title" title="オーダーの状況" />
+            <TeamInsight orders={store.teamOrders} players={strengthPlayers} onShowStrength={() => setShowStrength(true)} />
+            {store.teamOrders.length > 0 && onOpenOrder ? (
+              <RecentOrdersCarousel orders={store.teamOrders} onOpen={openOrder} />
+            ) : (
+              <GuideCarousel
+                players={store.teamPlayers.length}
+                formats={store.teamFormats.length}
+                managedFormats={store.teamFormats.filter((entry) => entry.source).length}
+                onNavigate={onNavigate}
+              />
+            )}
+          </section>
 
-          <div className="quick-grid">
-            <button type="button" className="quick-tile" onClick={() => onNavigate('players')}>
-              <span className="tile-icon" aria-hidden="true">
-                <Icon name="users" />
-              </span>
-              <span>
-                <span className="title">メンバー</span>
-                <span className="meta">{store.teamPlayers.length} 名 ・ Rating・PPR 任意</span>
-              </span>
-            </button>
-            <button type="button" className="quick-tile" onClick={() => onNavigate('formats')}>
-              <span className="tile-icon" aria-hidden="true">
-                <Icon name="format" />
-              </span>
-              <span>
-                <span className="title">フォーマット</span>
-                <span className="meta">{store.teamFormats.length} 件</span>
-              </span>
-            </button>
-          </div>
+          <section className="home-section" aria-labelledby="home-more-title">
+            <SectionHeader id="home-more-title" title="そのほか" />
+            <div className="quick-grid">
+              <button type="button" className="quick-tile" onClick={() => onNavigate('players')}>
+                <span className="tile-icon" aria-hidden="true">
+                  <Icon name="users" />
+                </span>
+                <span>
+                  <span className="title">メンバー</span>
+                  <span className="meta">{store.teamPlayers.length} 名 ・ Rating・PPR 任意</span>
+                </span>
+              </button>
+              <button type="button" className="quick-tile" onClick={() => onNavigate('formats')}>
+                <span className="tile-icon" aria-hidden="true">
+                  <Icon name="format" />
+                </span>
+                <span>
+                  <span className="title">フォーマット</span>
+                  <span className="meta">{store.teamFormats.length} 件</span>
+                </span>
+              </button>
+            </div>
 
-          <Card flush>
-            <ul className="list">
-              {tertiary.map((entry) => (
-                <li key={entry.key}>
-                  <button type="button" className="list-row" onClick={entry.onSelect}>
-                    <span className="lead" aria-hidden="true">
-                      <Icon name={entry.icon} size={18} />
-                    </span>
-                    <span className="grow">
-                      <span className="title">{entry.title}</span>
-                      <span className="meta">{entry.meta}</span>
-                    </span>
-                    <Icon name="chevronRight" size={18} className="chevron" />
-                  </button>
-                </li>
-              ))}
-            </ul>
-          </Card>
+            <Card flush>
+              <ul className="list">
+                {tertiary.map((entry) => (
+                  <li key={entry.key}>
+                    <button type="button" className="list-row" onClick={entry.onSelect}>
+                      <span className="lead" aria-hidden="true">
+                        <Icon name={entry.icon} size={18} />
+                      </span>
+                      <span className="grow">
+                        <span className="title">{entry.title}</span>
+                        <span className="meta">{entry.meta}</span>
+                      </span>
+                      <Icon name="chevronRight" size={18} className="chevron" />
+                    </button>
+                  </li>
+                ))}
+              </ul>
+            </Card>
+          </section>
 
           {format ? (
             <Card
               title={format.name}
-              kicker="LINEUP"
               action={<span className="badge">総枠 {totalSlots(format.games)}</span>}
             >
               <ol className="lineup-preview">
@@ -447,8 +469,19 @@ function OrderCard({
       aria-labelledby="next-match-title"
       data-testid={binding ? 'next-match-card' : 'order-card'}
     >
-      <span className="kicker">{binding ? 'NEXT MATCH' : 'ORDER'}</span>
-      <h2 className="next-match-title" id="next-match-title">
+      <p className="next-match-meta">
+        {match?.date ? (
+          <span className="next-match-date">
+            {Number(match.date.slice(5, 7))}/{Number(match.date.slice(8, 10))}
+          </span>
+        ) : null}
+        <span className="next-match-team">
+          {team.name}
+          {binding ? ` ・ ${binding.leagueTitle}` : team.leagueName ? ` ・ ${team.leagueName}` : ''}
+          {binding?.lastDivisionTitle ? ` ・ ${divisionLabel(binding.lastDivisionTitle)}` : ''}
+        </span>
+      </p>
+      <h3 className="next-match-title" id="next-match-title">
         {!binding
           ? 'オーダー作成'
           : match
@@ -458,13 +491,7 @@ function OrderCard({
               : intel?.nextMatchStatus === 'ambiguous'
                 ? '次戦の候補が複数あります'
                 : '次戦: 未取得'}
-      </h2>
-      {match?.date ? <p className="next-match-date">{Number(match.date.slice(5, 7))}/{Number(match.date.slice(8, 10))}</p> : null}
-      <p className="next-match-team">
-        {team.name}
-        {binding ? ` ・ ${binding.leagueTitle}` : team.leagueName ? ` ・ ${team.leagueName}` : ''}
-        {binding?.lastDivisionTitle ? ` ・ ${divisionLabel(binding.lastDivisionTitle)}` : ''}
-      </p>
+      </h3>
       {binding ? (
         <p className={latest ? 'n01-fresh' : `n01-fresh level-${age?.level ?? 'danger'}`} data-testid="n01-freshness">
           {latest ? (
@@ -509,7 +536,7 @@ function OrderCard({
             <span className="meta">{working.label}</span>
           </span>
           <StatusBadge tone={STATE_META[working.lifecycle].tone} icon={STATE_META[working.lifecycle].icon}>
-            {working.lifecycle === 'DRAFT' ? 'DRAFT' : `v${working.version}`}
+            {working.lifecycle === 'DRAFT' ? '下書き' : `v${working.version}`}
           </StatusBadge>
         </button>
       ) : null}
@@ -539,15 +566,7 @@ function TeamInsight({
   const withPpr = players.filter(hasPpr).length;
   const withEither = players.filter((player) => hasRating(player) || hasPpr(player)).length;
   return (
-    <section className="card insight-card" aria-labelledby="insight-title">
-      <div className="card-head">
-        <h2 className="card-title" id="insight-title">
-          <span className="kicker" aria-hidden="true">
-            INSIGHT
-          </span>
-          チームの状況
-        </h2>
-      </div>
+    <section className="card insight-card" aria-label="確定率と戦力データ">
       <div className="insight-body">
         <RingGauge
           value={rate}
@@ -675,7 +694,6 @@ function RecentOrdersCarousel({
   return (
     <Carousel
       label="最近のオーダー"
-      kicker="RECENT"
       slideLabel={(index) => `${index + 1} / ${recent.length}: ${recent[index].title}`}
       slides={recent.map((order) => {
         const latest = latestVersion(order.versions);
@@ -744,9 +762,6 @@ function NextStepCard({
   return (
     <section className="card next-step-card" aria-labelledby="next-step-title" data-testid="next-step">
       <h2 className="card-title" id="next-step-title">
-        <span className="kicker" aria-hidden="true">
-          NEXT
-        </span>
         次にやること
       </h2>
       <ol className="next-step-list">
@@ -852,7 +867,6 @@ function GuideCarousel({
   return (
     <Carousel
       label="はじめかた"
-      kicker="GUIDE"
       slideLabel={(index) => `ステップ ${index + 1} / ${steps.length}: ${steps[index].title}`}
       slides={steps.map((step, index) => ({
         key: step.key,

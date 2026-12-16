@@ -218,7 +218,7 @@ export function PlayerPage({
             <span className="spinner" aria-hidden="true" /> 選手を確認しています…
           </p>
         ) : (
-          <Card kicker="PLAYER" title={incomplete ? '選手を確認できません' : '選手が見つかりません'}>
+          <Card title={incomplete ? '選手を確認できません' : '選手が見つかりません'}>
             <p className="small-text" data-testid={incomplete ? 'player-unconfirmed' : 'player-missing'}>
               {incomplete
                 ? `${season.title} の記録を一部しか読めなかったため、この選手 (ID ${oid}) を確認できませんでした。時間をおいて開き直すか、選手名で検索してください。`
@@ -270,7 +270,7 @@ export function PlayerPage({
         <PlayerActions name={name} teamName={teamName} ref_={ref} leagueTitle={leagueTitle} seasonTitle={season.title} shareUrl={shareUrl} />
       </section>
 
-      <Card kicker="SEASON" title="今季の成績">
+      <Card title="今季の成績">
         <p className="small-text muted" style={{ marginTop: 0 }}>
           対象: {season.title} ・ 01 のゲーム (Cricket は含みません)
         </p>
@@ -303,7 +303,7 @@ export function PlayerPage({
         </p>
       </Card>
 
-      <Card kicker="LATEST" title="直近の出場">
+      <Card title="直近の出場">
         {latest ? (
           <AppearanceButton entry={latest} onGame={onGame} testId="player-latest" />
         ) : history.state === 'none' ? (
@@ -314,7 +314,7 @@ export function PlayerPage({
         <LatestNote state={history.state} reasons={history.reasons} error={newestError} inProgress={history.inProgress} hasLatest={!!latest} />
       </Card>
 
-      <Card kicker="HISTORY" title="推移と履歴">
+      <Card title="推移と履歴">
         <div className="pc-top">
           <div>
             <span className="muted small-text">Singles 01 平均の推移{listGap ? '' : ` (古い順・${singles.trend.length} 試合)`}</span>

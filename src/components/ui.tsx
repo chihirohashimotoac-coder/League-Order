@@ -26,15 +26,12 @@ import { Icon, type IconName } from './icons';
 
 export function Card({
   title,
-  kicker,
   children,
   flush = false,
   action,
   className,
 }: {
   title?: string;
-  /** Small uppercase English accent shown before the title. */
-  kicker?: string;
   children: ReactNode;
   flush?: boolean;
   action?: ReactNode;
@@ -45,14 +42,7 @@ export function Card({
     <section className={classes}>
       {title ? (
         <div className="card-head">
-          <h2 className="card-title">
-            {kicker ? (
-              <span className="kicker" aria-hidden="true">
-                {kicker}
-              </span>
-            ) : null}
-            {title}
-          </h2>
+          <h2 className="card-title">{title}</h2>
           {action}
         </div>
       ) : null}
@@ -61,21 +51,14 @@ export function Card({
   );
 }
 
-/**
- * Section heading with an English scoreboard accent.
- *
- * The accent is `aria-hidden`, so the heading's accessible name is the Japanese title
- * alone — a screen reader does not read "ORDER オーダー".
- */
+/** Section heading: the Japanese title and a hairline rule (match sheet). */
 export function SectionHeader({
   title,
-  kicker,
   index,
   action,
   id,
 }: {
   title: string;
-  kicker?: string;
   /** Step number for numbered flows (SETUP). */
   index?: number;
   action?: ReactNode;
@@ -87,11 +70,6 @@ export function SectionHeader({
         {index !== undefined ? (
           <span className="section-index" aria-hidden="true">
             {String(index).padStart(2, '0')}
-          </span>
-        ) : null}
-        {kicker ? (
-          <span className="kicker" aria-hidden="true">
-            {kicker}
           </span>
         ) : null}
         <span className="section-name">{title}</span>
@@ -302,7 +280,6 @@ export function Accordion({
   title,
   note,
   icon,
-  kicker,
   group,
   defaultOpen = false,
   children,
@@ -310,7 +287,6 @@ export function Accordion({
   title: string;
   note?: ReactNode;
   icon?: IconName;
-  kicker?: string;
   group?: string;
   defaultOpen?: boolean;
   children: ReactNode;
@@ -326,11 +302,6 @@ export function Accordion({
           </span>
         ) : null}
         <span className="grow" style={{ minWidth: 0 }}>
-          {kicker ? (
-            <span className="kicker" aria-hidden="true">
-              {kicker}
-            </span>
-          ) : null}
           <span className="summary-title">{title}</span>
           {note ? <span className="summary-note">{note}</span> : null}
         </span>
@@ -631,13 +602,11 @@ export function useToast(): ToastApi {
 // ------------------------------------------------------------- status & data
 
 export function EmptyState({
-  kicker,
   title,
   icon = 'target',
   children,
   action,
 }: {
-  kicker?: string;
   title?: string;
   icon?: IconName;
   children?: ReactNode;
@@ -648,7 +617,6 @@ export function EmptyState({
       <span className="empty-icon" aria-hidden="true">
         <Icon name={icon} size={28} />
       </span>
-      {kicker ? <span className="kicker">{kicker}</span> : null}
       {title ? <strong className="empty-title">{title}</strong> : null}
       {children ? <p className="empty-body">{children}</p> : null}
       {action ? <div className="empty-action">{action}</div> : null}

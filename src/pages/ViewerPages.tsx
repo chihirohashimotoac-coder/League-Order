@@ -49,7 +49,7 @@ export function ViewerHome({ onRegister, onNavigate }: ViewerActions): React.JSX
   return (
     <div className="viewer-home" data-testid="viewer-home">
       <MyStatsCard hint />
-      <Card kicker="STATS" title="選手の成績を見る">
+      <Card title="選手の成績を見る">
         <p className="small-text" style={{ marginTop: 0 }}>
           {watch ? `${watch.title} の選手を名前で検索し、今季の成績・直近の試合・推移を見られます。` : 'リーグを選び、選手を名前で検索して、今季の成績・直近の試合・推移を見られます。'}
         </p>
@@ -58,7 +58,7 @@ export function ViewerHome({ onRegister, onNavigate }: ViewerActions): React.JSX
           選手の成績を見る
         </button>
       </Card>
-      <Card kicker="WATCH" title="観戦中">
+      <Card title="観戦中">
         <p className="small-text" style={{ marginTop: 0 }}>
           <strong>{watch?.title ?? '—'}</strong>
         </p>
@@ -67,7 +67,7 @@ export function ViewerHome({ onRegister, onNavigate }: ViewerActions): React.JSX
           観戦を開く
         </button>
       </Card>
-      <Card kicker="PRACTICE" title="アレンジ練習">
+      <Card title="アレンジ練習">
         <p className="small-text" style={{ marginTop: 0 }}>
           01 Arrangement Support で、アレンジ・残し方を練習できます。
         </p>
@@ -76,7 +76,7 @@ export function ViewerHome({ onRegister, onNavigate }: ViewerActions): React.JSX
           アレンジ練習を開く
         </button>
       </Card>
-      <Card kicker="TEAM" title="チームを登録すると">
+      <Card title="チームを登録してできること">
         <ul className="plain-list small-text" style={{ marginBottom: 12 }}>
           <li>オーダーの作成・保存・確定</li>
           <li>メンバー・フォーマット・ペア相性の管理</li>
@@ -98,7 +98,6 @@ export function ViewerHome({ onRegister, onNavigate }: ViewerActions): React.JSX
 export function ViewerOrder({ onRegister }: ViewerActions): React.JSX.Element {
   return (
     <EmptyState
-      kicker="ORDER"
       title="オーダー作成にはチームが必要です"
       icon="target"
       action={
@@ -124,7 +123,7 @@ export function MyStatsCard({ hint = false }: { hint?: boolean }): React.JSX.Ele
   const me = store.settings.me;
   if (!me && !hint) return null;
   return (
-    <Card kicker="ME" title="自分の成績">
+    <Card title="自分の成績">
       {me ? (
         <>
           <p className="small-text" style={{ marginTop: 0 }}>

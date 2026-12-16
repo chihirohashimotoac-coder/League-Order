@@ -6,7 +6,7 @@ import { pinFixtureClock, serveN01 } from './n01Server';
 /**
  * ヘッダーの「チーム切替 / 管理」。
  *
- * - どの画面からでも、HOME の「切替 / 管理」と同じチーム管理シートを開ける。
+ * - どの画面からでも、HOME の「切替・管理」と同じチーム管理シートを開ける。
  * - スマホ (320px〜) から PC まで、タイトル・戻る・状態バッジ・メニューと重ならず、
  *   はみ出さず、タイトルを縮めない。長いチーム名でも崩れない。
  * - 未保存のオーダーがあるときの切替は、ヘッダーからでも同じ確認を通る。
@@ -131,18 +131,17 @@ test.describe('ヘッダーのチーム切替 / 管理', () => {
   test('どの画面でも見え、HOME のボタンと同じシートを開き、Escape で閉じて元のボタンに戻る', async ({ page }) => {
     await openApp(page);
 
-    // 文字で役割が分かる (スマホは「チーム切替」、PC は「チーム切替 / 管理」)。
-    await expect(headerTeam(page)).toContainText(/チーム切替/);
-    await expect(headerTeam(page).locator('span:visible')).toHaveText(page.viewportSize()!.width >= 600 ? 'チーム切替 / 管理' : 'チーム切替');
+    // 文字で役割が分かる (どの幅でも「アイコン + チーム」。読み上げの名前は「チーム切替 / 管理」)。
+    await expect(headerTeam(page).locator('span:visible')).toHaveText('チーム');
     await expect(headerTeam(page)).toHaveAccessibleName('チーム切替 / 管理');
 
     // HOME の既存ボタン。
-    await page.getByRole('button', { name: '切替 / 管理', exact: true }).click();
+    await page.getByRole('button', { name: '切替・管理', exact: true }).click();
     await expect(sheet(page)).toBeVisible();
     const homeRows = await sheet(page).locator('li').allInnerTexts();
     await page.keyboard.press('Escape');
     await expect(sheet(page)).toHaveCount(0);
-    await expect(page.getByRole('button', { name: '切替 / 管理', exact: true })).toBeFocused();
+    await expect(page.getByRole('button', { name: '切替・管理', exact: true })).toBeFocused();
 
     // ホーム以外の画面すべて。
     for (const name of ['観戦', '分析', 'オーダー', 'その他', 'メンバー', '履歴']) {

@@ -43,7 +43,7 @@ export function MorePage({
   return (
     <div className="more-page" data-testid="more-page">
       {groups.map((group) => (
-        <Card key={group.title} kicker={group.title === 'チーム' ? 'TEAM' : 'APP'} title={group.title} flush>
+        <Card key={group.title} title={group.title} flush>
           <ul className="list">
             {group.entries.map((entry) => (
               <li key={entry.key}>

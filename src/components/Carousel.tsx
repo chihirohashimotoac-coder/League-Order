@@ -11,13 +11,11 @@ import { Icon } from './icons';
  */
 export function Carousel({
   label,
-  kicker,
   slides,
   slideLabel,
 }: {
   /** Accessible name and visible heading. */
   label: string;
-  kicker?: string;
   slides: readonly { key: string; content: ReactNode }[];
   /** Accessible label per slide; defaults to "n / total". */
   slideLabel?: (index: number) => string;
@@ -102,11 +100,6 @@ export function Carousel({
     >
       <div className="carousel-head">
         <h2 className="carousel-title">
-          {kicker ? (
-            <span className="kicker" aria-hidden="true">
-              {kicker}
-            </span>
-          ) : null}
           <span>{label}</span>
         </h2>
         {count > 1 ? (

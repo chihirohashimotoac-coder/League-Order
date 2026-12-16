@@ -1,7 +1,6 @@
 import type { CSSProperties } from 'react';
 import { BREADCRUMB_LABELS, MENU_GROUPS, breadcrumbTrail, type Page } from '../navigation';
 import { Icon } from './icons';
-import { KineticText } from './motion';
 import { Sheet, StatusBadge, STATE_META } from './ui';
 import type { OrderLifecycleState } from '../domain/types';
 
@@ -42,11 +41,10 @@ export function Breadcrumbs({ page, onNavigate }: { page: Page; onNavigate: (pag
 }
 
 /**
- * ヘッダーの「チーム切替 / 管理」。HOME の「ACTIVE TEAM」カードと同じチーム管理シートを開く。
+ * ヘッダーの「チーム切替 / 管理」。HOME の「チーム」の「切替・管理」と同じチーム管理シートを開く。
  *
- * 文字つきのボタンにして、初めて使う人にもチームの操作だと分かるようにする。ヘッダーの高さは
- * 変えない: 幅が足りないスマホでは「アイコン + チーム切替」の縦並びの小さなボタンにして、
- * タイトルの幅を残す (PC は「チーム切替 / 管理」)。どちらの表示も名前は同じ。
+ * 文字つきのボタンにして、初めて使う人にもチームの操作だと分かるようにする。見た目は
+ * 「アイコン + チーム」の横並び (どの幅でも同じ)。読み上げの名前は「チーム切替 / 管理」。
  */
 export function TeamSwitchButton({ open, onClick }: { open: boolean; onClick: () => void }): React.JSX.Element {
   return (
@@ -60,12 +58,7 @@ export function TeamSwitchButton({ open, onClick }: { open: boolean; onClick: ()
       data-testid="header-team-switch"
     >
       <Icon name="users" size={17} />
-      <span className="header-team-label-short" aria-hidden="true">
-        チーム切替
-      </span>
-      <span className="header-team-label-long" aria-hidden="true">
-        チーム切替 / 管理
-      </span>
+      <span aria-hidden="true">チーム</span>
     </button>
   );
 }
@@ -125,10 +118,8 @@ export function MenuDrawer({
   return (
     <Sheet title="メニュー" onClose={onClose} variant="drawer">
       <div className="drawer-team">
-        <span className="kicker">ACTIVE TEAM</span>
-        <strong className="drawer-team-name">
-          <KineticText text={teamName} step={22} />
-        </strong>
+        <span className="kicker">使用中のチーム</span>
+        <strong className="drawer-team-name">{teamName}</strong>
         {leagueName ? <span className="drawer-league">{leagueName}</span> : null}
       </div>
 
@@ -164,13 +155,8 @@ export function MenuDrawer({
             (entry) => (entry.page !== 'analytics' || showAnalytics) && (entry.page !== 'result' || working),
           );
           return (
-            <div className="drawer-group" key={group.kicker}>
-              <h3 className="drawer-group-title">
-                <span className="kicker" aria-hidden="true">
-                  {group.kicker}
-                </span>
-                {group.title}
-              </h3>
+            <div className="drawer-group" key={group.title}>
+              <h3 className="drawer-group-title">{group.title}</h3>
               <ul>
                 {entries.map((entry) => (
                   <li key={entry.page}>
@@ -190,7 +176,7 @@ export function MenuDrawer({
                       </span>
                       {entry.page === 'result' && working ? (
                         <StatusBadge tone={STATE_META[working.lifecycle].tone} icon={STATE_META[working.lifecycle].icon}>
-                          {working.lifecycle === 'DRAFT' ? 'DRAFT' : `v${working.version}`}
+                          {working.lifecycle === 'DRAFT' ? '下書き' : `v${working.version}`}
                         </StatusBadge>
                       ) : (
                         <Icon name="chevronRight" size={16} className="chevron" />
@@ -198,7 +184,7 @@ export function MenuDrawer({
                     </button>
                   </li>
                 ))}
-                {group.kicker === 'APP' ? (
+                {group.title === 'アプリ' ? (
                   <li>
                     <button
                       type="button"
