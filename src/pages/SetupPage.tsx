@@ -317,7 +317,6 @@ export function SetupPage({
     return (
       <Card>
         <EmptyState
-          kicker="SETUP REQUIRED"
           title={noPlayers ? 'メンバーが登録されていません' : 'フォーマットがありません'}
           icon={noPlayers ? 'users' : 'format'}
           action={
@@ -372,7 +371,7 @@ export function SetupPage({
           layout (a grid on a large screen) is untouched. */}
       <fieldset className="setup-lock" disabled={locked}>
       <div className="setup-main">
-      <SectionHeader index={1} kicker="FORMAT" title="フォーマット" />
+      <SectionHeader index={1} title="フォーマット" />
       <Card>
         <Field label="使用するフォーマット">
           <select
@@ -416,7 +415,6 @@ export function SetupPage({
 
       <SectionHeader
         index={2}
-        kicker="PLAYERS"
         title={`参加者 ${included.length} / ${everyone.length}`}
         action={
           <div className="row" style={{ gap: 6 }}>
@@ -600,7 +598,7 @@ export function SetupPage({
         )
       ) : null}
 
-      <SectionHeader index={3} kicker="STRATEGY" title="方針" />
+      <SectionHeader index={3} title="方針" />
       {n01Team && (hasOpponent || draft.preset === 'OPPONENT_OPTIMIZED') ? (
         <div className="opponent-basis" data-testid="setup-opponent">
           <Icon name="target" size={18} />
@@ -650,7 +648,7 @@ export function SetupPage({
         })}
       </div>
 
-      <SectionHeader index={4} kicker="MATCH" title="試合情報" />
+      <SectionHeader index={4} title="試合情報" />
       <details className="disclosure">
         <summary>
           <Icon name="calendar" />

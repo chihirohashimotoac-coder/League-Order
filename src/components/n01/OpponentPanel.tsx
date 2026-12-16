@@ -58,7 +58,7 @@ export function OpponentPanel({
   return (
     <section className="opponent-panel" aria-label="対戦相手の分析" data-testid="opponent-panel">
       <div className="opponent-head">
-        <span className="kicker">VS</span>
+        <span className="kicker">対戦相手</span>
         <strong className="opponent-name">{prediction.opponentName}</strong>
         <StatusBadge tone={tone} icon={prediction.confidence === 'LOW' ? 'alert' : 'info'}>
           信頼度 {CONFIDENCE_LABELS[prediction.confidence]}

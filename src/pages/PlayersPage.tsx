@@ -72,7 +72,7 @@ export function PlayersPage(): React.JSX.Element {
 
       <Card flush>
         {filtered.length === 0 ? (
-          <EmptyState kicker="NO PLAYERS" title="メンバーがまだいません" icon="users">
+          <EmptyState title="メンバーがまだいません" icon="users">
             下の「メンバーを追加」から登録してください。
           </EmptyState>
         ) : (

@@ -76,7 +76,7 @@ async function startGeneration(user: User): Promise<PendingRequest> {
 
 async function switchTeam(user: User, name: string): Promise<void> {
   await user.click(within(nav()).getByRole('button', { name: 'ホーム' }));
-  await user.click(await screen.findByRole('button', { name: '切替 / 管理' }));
+  await user.click(await screen.findByRole('button', { name: '切替・管理' }));
   const sheet = await screen.findByRole('dialog', { name: 'チーム' });
   await user.click(within(sheet).getByRole('button', { name: new RegExp(`^${name}`) }));
   const confirm = screen.queryByRole('dialog', { name: 'チームを切り替える' });

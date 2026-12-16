@@ -209,7 +209,7 @@ describe('linking an existing team', () => {
     const user = userEvent.setup();
     renderApp();
     await screen.findByRole('heading', { name: 'KALAVINKA', level: 1 });
-    await user.click(screen.getByRole('button', { name: '切替 / 管理' }));
+    await user.click(screen.getByRole('button', { name: '切替・管理' }));
     await user.click(await screen.findByRole('button', { name: '編集' }));
     await user.click(await screen.findByRole('button', { name: 'n01と接続' }));
     const wizard = await screen.findByRole('dialog', { name: 'n01と接続' });
@@ -546,7 +546,7 @@ describe('next match order on ORDER SETUP (Phase 5)', () => {
     // Saved work is not asked about.
     await screen.findByRole('heading', { name: 'オーダー結果' }, { timeout: 20_000 });
     expect(screen.queryByRole('dialog', { name: '新しいオーダーを作る' })).toBeNull();
-    expect(document.querySelector('.app-header')).toHaveTextContent('DRAFT');
+    expect(document.querySelector('.app-header')).toHaveTextContent('下書き');
     await user.click(screen.getByRole('button', { name: '下書きを保存' }));
     const { openBackend } = await import('../../storage/db');
     await waitFor(async () => expect((await new Repository(await openBackend()).loadAll()).orders).toHaveLength(2));

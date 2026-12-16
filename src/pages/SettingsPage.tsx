@@ -65,7 +65,7 @@ export function SettingsPage(): React.JSX.Element {
 
   return (
     <>
-      <Card title="バックアップと移行" kicker="DATA" className="backup-card">
+      <Card title="バックアップと移行" className="backup-card">
         <div className="backup-grid">
           <div className="backup-actions">
             <section aria-labelledby="backup-export-title">
@@ -118,7 +118,6 @@ export function SettingsPage(): React.JSX.Element {
       {/* One open at a time: the long settings stay out of the way until needed. */}
       <Accordion
         group="settings"
-        kicker="THEME"
         icon="image"
         title="表示テーマ"
         note={`${THEMES.find((entry) => entry.key === theme)?.label ?? ''} ・ この端末だけに保存`}
@@ -136,7 +135,6 @@ export function SettingsPage(): React.JSX.Element {
 
       <Accordion
         group="settings"
-        kicker="MASCOT"
         icon="spark"
         title="ハリマル"
         note={`${harimaru ? '表示する' : '表示しない'} ・ この端末だけに保存`}
@@ -161,7 +159,6 @@ export function SettingsPage(): React.JSX.Element {
 
       <Accordion
         group="settings"
-        kicker="ARRANGE"
         icon="target"
         title="アレンジ評価"
         note={`${arrangeReview ? '表示する' : '表示しない'} ・ この端末だけに保存`}
@@ -186,7 +183,6 @@ export function SettingsPage(): React.JSX.Element {
 
       <Accordion
         group="settings"
-        kicker="N01"
         icon="refresh"
         title="n01 連携"
         note={`自動同期 ${n01.autoSync ? 'オン' : 'オフ'} ・ 推定勝率 ${n01.showPredictions ? '表示' : '非表示'} ・ 過去 ${n01.historyDepth} シーズン`}
@@ -224,7 +220,6 @@ export function SettingsPage(): React.JSX.Element {
 
       <Accordion
         group="settings"
-        kicker="WEIGHTS"
         icon="sliders"
         title="カスタムウェイト"
         note="プリセット「カスタム」で使う評価の重み"
@@ -279,7 +274,6 @@ export function SettingsPage(): React.JSX.Element {
 
       <Accordion
         group="settings"
-        kicker="ENGINE"
         icon="spark"
         title="最適化エンジン"
         note={`探索 ${settings.optimizer.timeLimitMs} ms ・ Beam ${settings.optimizer.beamWidth}`}
@@ -337,7 +331,7 @@ export function SettingsPage(): React.JSX.Element {
         </button>
       </Accordion>
 
-      <Card title="このアプリについて" kicker="ABOUT">
+      <Card title="このアプリについて">
         <p className="small-text muted" style={{ marginTop: 0 }}>
           Darts League Order Optimizer — オフライン対応の PWA です。ネットワークが無くても、登録済みデータの参照・オーダー生成・編集ができます。
         </p>
@@ -367,7 +361,7 @@ export function SettingsPage(): React.JSX.Element {
         </p>
       </Card>
 
-      <Card title="全データの削除" kicker="DANGER" className="danger-card">
+      <Card title="全データの削除" className="danger-card">
         <p className="small-text">
           この端末のチーム・メンバー・フォーマット・ペア設定・履歴をすべて削除し、最初の画面に戻ります。取り消せません。引き継ぐ場合は、先に上の「JSON エクスポート」で書き出してください。
         </p>

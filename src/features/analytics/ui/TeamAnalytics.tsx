@@ -74,7 +74,7 @@ export function TeamAnalytics({
 
   if (!base || !baseTeam || !myPeriod) {
     return (
-      <Card title="チーム分析" kicker="TEAM">
+      <Card title="チーム分析">
         <p className="small-text" data-testid="team-unresolved">
           {!base
             ? '基準となるシーズンの成績を取得できませんでした。期間を変えるか、再取得してください。'
@@ -125,7 +125,7 @@ export function TeamAnalytics({
   return (
     <div className="analytics-columns">
       <div className="analytics-col">
-        <Card title={myPeriod.name} kicker="TEAM">
+        <Card title={myPeriod.name}>
           <p className="small-text muted" data-testid="team-basis">
             {myPeriod.metrics.seasons}シーズンの合算{roleView ? `（${GAME_SCOPE_LABEL[gameScope]}のゲームのみ、チーム側の合計）` : ''}（チームの成績行のみ。選手個人の成績は加算していません）
           </p>
@@ -237,7 +237,7 @@ export function TeamAnalytics({
           </details>
         </Card>
 
-        <Card title="公式順位（n01）" kicker="OFFICIAL">
+        <Card title="公式順位（n01）">
           {roleView ? <p className="small-text muted">公式順位はゲーム種別に関係なく、シーズン・ディビジョン単位のn01の結果です。</p> : null}
           {official.group ? (
             <>
@@ -303,7 +303,7 @@ export function TeamAnalytics({
           ) : null}
         </Card>
 
-        <Card title="独自ランキング" kicker="RANKING" className="analytics-rank">
+        <Card title="独自ランキング" className="analytics-rank">
           <p className="small-text muted" data-testid="own-ranking-note">
             League Order が成績の数値から並べた順位で、n01の公式順位とは別物です。
           </p>
@@ -340,11 +340,11 @@ export function TeamAnalytics({
       </div>
 
       <div className="analytics-col">
-        <Card title="強みと改善候補" kicker="INSIGHT">
+        <Card title="強みと改善候補">
           <InsightList insights={insights} scopeLabel={SCOPE_LABEL[activeScope]} />
         </Card>
 
-        <Card title="シーズン推移" kicker="TREND">
+        <Card title="シーズン推移">
           <Segmented label="推移の指標" value={trendMetric} onChange={setTrendMetric} options={TREND_METRICS.map((id) => ({ value: id, label: METRIC_LABEL[id] }))} />
           <TrendChart points={teamTrend(myPeriod, trendMetric)} metric={trendMetric} />
           {unlinked.length > 0 ? (
@@ -354,7 +354,7 @@ export function TeamAnalytics({
           ) : null}
         </Card>
 
-        <Card title="他チームと比較" kicker="COMPARE">
+        <Card title="他チームと比較">
           <div className="field">
             <label htmlFor={compareSelectId}>
               <span>比較するチームを追加（最大{MAX_COMPARE}チーム）</span>
@@ -420,7 +420,7 @@ export function TeamAnalytics({
           )}
         </Card>
 
-        <Card title="チームの選手" kicker="PLAYERS">
+        <Card title="チームの選手">
           <div className="analytics-table-wrap">
             <table className="analytics-table" data-testid="team-players-table">
               <caption>{base.title} のチームの選手（期間内の合算）</caption>

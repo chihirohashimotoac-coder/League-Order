@@ -22,10 +22,10 @@ export type Page = (typeof PAGES)[number];
 
 /**
  * Header titles. HOME shows the active team's name instead (the header there reads
- * "LEAGUE ORDER / <TEAM>"), so its entry is only the fallback when no team exists.
+ * "League Order / <チーム>"), so its entry is only the fallback when no team exists.
  */
 export const PAGE_TITLES: Record<Page, string> = {
-  home: 'LEAGUE ORDER',
+  home: 'League Order',
   players: 'メンバー',
   pairs: 'ペア相性',
   formats: 'フォーマット',
@@ -120,10 +120,9 @@ export interface MenuEntry {
 }
 
 /** The hamburger menu: every screen, grouped by what the captain is doing. */
-export const MENU_GROUPS: { title: string; kicker: string; entries: MenuEntry[] }[] = [
+export const MENU_GROUPS: { title: string; entries: MenuEntry[] }[] = [
   {
     title: 'オーダー',
-    kicker: 'ORDER',
     entries: [
       { page: 'setup', label: 'オーダー設定', icon: 'target', note: '参加者・条件・プリセット' },
       { page: 'result', label: 'オーダー結果', icon: 'checkCircle', note: '作業中のオーダー' },
@@ -132,7 +131,6 @@ export const MENU_GROUPS: { title: string; kicker: string; entries: MenuEntry[] 
   },
   {
     title: '観戦・分析',
-    kicker: 'MATCH',
     entries: [
       { page: 'live', label: 'ライブ', icon: 'target', note: '進行中の全カードを観戦' },
       { page: 'matches', label: '日程・結果', icon: 'trophy', note: '結果・順位・スタッツ' },
@@ -141,7 +139,6 @@ export const MENU_GROUPS: { title: string; kicker: string; entries: MenuEntry[] 
   },
   {
     title: 'チーム',
-    kicker: 'TEAM',
     entries: [
       { page: 'players', label: 'メンバー', icon: 'users', note: 'Rating・PPR・適性' },
       { page: 'formats', label: 'フォーマット', icon: 'format', note: 'ゲーム構成' },
@@ -150,7 +147,6 @@ export const MENU_GROUPS: { title: string; kicker: string; entries: MenuEntry[] 
   },
   {
     title: 'アプリ',
-    kicker: 'APP',
     entries: [
       { page: 'arrange', label: 'アレンジ練習', icon: 'target', note: '01 Arrangement Support' },
       { page: 'settings', label: '設定 / バックアップ', icon: 'settings', note: '重み・JSON 入出力' },

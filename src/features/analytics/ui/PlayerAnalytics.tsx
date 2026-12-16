@@ -311,7 +311,7 @@ export function PlayerAnalytics({
 
   return (
     <div className="analytics-columns">
-        <Card title="チームメンバー" kicker="ROSTER" className="analytics-roster-card" action={onOpenMembers ? <button type="button" className="btn small" onClick={onOpenMembers}>メンバー管理</button> : undefined}>
+        <Card title="チームメンバー" className="analytics-roster-card" action={onOpenMembers ? <button type="button" className="btn small" onClick={onOpenMembers}>メンバー管理</button> : undefined}>
           {specifiedSeason && baseTeam ? (
             <p className="small-text muted" data-testid="season-roster-note">
               {base.title}に{baseTeam.name}で登録された選手です（その季の選手IDで成績を開きます）。{rosterNote ?? ''}
@@ -344,12 +344,12 @@ export function PlayerAnalytics({
 
       <div className="analytics-detail" ref={detailRef} data-testid="analytics-detail">
         {!person ? (
-          <Card title="プレイヤー詳細" kicker="PLAYER">
+          <Card title="プレイヤー詳細">
             <p className="small-text">成績を確認できる選手を選んでください。選手が見つからない場合、n01 と連携した選手かどうか、期間を確認してください。</p>
           </Card>
         ) : (
           <>
-            <Card title={person.name} kicker="PLAYER">
+            <Card title={person.name}>
               <p className="small-text muted" data-testid="player-basis">
                 {person.metrics.seasons}シーズンの合算{roleView ? `（${GAME_SCOPE_LABEL[gameScope]}のゲームのみ）` : ''}
                 {person.linked ? '（本人と確認できた季のみ結合。内訳は下の「本人照合」）' : ''}
@@ -439,7 +439,7 @@ export function PlayerAnalytics({
             </Card>
 
             {detailRole && role && detailStatus ? (
-              <Card title="個人別の成績（Leg明細から）" kicker="RECONSTRUCT">
+              <Card title="個人別の成績（Leg明細から）">
                 <LegDetailPanel
                   role={detailRole}
                   personName={person.name}
@@ -453,7 +453,7 @@ export function PlayerAnalytics({
             ) : null}
 
             {multiThrower && !detailRole && role ? (
-              <Card title="個人別の復元" kicker="RECONSTRUCT">
+              <Card title="個人別の復元">
                 <ReconstructionPanel
                   personName={person.name}
                   result={role.detail.results.get(person.personKey)}
@@ -465,16 +465,16 @@ export function PlayerAnalytics({
               </Card>
             ) : null}
 
-            <Card title="強みと改善候補" kicker="INSIGHT">
+            <Card title="強みと改善候補">
               {insights ? <InsightList insights={insights} scopeLabel={SCOPE_LABEL[activeScope]} /> : null}
             </Card>
 
-            <Card title="シーズン推移" kicker="TREND">
+            <Card title="シーズン推移">
               <Segmented label="推移の指標" value={trendMetric} onChange={setTrendMetric} options={TREND_METRICS.map((m) => ({ value: m, label: METRIC_LABEL[m] }))} />
               <TrendChart points={trendOf(person, trendMetric)} metric={trendMetric} />
             </Card>
 
-            <Card title="選手を比較" kicker="COMPARE">
+            <Card title="選手を比較">
               {holdCompare ? (
                 <div className="small-text notice info" data-testid="compare-unresolved">
                   <span className="grow">
@@ -575,7 +575,7 @@ export function PlayerAnalytics({
         )}
       </div>
 
-        <Card title="ランキング" kicker="RANKING" className="analytics-rank">
+        <Card title="ランキング" className="analytics-rank">
           <Segmented label="比較する母集団" value={activeScope} onChange={setScopeKind} options={available.map((k) => ({ value: k, label: SCOPE_LABEL[k] }))} />
           <div className="field">
             <label htmlFor={metricSelectId}>

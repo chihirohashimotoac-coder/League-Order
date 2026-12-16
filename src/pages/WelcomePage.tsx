@@ -59,15 +59,8 @@ export function WelcomePage({ onCreated, onWatchBack }: { onCreated?: (next: Fir
         <span className="brand-mark lg" aria-hidden="true">
           <Icon name="target" size={30} />
         </span>
-        <span className="kicker">
-          DARTS LEAGUE ORDER
-        </span>
-        <h1 className="welcome-title">
-          Darts League Order
-          <br />
-          へようこそ
-        </h1>
-        <p className="welcome-lead">試合のオーダーを、速く・公平に・強く。メンバーと条件を入れるだけで候補を作ります。</p>
+        <h1 className="welcome-title">League Order</h1>
+        <p className="welcome-lead">メンバーと条件から、試合のオーダー候補を作ります。観戦と成績はチームを登録しなくても使えます。</p>
         {onWatchBack ? (
           <button type="button" className="btn small" onClick={onWatchBack}>
             観戦に戻る
@@ -98,7 +91,7 @@ export function WelcomePage({ onCreated, onWatchBack }: { onCreated?: (next: Fir
             <span className="start-tag">チーム不要</span>
           </h2>
           <p className="start-note">
-            n01 のリーグ・トーナメント・個別の試合をライブで観戦し、結果・順位・選手スタッツを見られます。チームに所属していなくても使えます。
+            n01 のリーグ・トーナメント・個別の試合をライブで観戦し、結果・順位・選手スタッツを見られます。
           </p>
           <LeaguePicker
             onPick={(target, listed) => {

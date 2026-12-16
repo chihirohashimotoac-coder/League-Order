@@ -425,7 +425,7 @@ export default function WatchPage({ initialTab, onNavigate }: { initialTab: Watc
             <NowView factory={factory} onCompetition={(id, title) => pick({ kind: 'tournament', id, title }, true)} onGame={openNowGame} />
           </>
         ) : (
-          <Card kicker="WATCH" title="見るリーグ・大会を選んでください">
+          <Card title="観戦するリーグ・大会を選ぶ">
             <LeaguePicker onPick={pick} onMatch={(mid) => openGame(mid)} onBrowse={openBrowse} onFollowed={openFollowed} />
           </Card>
         )}
@@ -754,7 +754,7 @@ function DivisionStandings({
   };
   const officialColumns = narrow ? 4 : 7;
   return (
-    <Card kicker="STANDINGS" title={group.title} className="division-card">
+    <Card title={group.title} className="division-card">
       <div className="table-scroll">
         <table className={`standings small-text${narrow ? ' is-narrow' : ''}`} data-testid="standings-table">
           <thead>

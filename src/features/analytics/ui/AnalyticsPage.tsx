@@ -372,7 +372,6 @@ export default function AnalyticsPage({
         {explicit && seasons.kind === 'loading' ? <p className="small-text muted" role="status">シーズン一覧を読み込み中…</p> : null}
         {!explicit ? (
           <EmptyState
-            kicker="ANALYTICS"
             title="公開リーグを選んで分析できます"
             icon="target"
             action={

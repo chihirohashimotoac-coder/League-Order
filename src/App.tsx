@@ -34,7 +34,6 @@ import { ConfirmDialog, EmptyState, STATE_META, StatusBadge, useOtherDialogOpen,
 import { Icon } from './components/icons';
 import { Breadcrumbs, MenuButton, MenuDrawer, TeamSwitchButton } from './components/AppNav';
 import { TeamManager } from './components/TeamManager';
-import { KineticText } from './components/motion';
 import { ChangelogSheet, WhatsNewSheet } from './components/ChangelogSheet';
 import { markWhatsNewSeen, pendingWhatsNew, readSeenVersion } from './components/whatsNew';
 import { HomePage, type WorkingOrderSummary } from './pages/HomePage';
@@ -701,7 +700,7 @@ export function App(): React.JSX.Element {
             </span>
           )}
           <span className="header-titles">
-            <span className="kicker">LEAGUE ORDER</span>
+            <span className="kicker">League Order</span>
             <h1>{viewerTitle}</h1>
           </span>
           <button type="button" className="btn small" onClick={register}>
@@ -793,17 +792,14 @@ export function App(): React.JSX.Element {
         )}
         <span className="header-titles">
           <span className="kicker">
-            LEAGUE ORDER
+            League Order
             {page !== 'home' ? <span className="team"> / {teamName}</span> : null}
           </span>
-          {/* Keyed by the title, so every screen change replays the kinetic entrance. */}
-          <h1 key={title}>
-            <KineticText text={title} step={22} />
-          </h1>
+          <h1>{title}</h1>
         </span>
         {page === 'result' && solution ? (
           <StatusBadge tone={stateMeta.tone} icon={stateMeta.icon}>
-            {lifecycle === 'DRAFT' ? 'DRAFT' : `v${latest?.version ?? 1}`}
+            {lifecycle === 'DRAFT' ? '下書き' : `v${latest?.version ?? 1}`}
           </StatusBadge>
         ) : null}
         {page === 'home' && store.activeTeam?.demo ? <span className="demo-badge">DEMO</span> : null}
@@ -904,7 +900,6 @@ export function App(): React.JSX.Element {
             />
           ) : (
             <EmptyState
-              kicker="NO ORDER YET"
               title="まだオーダーがありません"
               action={
                 <button type="button" className="btn primary" onClick={() => setPage('setup')}>

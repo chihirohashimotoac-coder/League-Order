@@ -92,7 +92,7 @@ export function ZeroOneGrid({
     const waiting = !entry && nextRound === round && thrower === side;
     return [
       <td key="s" className={`sc${waiting ? ' waiting' : ''}${entry ? tone(entry.score) : ''}${marked(mark, side, round)}`}>
-        {entry ? entry.score : waiting ? <span className="ns-dot" aria-label="投擲中" /> : ''}
+        {entry ? entry.score : waiting ? <span className="ns-dot" role="img" aria-label="投擲中" /> : ''}
       </td>,
       <td key="g" className="tg">
         {entry ? entry.left : ''}

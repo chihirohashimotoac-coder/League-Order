@@ -84,7 +84,7 @@ export function PairsPage(): React.JSX.Element {
   if (players.length < 2) {
     return (
       <Card>
-        <EmptyState kicker="PAIRS" title="メンバーが足りません" icon="pair">
+        <EmptyState title="メンバーが足りません" icon="pair">
           ペア相性を設定するには 2 名以上のメンバー登録が必要です。
         </EmptyState>
       </Card>
@@ -130,7 +130,7 @@ export function PairsPage(): React.JSX.Element {
 
       {visible.length === 0 ? (
         <Card>
-          <EmptyState kicker="NO PAIRS" title="表示するペアがありません" icon="pair">
+          <EmptyState title="表示するペアがありません" icon="pair">
             「設定済みのペアだけ表示」を外すと全組み合わせが出ます。
           </EmptyState>
         </Card>

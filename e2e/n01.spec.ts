@@ -48,7 +48,7 @@ test.describe('n01 league native sync (Phase 1)', () => {
     await page.getByRole('button', { name: 'n01から作成' }).click();
     const wizard = page.getByRole('dialog', { name: 'n01から作成' });
     await wizard.getByRole('button', { name: 'ATDO', exact: true }).click();
-    await expect(wizard.getByText('A DIVISION')).toBeVisible();
+    await expect(wizard.getByText('A Division')).toBeVisible();
     await wizard.getByRole('button', { name: /kalavinka/ }).click();
 
     const preview = wizard.getByTestId('n01-preview');

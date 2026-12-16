@@ -136,7 +136,7 @@ export function ResultPage({
 
   if (!solution) {
     return (
-      <EmptyState kicker="NO ORDER YET" title="まだオーダーがありません">
+      <EmptyState title="まだオーダーがありません">
         「オーダー」タブで条件を設定して生成してください。
       </EmptyState>
     );
@@ -289,7 +289,6 @@ export function ResultPage({
           ))}
 
           <SectionHeader
-            kicker="ORDER"
             title="オーダー"
             action={lifecycle === 'FINALIZED' ? null : shareButton}
           />
@@ -330,10 +329,10 @@ export function ResultPage({
             participants={state.input.participants}
             players={players}
           />
-          <SectionHeader kicker="APPEARANCES" title="出場回数" />
+          <SectionHeader title="出場回数" />
           <AppearanceSummary solution={solution} nameById={nameById} />
 
-          <SectionHeader kicker="SEASON" title="シーズン累計" />
+          <SectionHeader title="シーズン累計" />
           <Card>
             <div className="row wrap" style={{ marginBottom: 12 }}>
               <SeasonBadge status={seasonStatus} />
@@ -366,7 +365,7 @@ export function ResultPage({
             </p>
           </Card>
 
-          <SectionHeader kicker="TOOLS" title="操作" />
+          <SectionHeader title="操作" />
           <Card>
             <div className="tool-row">
               <button type="button" className="btn small" onClick={onSaveDraft}>
@@ -545,18 +544,18 @@ function OrderStateBanner({
   const content =
     lifecycle === 'DRAFT'
       ? {
-          tag: 'DRAFT',
+          tag: '下書き',
           title: '未確定',
           note: `確定すると ORDER v${nextVersion} として共有できます。`,
         }
       : lifecycle === 'FINALIZED'
         ? {
-            tag: 'FINALIZED',
+            tag: '確定',
             title: `確定済み · ORDER v${latest}`,
             note: 'この内容でチームへ共有できます。',
           }
         : {
-            tag: 'UPDATE REQUIRED',
+            tag: '要再確定',
             title: `再確定が必要 · v${latest}から${changeCount > 0 ? `${changeCount}ゲーム変更` : '内容を変更'}`,
             note: `共有する前に v${nextVersion} として再確定してください。`,
           };
@@ -862,6 +861,8 @@ function GameCard({
               </span>
             ))}
             <span className="tag count">{game.playerCount}名</span>
+            {gameLocked ? <span className="stamp lock">固定</span> : null}
+            {violating ? <span className="stamp ng">規則違反</span> : null}
             {prediction ? (
               <span className="tag predict" title={prediction.reasons.join(' ・ ')}>
                 推定 {formatProbability(prediction.probability)} ・ {CONFIDENCE_LABELS[prediction.confidence]}

@@ -50,7 +50,6 @@ export function HistoryPage({
     return (
       <Card>
         <EmptyState
-          kicker="NO ORDERS"
           title="保存されたオーダーがありません。"
           icon="history"
           action={

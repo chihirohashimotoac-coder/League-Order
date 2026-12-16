@@ -124,9 +124,10 @@ export function LeaguePicker({
         </div>
       ) : null}
       <div className="browse-entries" role="group" aria-labelledby="major-events-label" data-testid="major-events">
-        <span id="major-events-label" className="muted small-text">
-          主要大会を探す (名前で n01 を検索。大会グループを開くと部門を選べます)
+        <span id="major-events-label" className="browse-entries-title">
+          主要大会
         </span>
+        <span className="muted small-text">名前で n01 を検索します。大会グループを開くと部門を選べます。</span>
         <span className="chip-row">
           {MAJOR_EVENTS.map((name) => (
             <button

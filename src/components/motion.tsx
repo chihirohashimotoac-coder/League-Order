@@ -10,70 +10,12 @@ import type { CSSProperties } from 'react';
  * Nothing here computes anything — the values come in already calculated.
  */
 
-/** Longest stagger, so long strings never keep the last letters hidden for long. */
+/** Longest stagger, so long lists never keep the last rows hidden for long. */
 const MAX_STAGGER = 24;
 
 /**
- * Kinetic typography: each character rises into place one after another.
- *
- * The animated letters are decoration (`aria-hidden`); the same text sits beside them,
- * visually hidden, as the accessible name.
- *
- * Words made only of ASCII are kept unbreakable (a team name like "KALAVINKA" never
- * breaks mid-word because its letters became separate boxes); Japanese keeps breaking
- * between any two characters as it normally does.
- */
-export function KineticText({
-  text,
-  className,
-  delay = 0,
-  step = 26,
-  variant = 'rise',
-}: {
-  text: string;
-  className?: string;
-  /** Milliseconds before the first character. */
-  delay?: number;
-  /** Milliseconds between characters. */
-  step?: number;
-  variant?: 'rise' | 'drop' | 'track';
-}): React.JSX.Element {
-  let index = 0;
-  const parts = text.split(/(\s+)/);
-  const style = { '--k-delay': `${delay}ms`, '--k-step': `${step}ms` } as CSSProperties;
-  return (
-    <span className={['kinetic', `k-${variant}`, className ?? ''].filter(Boolean).join(' ')} style={style}>
-      {/* What assistive technology reads (and what is copied): the text in one piece.
-          Letters in separate boxes would otherwise be named "k a l a v i n k a". */}
-      <span className="visually-hidden">{text}</span>
-      <span className="k-visual" aria-hidden="true">
-        {parts.map((part, partIndex) => {
-          if (part === '') return null;
-          if (/^\s+$/.test(part)) return part;
-          // eslint-disable-next-line no-control-regex
-          const ascii = /^[\x00-\x7F]+$/.test(part);
-          return (
-            <span key={partIndex} className={ascii ? 'k-word nowrap' : 'k-word'}>
-              {Array.from(part).map((char, charIndex) => {
-                const i = Math.min(index, MAX_STAGGER);
-                index += 1;
-                return (
-                  <span key={charIndex} className="k-char" style={{ '--i': i } as CSSProperties}>
-                    {char}
-                  </span>
-                );
-              })}
-            </span>
-          );
-        })}
-      </span>
-    </span>
-  );
-}
-
-/**
  * A number whose digits roll up into place, odometer style; a changed value rolls in
- * again. As with {@link KineticText}, the value is read and copied in one piece.
+ * again. The value is read and copied in one piece.
  */
 export function RollingNumber({ value, className }: { value: number | string; className?: string }): React.JSX.Element {
   const text = String(value);

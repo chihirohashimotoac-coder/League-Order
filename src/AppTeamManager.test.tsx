@@ -38,7 +38,7 @@ type User = ReturnType<typeof userEvent.setup>;
 
 const nav = (): HTMLElement => screen.getByRole('navigation', { name: 'メインナビゲーション' });
 const headerButton = (): HTMLElement => screen.getByRole('button', { name: 'チーム切替 / 管理' });
-const homeButton = (): HTMLElement => screen.getByRole('button', { name: '切替 / 管理' });
+const homeButton = (): HTMLElement => screen.getByRole('button', { name: '切替・管理' });
 const headerEl = (): HTMLElement => document.querySelector('.app-header') as HTMLElement;
 const teamSheet = (): Promise<HTMLElement> => screen.findByRole('dialog', { name: 'チーム' });
 
@@ -66,8 +66,9 @@ describe('header entry to the team manager', () => {
     renderApp();
     await screen.findByRole('heading', { name: 'チームA', level: 1 });
 
-    // アイコンだけではなく、文字で「チーム切替 / 管理」と読める。
-    expect(headerButton()).toHaveTextContent('チーム切替 / 管理');
+    // アイコンだけではなく、文字で「チーム」と見え、読み上げの名前は「チーム切替 / 管理」。
+    expect(headerButton()).toHaveTextContent('チーム');
+    expect(headerButton()).toHaveAccessibleName('チーム切替 / 管理');
     expect(headerButton()).toHaveAttribute('aria-haspopup', 'dialog');
 
     for (const screenName of ['分析', 'オーダー', 'その他']) {
@@ -249,7 +250,7 @@ describe('switching while the open order has unsaved work', () => {
     ['header', async (user: User) => user.click(headerButton())],
     ['home card', async (user: User) => {
       await user.click(within(nav()).getByRole('button', { name: 'ホーム' }));
-      await user.click(await screen.findByRole('button', { name: '切替 / 管理' }));
+      await user.click(await screen.findByRole('button', { name: '切替・管理' }));
     }],
   ])('asks first (%s); cancelling keeps the team and the order, confirming switches and drops it', async (_label, open) => {
     await seed();

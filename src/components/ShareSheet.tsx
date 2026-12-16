@@ -448,7 +448,7 @@ export function ShareSheet({
 
           {activeSchedule ? (
             <div className="player-schedule" data-testid="player-schedule">
-              <span className="kicker">PLAYER ・ {activeSchedule.entries.length} GAMES</span>
+              <span className="kicker">選手別 ・ {activeSchedule.entries.length} ゲーム</span>
               <h3>{activeSchedule.name}</h3>
               {activeSchedule.entries.length === 0 ? (
                 <p className="muted small-text">出場なし</p>

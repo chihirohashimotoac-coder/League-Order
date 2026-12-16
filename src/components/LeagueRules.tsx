@@ -252,7 +252,6 @@ export function LeagueRulesPanel({
   return (
     <section className="card rules-panel" aria-labelledby="rules-panel-title" data-testid="league-rules-panel">
       <div className="rules-panel-head">
-        <span className="kicker">LEAGUE RULES</span>
         <h3 id="rules-panel-title">リーグ規則 (必須条件)</h3>
         {violations.length === 0 ? (
           <span className="badge ok" data-testid="rules-status">
