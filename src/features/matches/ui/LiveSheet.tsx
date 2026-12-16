@@ -101,7 +101,12 @@ export function LiveSheet({
   // ハリマル (観戦リアクション): 過去の Leg を表示している間は、この画面の観戦対象の進行中の出来事に反応しない。
   useHarimaruHold(harimaruSource, past !== null);
   // The score sheet's own box follows the newest visit while the viewer is at it (01 only).
-  const follow = useFollowLatest<HTMLDivElement>({ enabled: !cricket && leg !== null, game: live.mid, update: leg });
+  // Keyed by the sheet's content, not by the object: every read of n01 builds a new `leg` even
+  // when nothing changed, and moving the box then cut short a Home/End scroll the viewer had
+  // just started. Every visit is in the key, so a corrected score or an undo in the same round
+  // still counts as an update.
+  const sheetContent = useMemo(() => (leg ? JSON.stringify([leg, live.startScore]) : ''), [leg, live.startScore]);
+  const follow = useFollowLatest<HTMLDivElement>({ enabled: !cricket && leg !== null, game: live.mid, update: sheetContent });
   const toLive = (): void => {
     setPickedLeg(null);
     follow.resume();

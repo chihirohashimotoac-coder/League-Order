@@ -226,6 +226,65 @@ test.describe('U02: the live score sheet follows the newest visit', () => {
     expect(await following(page.getByTestId('live-scroll'))).toBe('true');
   });
 
+  test('a re-read with the same visits never moves the sheet, so a keyboard scroll is not cut short', async ({ page }) => {
+    // n01 answers every read with a new object even when nothing changed. Moving the box to the
+    // newest row on such a read (it is already there) used to cancel a Home/End scroll that had
+    // just started: the sheet stopped a row short (seen in CI, 39 px).
+    const game: Game = { mid: 'c003_db01', schid: 'db01', visits: Array.from({ length: 24 }, (_, i) => 10 + (i % 7)), rev: 0 };
+    const log = await serve(page, game);
+    const box = await openLive(page);
+    await expect.poll(() => drawn(box)).toBe(24);
+    await expect.poll(() => gap(box)).toBeLessThanOrEqual(2);
+    expect(await following(box)).toBe('true');
+    // Count every move of the box made by the app (scrollTo / scrollTop), not by the viewer.
+    await box.evaluate((el) => {
+      const w = window as unknown as { sheetMoves: number };
+      w.sheetMoves = 0;
+      const scrollTop = Object.getOwnPropertyDescriptor(Element.prototype, 'scrollTop')!;
+      Object.defineProperty(el, 'scrollTop', {
+        configurable: true,
+        get: () => scrollTop.get!.call(el),
+        set: (value: number) => {
+          w.sheetMoves += 1;
+          scrollTop.set!.call(el, value);
+        },
+      });
+      const scrollTo = el.scrollTo.bind(el) as (...args: unknown[]) => void;
+      el.scrollTo = ((...args: unknown[]) => {
+        w.sheetMoves += 1;
+        scrollTo(...args);
+      }) as typeof el.scrollTo;
+    });
+    const moves = (): Promise<number> => page.evaluate(() => (window as unknown as { sheetMoves: number }).sheetMoves);
+    const reads = (): number => log.filter((entry) => entry.startsWith('match/live')).length;
+
+    // Two more reads with the same visits: the sheet is not touched.
+    const before = reads();
+    await expect.poll(reads, { timeout: 15_000 }).toBeGreaterThanOrEqual(before + 2);
+    await page.waitForTimeout(300);
+    expect(await moves()).toBe(0);
+
+    // A real new visit while following still brings the newest row into view.
+    game.visits.push(20);
+    game.rev += 1;
+    await expect.poll(() => drawn(box)).toBe(25);
+    expect(await gap(box)).toBeLessThanOrEqual(2);
+    expect(await moves()).toBeGreaterThan(0);
+
+    // Home, with same-content reads arriving meanwhile: reaches the very start and stays there.
+    await box.focus();
+    await page.keyboard.press('Home');
+    await expect.poll(() => top(box)).toBe(0);
+    expect(await following(box)).toBe('false');
+    const reading = reads();
+    await expect.poll(reads, { timeout: 15_000 }).toBeGreaterThanOrEqual(reading + 2);
+    expect(await top(box)).toBe(0);
+    // End follows again.
+    await page.keyboard.press('End');
+    await expect.poll(() => following(box)).toBe('true');
+    await expect.poll(() => gap(box)).toBeLessThanOrEqual(2);
+  });
+
   test('with reduced motion the sheet jumps to the newest visit (no animation to pile up)', async ({ page }) => {
     await page.emulateMedia({ reducedMotion: 'reduce' });
     const game: Game = { mid: 'c003_db01', schid: 'db01', visits: Array.from({ length: 24 }, () => 12), rev: 0 };

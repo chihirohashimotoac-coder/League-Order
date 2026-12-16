@@ -46,7 +46,10 @@ export function useFollowLatest<T extends HTMLElement>(options: {
   enabled: boolean;
   /** The game: a new one starts following again. */
   game: string;
-  /** Changes with every update of the sheet's content (any value: compared by identity). */
+  /**
+   * Changes with every update of the sheet's content, and only then (compared with `Object.is`:
+   * pass a value such as a string built from the content, not an object rebuilt on every read).
+   */
   update: unknown;
 }): FollowLatest<T> {
   const { enabled, game, update } = options;

@@ -45,8 +45,8 @@ afterEach(() => {
   }
 });
 
-function Sheet(): React.JSX.Element {
-  const follow = useFollowLatest<HTMLDivElement>({ enabled: true, game: 'g1', update: 0 });
+function Sheet({ update = 0 }: { update?: unknown }): React.JSX.Element {
+  const follow = useFollowLatest<HTMLDivElement>({ enabled: true, game: 'g1', update });
   return <div ref={follow.ref} data-testid="box" data-following={follow.following ? 'true' : 'false'} />;
 }
 
@@ -104,5 +104,29 @@ describe('useFollowLatest', () => {
     });
     expect(following()).toBe('false');
     expect(layout.scrollTop).toBe(100);
+  });
+
+  it('moves the box only when the update value changes, not when the same value comes again', () => {
+    // LiveSheet passes a key built from the sheet's content: n01 rebuilds the leg on every read,
+    // and a move on an unchanged read cancels a keyboard scroll the viewer has just started.
+    const { rerender, getByTestId } = render(<Sheet update="visits:24" />);
+    const box = getByTestId('box');
+    let moves = 0;
+    const scrollTo = box.scrollTo.bind(box);
+    Object.defineProperty(box, 'scrollTo', {
+      configurable: true,
+      value: (options?: ScrollToOptions) => {
+        moves += 1;
+        scrollTo(options);
+      },
+    });
+    // The viewer has started a scroll up but is still within one row of the end (still following).
+    layout.scrollTop = 360;
+    rerender(<Sheet update="visits:24" />);
+    expect(moves).toBe(0);
+    expect(layout.scrollTop).toBe(360);
+    rerender(<Sheet update="visits:25" />);
+    expect(moves).toBe(1);
+    expect(gap()).toBe(0);
   });
 });
