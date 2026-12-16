@@ -181,6 +181,7 @@ test.describe('U02: the live score sheet follows the newest visit', () => {
     await box.focus();
     await page.keyboard.press('Home');
     await expect.poll(() => following(box)).toBe('false');
+    await expect.poll(() => top(box)).toBe(0); // the keyboard scroll has finished (a visit during it: the test below)
     game.visits.push(24);
     game.rev += 1;
     await expect.poll(() => drawn(box)).toBe(29);
@@ -283,6 +284,39 @@ test.describe('U02: the live score sheet follows the newest visit', () => {
     await page.keyboard.press('End');
     await expect.poll(() => following(box)).toBe('true');
     await expect.poll(() => gap(box)).toBeLessThanOrEqual(2);
+  });
+
+  test('a new visit arriving just as Home is pressed does not cut the scroll short', async ({ page }) => {
+    // Home scrolls smoothly: for its first frames the box is still within a row of the end, so it
+    // read as "following", and a new visit drawn then pulled it back to the newest row.
+    const game: Game = { mid: 'c003_db01', schid: 'db01', visits: Array.from({ length: 24 }, (_, i) => 10 + (i % 7)), rev: 0 };
+    await serve(page, game);
+    const box = await openLive(page);
+    await expect.poll(() => drawn(box)).toBe(24);
+    await expect.poll(() => gap(box)).toBeLessThanOrEqual(2);
+    // Hold the next read of the live score; answer it, with a new visit, right after Home.
+    let release!: () => void;
+    let arrived!: () => void;
+    const gate = new Promise<void>((resolve) => (release = resolve));
+    const waiting = new Promise<void>((resolve) => (arrived = resolve));
+    await page.route(
+      (url) => url.pathname.endsWith('/match/live'),
+      async (route) => {
+        arrived();
+        await gate;
+        await route.fallback();
+      },
+      { times: 1 },
+    );
+    await waiting;
+    game.visits.push(20);
+    game.rev += 1;
+    await box.focus();
+    await page.keyboard.press('Home');
+    release();
+    await expect.poll(() => drawn(box)).toBe(25);
+    await expect.poll(() => top(box)).toBe(0);
+    expect(await following(box)).toBe('false');
   });
 
   test('with reduced motion the sheet jumps to the newest visit (no animation to pile up)', async ({ page }) => {

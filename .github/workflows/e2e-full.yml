@@ -7,8 +7,9 @@ name: Full end-to-end tests (pull requests, no publish)
 #
 # Same runner, Node.js, browser install and E2E command as deploy.yml. It only reads:
 # no secrets, no checkout credentials left behind, nothing is published or pushed.
-# `pull_request` (never `pull_request_target`), so a fork's code never runs with this
-# repository's token.
+# `pull_request` (never `pull_request_target`): a fork's pull request gets only a read-only
+# token and no secrets, and `persist-credentials: false` keeps even that token out of the
+# checkout, so the tested code cannot reuse it.
 
 on:
   pull_request:

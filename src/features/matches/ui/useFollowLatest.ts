@@ -7,7 +7,8 @@ import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react
  * - **Following** is decided from where the viewer is, never from what changed: at (or within
  *   about one row of) the bottom of the box, the sheet follows; scrolled further up to read the
  *   history, it does not. The box only scrolls when someone scrolls it, so new rows growing the
- *   content below never read as "the viewer scrolled up".
+ *   content below never read as "the viewer scrolled up". A key or wheel that scrolls up stops
+ *   following as it is pressed, before the box has moved, and moving up never starts following.
  * - On every update while following (a new visit, a changed cell in the same row, a corrected or
  *   removed visit), the box is set to its newest row before the browser paints, with no
  *   animation — nothing to pile up, nothing to tone down for reduced motion.
@@ -36,6 +37,9 @@ function slack(element: HTMLElement): number {
   const height = row ? row.getBoundingClientRect().height : 0;
   return Math.max(24, height) + 2;
 }
+
+/** Keys that scroll the box up (towards the earlier rounds). */
+const UP_KEYS = new Set(['Home', 'PageUp', 'ArrowUp']);
 
 export function atBottom(element: HTMLElement): boolean {
   return element.scrollHeight - element.clientHeight - element.scrollTop <= slack(element);
@@ -95,6 +99,7 @@ export function useFollowLatest<T extends HTMLElement>(options: {
     if (!enabled || !element) return;
     const sizeOf = (): string => `${element.clientWidth}x${element.clientHeight}`;
     let size = sizeOf();
+    let lastTop = element.scrollTop;
     // Set by a resize of the window until the end of the next frame (resize events run before
     // scroll events in a frame; one more frame of margin for a scroll event dispatched late).
     let windowResized = false;
@@ -112,13 +117,26 @@ export function useFollowLatest<T extends HTMLElement>(options: {
       const now = sizeOf();
       const resized = now !== size || windowResized;
       size = now;
+      const up = element.scrollTop < lastTop;
+      lastTop = element.scrollTop;
       if (resized && followingRef.current) {
         toLatest();
         return;
       }
+      // Moving up never starts following: a smooth Home/PageUp/wheel passes within a row of the
+      // end in its first frames, and following again there let an update pull the box back down.
+      if (up && !resized && !followingRef.current) return;
       setFollowing(atBottom(element));
     };
+    // Scrolling up by key or wheel stops following at once, before the box has moved: an update
+    // arriving then would pull the box back down and cut the scroll short.
+    const onUp = (event: KeyboardEvent | WheelEvent): void => {
+      const up = event instanceof WheelEvent ? event.deltaY < 0 && !event.ctrlKey : UP_KEYS.has(event.key);
+      if (up && !event.defaultPrevented && element.scrollTop > 0) setFollowing(false);
+    };
     element.addEventListener('scroll', onScroll, { passive: true });
+    element.addEventListener('keydown', onUp);
+    element.addEventListener('wheel', onUp, { passive: true });
     window.addEventListener('resize', onWindowResize);
     let observer: ResizeObserver | null = null;
     if (typeof ResizeObserver !== 'undefined') {
@@ -130,6 +148,8 @@ export function useFollowLatest<T extends HTMLElement>(options: {
     }
     return () => {
       element.removeEventListener('scroll', onScroll);
+      element.removeEventListener('keydown', onUp);
+      element.removeEventListener('wheel', onUp);
       window.removeEventListener('resize', onWindowResize);
       cancelAnimationFrame(frame);
       observer?.disconnect();

@@ -129,4 +129,62 @@ describe('useFollowLatest', () => {
     expect(moves).toBe(1);
     expect(gap()).toBe(0);
   });
+
+  it('a key or wheel that scrolls up stops following before the box moves, so a new visit does not cut it short', () => {
+    const cases: [string, Event][] = [
+      ['Home', new KeyboardEvent('keydown', { key: 'Home', bubbles: true })],
+      ['PageUp', new KeyboardEvent('keydown', { key: 'PageUp', bubbles: true })],
+      ['ArrowUp', new KeyboardEvent('keydown', { key: 'ArrowUp', bubbles: true })],
+      ['wheel up', new WheelEvent('wheel', { deltaY: -100, bubbles: true })],
+    ];
+    for (const [name, event] of cases) {
+      const { rerender, getByTestId, unmount } = render(<Sheet update="visits:24" />);
+      const box = getByTestId('box');
+      expect(box.getAttribute('data-following'), name).toBe('true');
+      // Pressed at the newest row; the smooth scroll has not moved the box yet when a visit comes.
+      act(() => {
+        box.dispatchEvent(event);
+      });
+      expect(box.getAttribute('data-following'), name).toBe('false');
+      // The first frames of the smooth scroll, still within a row of the end: not following again.
+      for (const top of [366, 360]) {
+        act(() => {
+          box.scrollTop = top;
+          box.dispatchEvent(new Event('scroll'));
+        });
+        expect(box.getAttribute('data-following'), name).toBe('false');
+      }
+      rerender(<Sheet update="visits:25" />);
+      expect(layout.scrollTop, name).toBe(360);
+      // Back down to the end by hand: following again.
+      act(() => {
+        box.scrollTop = 371;
+        box.dispatchEvent(new Event('scroll'));
+      });
+      expect(box.getAttribute('data-following'), name).toBe('true');
+      unmount();
+      layout.scrollTop = 0;
+    }
+  });
+
+  it('keys and wheel that do not scroll up, and a box at its start, keep following', () => {
+    const { box, following } = mount();
+    for (const event of [
+      new KeyboardEvent('keydown', { key: 'End', bubbles: true }),
+      new KeyboardEvent('keydown', { key: 'ArrowDown', bubbles: true }),
+      new WheelEvent('wheel', { deltaY: 100, bubbles: true }),
+      new WheelEvent('wheel', { deltaY: -100, ctrlKey: true, bubbles: true }),
+    ]) {
+      act(() => {
+        box.dispatchEvent(event);
+      });
+      expect(following()).toBe('true');
+    }
+    // Content shorter than the box: nothing above to read, Home changes nothing.
+    layout.scrollTop = 0;
+    act(() => {
+      box.dispatchEvent(new KeyboardEvent('keydown', { key: 'Home', bubbles: true }));
+    });
+    expect(following()).toBe('true');
+  });
 });
