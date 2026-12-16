@@ -144,7 +144,84 @@ test('実際のホーム: 画面の左右の端から、見える画素が端か
   expect(await overlaps(page)).toEqual([]);
 });
 
-test('PC 1280・1920: 左右の端から下部ナビの上辺に入り、ナビの上を歩く。スクロールの間もナビの上辺に接地し、ナビの操作を妨げない', async ({ page }, info) => {
+/**
+ * PC: 本文の横長の行 (幅 200px 以上の行・カード) を、上辺がナビの上辺の 24px 上に来るようにスクロールする。置ける行がなければ false。
+ */
+async function scrollRowAboveNav(page: Page): Promise<boolean> {
+  const y = await page.evaluate(() => {
+    const navTop = document.querySelector('.tab-bar')!.getBoundingClientRect().top;
+    const max = document.documentElement.scrollHeight - window.innerHeight;
+    for (const el of document.querySelectorAll('.app-main .list-row, .app-main .card')) {
+      const r = el.getBoundingClientRect();
+      const need = Math.round(r.top + window.scrollY - (navTop - 24));
+      if (r.width >= 200 && need >= 0 && need <= max) return need;
+    }
+    return null;
+  });
+  if (y === null) return false;
+  await page.evaluate((top) => window.scrollTo(0, top), y);
+  return page.evaluate(() => {
+    const navTop = document.querySelector('.tab-bar')!.getBoundingClientRect().top;
+    return [...document.querySelectorAll('.app-main .list-row, .app-main .card')].some((el) => {
+      const r = el.getBoundingClientRect();
+      return r.width >= 200 && navTop - r.top >= 8 && navTop - r.top <= 40;
+    });
+  });
+}
+
+test('PC 1280・1920: 実際のホーム (一番上) で、画面の端から安全な経路で入り、足場の上辺に接地して、そのあと動く', async ({ page }, info) => {
+  test.skip(info.project.name !== 'desktop', 'PC のホーム (コンテンツの列の外の空白が広い)');
+  test.setTimeout(180_000);
+  await fixed(page, 20261126);
+  await page.setViewportSize({ width: 1280, height: 720 });
+  await openSample(page);
+  for (const size of [{ width: 1280, height: 720 }, { width: 1920, height: 1080 }]) {
+    if (size.width !== 1280) {
+      await page.setViewportSize(size);
+      await page.reload();
+      await expect(page.getByRole('heading', { name: 'サンプルチーム', level: 1 })).toBeVisible();
+    }
+    await page.evaluate(() => window.scrollTo(0, 0));
+    await page.waitForTimeout(1_500);
+    const trail = await record(page);
+    await untilStanding(page, 60_000);
+    // 端の外から入り、1 回に 12px (上下の端からは 24px) を超えて跳ばない。横スクロールを出さない (checkEntry)。
+    const { edge, last } = checkEntry(await trail(), await viewport(page));
+    test.info().annotations.push({ type: `${size.width}: 登場の端`, description: edge });
+    // PC の登場の順位で選べる端は左右か上端だけ (下端からは入らない)。
+    expect(['left', 'right', 'top'], `${size.width}: 登場の端`).toContain(edge);
+    const onNav = await sprite(page).evaluate((el) => Math.abs(el.getBoundingClientRect().bottom - document.querySelector('.tab-bar')!.getBoundingClientRect().top) <= 1);
+    // 上端から入るのは本文の足場だけ (固定の足場には上から入らない)。
+    if (edge === 'top') expect(onNav, `${size.width}: 上端からは本文の足場へ`).toBe(false);
+    // 立った位置は、足元の真下に見えているデザイン (カード・タイル・ボタン・下部ナビなど) の上辺がある。
+    const foot = await sprite(page).evaluate((el) => {
+      const r = el.getBoundingClientRect();
+      const tops = document.elementsFromPoint(r.left + r.width / 2, r.bottom + 2).filter((e) => e.closest('.app-main, .tab-bar')).map((e) => Math.abs(e.getBoundingClientRect().top - r.bottom));
+      return tops.length > 0 ? Math.min(...tops) : null;
+    });
+    expect(foot, `${size.width}: 足元の足場`).not.toBeNull();
+    expect(foot!).toBeLessThanOrEqual(1);
+    // 最後に描いたコマと、立っている位置が一致する (立った瞬間に位置が飛ばない)。
+    expect(Math.round(last.bottom)).toBe(Math.round((await sprite(page).boundingBox())!.y + 20));
+    expect(await overlaps(page)).toEqual([]);
+    // 時間をかけて動く (位置が変わる)。無操作にならないよう、ときどきキーを押す。
+    const xs = new Set<string>();
+    for (let i = 0; i < 40; i += 1) {
+      if (i % 8 === 0) await page.keyboard.press('Shift');
+      await page.clock.runFor(1_000);
+      if ((await sprite(page).getAttribute('data-visible')) === 'true') {
+        const box = (await sprite(page).boundingBox())!;
+        xs.add(`${Math.round(box.x)},${Math.round(box.y)}`);
+      }
+    }
+    expect(xs.size, `${size.width}: 位置が変わる`).toBeGreaterThan(1);
+    expect(await overlaps(page)).toEqual([]);
+    const sideways = await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth);
+    expect(sideways).toBeLessThanOrEqual(0);
+  }
+});
+
+test('PC 1280・1920: ナビから本文へ渡れるとき (本文の行がナビのすぐ上)、左右の端から下部ナビの上辺に入り、ナビの上を歩く。スクロールの間もナビの上辺に接地し、ナビの操作を妨げない', async ({ page }, info) => {
   test.skip(info.project.name !== 'desktop', 'PC のホーム (コンテンツの列の外の空白が広く、ナビの上辺が画面の端まで続く)');
   test.setTimeout(180_000);
   await fixed(page, 20261126);
@@ -157,13 +234,15 @@ test('PC 1280・1920: 左右の端から下部ナビの上辺に入り、ナビ�
       await page.reload();
       await expect(page.getByRole('heading', { name: 'サンプルチーム', level: 1 })).toBeVisible();
     }
-    await page.evaluate(() => window.scrollTo(0, 0));
+    // 本文の横長の行を、ナビの上辺から跳び上がれる高さ (jumpMaxRise 48px 以内) に置く。これでナビは「本文へ渡れる固定の足場」
+    // になり、PC の登場の順位 (左右から本文 → 左右から本文へ渡れる固定の足場 → 上端から本文 → ほかの固定の足場) の 2 番目が選ばれる。
+    expect(await scrollRowAboveNav(page), `${size.width}: ナビのすぐ上に置ける本文の行`).toBe(true);
     await page.waitForTimeout(1_500);
     const trail = await record(page);
     await untilStanding(page, 60_000);
     const { edge } = checkEntry(await trail(), await viewport(page));
     expect(['left', 'right'], `${size.width}: 登場の端`).toContain(edge);
-    // 足元は下部ナビの上辺 (列の外の空白が広く、ほかに画面の端から届く足場はない)。
+    // 足元は下部ナビの上辺 (列の外の空白が広く、左右の端から本文へ直接は届かない)。
     const onNav = () => sprite(page).evaluate((el) => Math.abs(el.getBoundingClientRect().bottom - document.querySelector('.tab-bar')!.getBoundingClientRect().top) <= 1);
     expect(await onNav(), `${size.width}: ナビの上辺に立つ`).toBe(true);
     // 時間をかけて動く (ナビの上を歩く、ナビからコンテンツへ渡るなど。位置が変わる)。無操作にならないよう、ときどきキーを押す。
