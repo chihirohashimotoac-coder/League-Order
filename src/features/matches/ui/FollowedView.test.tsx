@@ -148,4 +148,18 @@ describe('LeaguePicker (観戦の初期画面・見るものを変更)', () => {
     fireEvent.click(screen.getByTestId('followed-entry'));
     expect(onFollowed).toHaveBeenCalledTimes(1);
   });
+
+  it('主要大会の検索チップは JDO・D-TOUR・THE STEEL・JAPAN OPEN (ATDO・AKDO は JDO に内包されるため出さない)', async () => {
+    render(
+      <AppStoreProvider>
+        <Followed names={[]}>
+          <LeaguePicker onPick={vi.fn()} onBrowse={vi.fn()} />
+        </Followed>
+      </AppStoreProvider>,
+    );
+    await flush();
+    await flush();
+    const chips = screen.getByTestId('major-events').querySelectorAll('button');
+    expect([...chips].map((button) => button.textContent)).toEqual(['JDO', 'D-TOUR', 'THE STEEL', 'JAPAN OPEN']);
+  });
 });
