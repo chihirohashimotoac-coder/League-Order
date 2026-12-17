@@ -9,6 +9,7 @@ import type { PlayerStatsRow } from '../../analytics/types';
 import type { MatchCard } from '../cards';
 import { buildCards } from '../cards';
 import type { N01TournamentSummary } from '../../../integrations/n01/types';
+import { newestFirst } from '../../../integrations/n01/seasonResolver';
 import { describeN01Error } from '../../../integrations/n01/client';
 import type { OfficialStandingGroup } from '../../analytics/types';
 
@@ -48,7 +49,7 @@ export function useSeasons(api: MatchesApi | null, leagueId: string | null): Loa
       .seasons(leagueId)
       .then((result) => {
         if (!live) return;
-        const sorted = [...result.tournaments].sort((a, b) => (b.startedAt ?? 0) - (a.startedAt ?? 0) || a.listIndex - b.listIndex);
+        const sorted = newestFirst(result.tournaments);
         setState({ kind: 'ready', value: sorted, fetchedAt: Date.now() });
       })
       .catch((error) => live && setState({ kind: 'error', message: describeN01Error(error) }));

@@ -10,9 +10,11 @@
 
 /** Tournament status codes as n01 reports them. */
 export const N01_STATUS = {
-  /** Accepting entries / preparing. */
+  /** Preparing (準備中): not open to entries yet. */
+  PREPARING: 10,
+  /** Accepting entries (受付中). */
   OPEN: 20,
-  /** Entries closed, building the bracket: the season about to start. */
+  /** Entries closed, building the bracket or league table (作成中): not fixed yet, not running. */
   BRACKET: 25,
   /** In progress. */
   RUNNING: 30,
@@ -34,10 +36,15 @@ export interface N01TournamentSummary {
   /** `status` (20 / 25 / 30 / 40 …), `null` when absent or not a number. */
   status: number | null;
   /**
-   * When the season happens, as epoch ms: `t_date` when set (n01 writes 0 when not), else a
-   * start date, else `createTime`. `null` when none is usable.
+   * The official event date, as epoch ms: `t_date` when set (n01 writes 0 when not), else a
+   * start date. `null` when the organiser has set none — `createTime` is never a date here.
    */
   startedAt: number | null;
+  /**
+   * When the season was created on n01 (`createTime`, epoch ms). Orders seasons that have no
+   * event date; it says nothing about when the season is played.
+   */
+  createdAt?: number | null;
   /** Position in n01's list (0-based), used for ordering when no date is given. */
   listIndex: number;
 }

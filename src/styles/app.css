@@ -6890,6 +6890,14 @@ select:not([multiple]) {
   padding: 0;
 }
 
+.league-hit-group + .league-hit-group {
+  margin-top: 12px;
+}
+
+.league-hit-group > .browse-entries-title {
+  margin: 0 0 4px;
+}
+
 .welcome-divider {
   margin: 8px 0 0;
   font-size: 1.05em;

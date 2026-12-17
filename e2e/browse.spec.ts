@@ -463,3 +463,31 @@ for (const width of [360, 820, 1280]) {
     if (width === 360) await expectNoAxeViolations(page, testInfo);
   });
 }
+
+test('名前の検索: n01リーグ・n01トーナメントを公式と同じ条件・並びで、種類ごとに分けて出し、続きは一覧で同じ語のまま見られる', async ({ page }) => {
+  const control = await start(page);
+  const box = page.getByRole('textbox', { name: 'リーグ・大会を検索' });
+  await box.fill('o');
+  await box.press('Enter');
+  const has = (title: string): boolean => title.toLowerCase().includes('o');
+  const leagues = browseLeagueRows().filter((row) => has(row.title)).slice(0, 30);
+  const tournaments = browseTournamentRows().filter((row) => has(row.title)).slice(0, 30);
+  const leagueGroup = page.getByTestId('league-hits-league');
+  const tournamentGroup = page.getByTestId('league-hits-tournament');
+  await expect(leagueGroup.getByRole('heading')).toContainText('n01リーグ');
+  await expect(tournamentGroup.getByRole('heading')).toContainText('n01トーナメント');
+  // 種類を混ぜず、n01 の並びのまま (リーグ配下の大会も、公式のトーナメント一覧と同じく出す)。
+  await expect(leagueGroup.getByRole('listitem')).toHaveCount(leagues.length);
+  await expect(tournamentGroup.getByRole('listitem')).toHaveCount(tournaments.length);
+  expect(await leagueGroup.getByRole('listitem').allTextContents()).toEqual(leagues.map((row) => `${row.title} (リーグ)`));
+  expect((await tournamentGroup.getByRole('listitem').allTextContents()).map((text) => text.replace(/ \([^)]*\)$/u, ''))).toEqual(tournaments.map((row) => row.title));
+  const params = (operation: string) => Object.fromEntries(new URLSearchParams(control.log.find((entry) => entry.startsWith(operation))!.split('?')[1]));
+  expect(params('tournament/list')).toMatchObject({ keyword: 'o', sort: 'updateTime', order: 'desc', count: '30', league__ne: '1', status__in: '10,20,25,30,40' });
+  expect(params('league/list')).toMatchObject({ keyword: 'o', sort: 'updateTime', order: 'desc', count: '30' });
+  await noSidewaysScroll(page);
+  if (browseTournamentRows().filter((row) => has(row.title)).length >= 30) {
+    await tournamentGroup.getByRole('button', { name: '続きをn01トーナメントの一覧で見る' }).click();
+    await expect(page.getByRole('heading', { name: 'n01トーナメント' })).toBeVisible();
+    expect(await keys(page)).toEqual(tournaments.map((row) => row.tdid));
+  }
+});

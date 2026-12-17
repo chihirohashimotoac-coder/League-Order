@@ -6,6 +6,8 @@ import { useAppStore } from '../../../state/appStore';
 import type { WatchSettings } from '../../../domain/types';
 import type { Page } from '../../../navigation';
 import { KNOWN_LEAGUES } from '../../../integrations/n01/leagueRegistry';
+import { defaultSeasonId, isBeforeStart, seasonNote, seasonStatusLabel } from '../../../integrations/n01/seasonResolver';
+import type { N01TournamentSummary } from '../../../integrations/n01/types';
 import type { MatchesApi } from '../api';
 import { checkReproduction, roundMovement } from '../standings';
 import { percent, playerForms, slotUsage, teamProfile } from '../insights';
@@ -113,7 +115,8 @@ export default function WatchPage({ initialTab, onNavigate }: { initialTab: Watc
   useEffect(() => {
     if (link?.season) setTournamentId(link.season);
   }, [link?.season]);
-  const current = seasons.kind === 'ready' ? (seasons.value.find((entry) => entry.status === 30) ?? seasons.value[0])?.tournamentId ?? null : null;
+  // 開催中、なければ最新の終了 (準備中・受付中・作成中は開催中と扱わない)。選んだ・リンクで指定したシーズンはそのまま。
+  const current = seasons.kind === 'ready' ? defaultSeasonId(seasons.value) : null;
   const tdid = league ? (tournamentId ?? current) : null;
   const data = useSeasonData(tdid ? api : null, tdid);
   const [tab, setTabState] = useState<WatchTab>(() => {
@@ -220,10 +223,10 @@ export default function WatchPage({ initialTab, onNavigate }: { initialTab: Watc
     if (!gameMid) remember();
     pushWatchLink({ browse: 'online', mid });
   };
-  const openBrowse = (category: BrowseCategory): void => {
+  const openBrowse = (category: BrowseCategory, keyword?: string): void => {
     setPicking(false);
     setNow(false);
-    startBrowse(category);
+    startBrowse(category, keyword);
     pushWatchLink({ browse: category });
   };
   const pickFromBrowse = (next: WatchSettings, category: BrowseCategory): void => {
@@ -435,6 +438,10 @@ export default function WatchPage({ initialTab, onNavigate }: { initialTab: Watc
     );
   }
 
+  const noteOf = (entry: N01TournamentSummary): string => {
+    const note = seasonNote(entry, Date.now());
+    return note ? ` (${note})` : '';
+  };
   const seasonTitles = seasons.kind === 'ready' ? shortTitles(seasons.value.map((entry) => entry.title)) : null;
   const chosenSeason = seasons.kind === 'ready' ? (seasons.value.find((entry) => entry.tournamentId === tdid) ?? null) : null;
   const bar = (
@@ -447,7 +454,7 @@ export default function WatchPage({ initialTab, onNavigate }: { initialTab: Watc
         // list it opens keeps every full title.
         <label className="season-pick">
           <span className="season-pick-label" aria-hidden="true" data-testid="season-label">
-            {chosenSeason ? `${seasonTitles?.get(chosenSeason.title) ?? chosenSeason.title}${chosenSeason.status === 30 ? ' (開催中)' : ''}` : seasons.kind === 'error' ? '取得エラー' : seasons.kind === 'ready' ? (tdid ?? '—') : '読み込み中…'}
+            {chosenSeason ? `${seasonTitles?.get(chosenSeason.title) ?? chosenSeason.title}${noteOf(chosenSeason)}` : seasons.kind === 'error' ? '取得エラー' : seasons.kind === 'ready' ? (tdid ?? '—') : '読み込み中…'}
           </span>
           <Icon name="chevronDown" size={14} />
           <select aria-label="シーズン" value={tdid ?? ''} onChange={(event) => changeSeason(event.target.value)} disabled={seasons.kind !== 'ready'}>
@@ -457,7 +464,7 @@ export default function WatchPage({ initialTab, onNavigate }: { initialTab: Watc
                 {seasons.value.map((entry) => (
                   <option key={entry.tournamentId} value={entry.tournamentId}>
                     {entry.title}
-                    {entry.status === 30 ? ' (開催中)' : ''}
+                    {noteOf(entry)}
                   </option>
                 ))}
               </>
@@ -573,6 +580,11 @@ export default function WatchPage({ initialTab, onNavigate }: { initialTab: Watc
               <p className="muted small-text matches-meta">
                 n01 公式データ ・ 取得 {formatClock(data.fetchedAt)}
                 {registered.length ? ` ・ 登録チーム ${registered.map((id) => data.value.season.teams.get(id)).join('・')}` : ''}
+              </p>
+            ) : null}
+            {league && isBeforeStart(data.value.season.status) ? (
+              <p className="notice warn small-text" role="status" data-testid="season-unfixed">
+                このシーズンは{seasonStatusLabel(data.value.season.status)}です。リーグ表・日程・結果は n01 でまだ確定していません。
               </p>
             ) : null}
             {/* 途中のページで止まった一覧は上限の案内ではなく、取得エラー (再試行) として出す。 */}
@@ -1092,7 +1104,7 @@ function TeamSheet({
         <p className="sheet-season" data-testid="team-sheet-season">
           <span className="kicker">対象シーズン</span>
           <strong>{data.season.title}</strong>
-          <span className="tag">{data.season.status === 30 ? '開催中' : data.season.status === 40 ? '終了' : 'シーズン'}</span>
+          <span className="tag">{seasonStatusLabel(data.season.status) ?? 'シーズン'}</span>
         </p>
         {data.pending ? (
           <p className="small-text" role="status" data-testid="team-sheet-games-note">

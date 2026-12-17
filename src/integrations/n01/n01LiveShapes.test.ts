@@ -3,7 +3,7 @@ import { N01Client } from './client';
 import { N01_API_BASE_URL, buildUrl, type N01Request } from './endpoints';
 import { parseLeagueSearch, parseLeagueTournaments, parseStats, parseTournament } from './validation';
 import { browseLeague, fetchTeamData, planN01Sync, resolveLinkedTeam, type N01TeamSelection } from './sync';
-import { previousSeasons, seasonPriorityGroups } from './seasonResolver';
+import { defaultSeasonId, newestFirst, previousSeasons, seasonPriorityGroups } from './seasonResolver';
 import { buildIntelligenceSnapshot, fetchIntelligence } from './intelligence';
 import { resolveNextMatch } from './scheduleResolver';
 import { divisionLabel } from '../../domain/n01/division';
@@ -211,9 +211,10 @@ describe('league search: league/list?keyword=…', () => {
   it('asks league/list with keyword and reads { result: 0, list }', async () => {
     const log: N01Request[] = [];
     const found = await client({ log }).searchLeagues('TDA');
-    expect(log).toEqual([{ operation: 'league/list', params: { keyword: 'TDA' } }]);
+    // 公式の n01リーグ一覧と同じ並び (更新の新しい順)。
+    expect(log).toEqual([{ operation: 'league/list', params: { keyword: 'TDA', sort: 'updateTime', order: 'desc' } }]);
     expect(found).toEqual([{ leagueId: 'lg_Ev9v_7379', title: 'TDA' }]);
-    expect(buildUrl(N01_API_BASE_URL, log[0])).toBe('https://push.n01darts.com/api/v1/league/list?keyword=TDA');
+    expect(buildUrl(N01_API_BASE_URL, log[0])).toBe('https://push.n01darts.com/api/v1/league/list?keyword=TDA&order=desc&sort=updateTime');
     expect(parseLeagueSearch({ result: 0, list: [{ lgid: 'lg_x', title: 'X League' }] })).toEqual([{ leagueId: 'lg_x', title: 'X League' }]);
   });
 });
@@ -354,7 +355,7 @@ describe('league/tournament/list: seasons dated by t_date, listed in creation or
   });
 });
 
-describe('status 25 (building the bracket) is the current season', () => {
+describe('status 25 (building the bracket) is not in progress: it comes after the latest finished season', () => {
   const TDA = 'lg_Ev9v_7379';
   // TDA with its new season past entries and into bracket building.
   const bracket = generateLeague({
@@ -363,16 +364,20 @@ describe('status 25 (building the bracket) is the current season', () => {
   });
   const c = () => new N01Client(createFixtureTransport({ datasets: [bracket.dataset] }), { now: () => FIXTURE_NOW });
 
-  it('ranks after running and before open and finished seasons', () => {
+  it('ranks after running and the latest finished season, before open', () => {
     const t = (tournamentId: string, status: number, day: number) => ({ tournamentId, title: tournamentId, status, startedAt: day, listIndex: 0 });
     const list = [t('done', 40, 1), t('entries', 20, 3), t('bracket', 25, 2)];
-    expect(seasonPriorityGroups(list).map(tids)).toEqual([['bracket'], ['entries'], ['done']]);
+    expect(seasonPriorityGroups(list).map(tids)).toEqual([['done'], ['bracket'], ['entries']]);
+    expect(defaultSeasonId(list)).toBe('done');
     expect(seasonPriorityGroups([...list, t('live', 30, 0)]).map(tids)[0]).toEqual(['live']);
   });
 
-  it('a new link picks the bracket-building season, not the last finished one', async () => {
+  it('a new link offers the last finished season first and the bracket-building one with it', async () => {
     const browse = await browseLeague(c(), TDA);
-    expect(browse.candidates.map((t) => [t.tournamentId, t.status])).toEqual([['t_TAop_8101', 25]]);
+    expect(browse.candidates.map((t) => [t.tournamentId, t.status])).toEqual([
+      ['t_TAsu_8000', 40],
+      ['t_TAop_8101', 25],
+    ]);
   });
 
   it('a team linked while entries were open is still found once the bracket is being built', async () => {
@@ -388,7 +393,7 @@ describe('status 25 (building the bracket) is the current season', () => {
 // 6. t_date = 0 is no date; createTime is the fallback (owner's check of real ATDO)
 // ---------------------------------------------------------------------------
 
-describe('league/tournament/list: t_date = 0 is not a date, createTime orders the season', () => {
+describe('league/tournament/list: t_date = 0 is not a date, createTime only orders the season', () => {
   const ct = (day: string) => Date.parse(`${day}T00:00:00Z`) / 1000;
 
   it('several t_date = 0 seasons, listed oldest first: newest first by createTime, history in order', () => {
@@ -403,12 +408,14 @@ describe('league/tournament/list: t_date = 0 is not a date, createTime orders th
       },
       'lg_x',
     );
-    expect(parsed.tournaments.map((t) => t.startedAt)).toEqual(['2025-10-01', '2026-01-10', '2026-04-15'].map((day) => ct(day) * 1000));
+    // No event date is invented from the creation time (the official portal shows none either).
+    expect(parsed.tournaments.map((t) => t.startedAt)).toEqual([null, null, null]);
+    expect(parsed.tournaments.map((t) => t.createdAt)).toEqual(['2025-10-01', '2026-01-10', '2026-04-15'].map((day) => ct(day) * 1000));
     expect(seasonPriorityGroups(parsed.tournaments).map(tids)).toEqual([['new']]);
     expect(tids(previousSeasons(parsed.tournaments, 'new', 2))).toEqual(['mid', 'old']);
   });
 
-  it('a valid t_date wins, then a start date, then createTime; "0" and createTime as text are read too', () => {
+  it('a valid t_date wins, then a start date; createTime is never the date; "0" and createTime as text are read too', () => {
     const parsed = parseLeagueTournaments(
       {
         result: 0,
@@ -424,9 +431,10 @@ describe('league/tournament/list: t_date = 0 is not a date, createTime orders th
     expect(parsed.tournaments.map((t) => t.startedAt)).toEqual([
       Date.parse('2026-04-02T00:00:00Z'),
       Date.parse('2026-05-07T00:00:00Z'),
-      Date.parse('2026-06-01T00:00:00Z'),
+      null,
       null,
     ]);
+    expect(parsed.tournaments.map((t) => t.createdAt)).toEqual([ct('2026-03-01') * 1000, ct('2026-04-01') * 1000, Date.parse('2026-06-01T00:00:00Z'), null]);
   });
 
   it('ATDO fixture with every season finished: the latest is chosen although the list is oldest first', async () => {
@@ -442,20 +450,40 @@ describe('league/tournament/list: t_date = 0 is not a date, createTime orders th
 // 7. A stale status 25 / 20 never hides the latest finished season (owner's check of real TDO)
 // ---------------------------------------------------------------------------
 
-describe('status 25 / 20 count as current only when newer than the latest finished season', () => {
+describe('status 25 / 20 come after the latest finished season, and only when newer than it', () => {
   const TDO = 'lg_3qgW_6619';
   const t = (tournamentId: string, status: number, startedAt: number | null) => ({ tournamentId, title: tournamentId, status, startedAt, listIndex: 0 });
 
-  it('old 25 / 20 fall back to the latest finished; a newer 25 / 20 is current; 30 still comes first', () => {
+  it('old 25 / 20 are dropped; a newer 25 / 20 follows the latest finished; 30 still comes first', () => {
     const stale = [t('test25', 25, 1), t('oldEntry20', 20, 2), t('latest40', 40, 5), t('older40', 40, 3)];
     expect(seasonPriorityGroups(stale).map(tids)).toEqual([['latest40']]);
-    expect(seasonPriorityGroups([...stale, t('next25', 25, 6)]).map(tids)).toEqual([['next25'], ['latest40']]);
-    expect(seasonPriorityGroups([...stale, t('next20', 20, 6)]).map(tids)).toEqual([['next20'], ['latest40']]);
+    expect(seasonPriorityGroups([...stale, t('next25', 25, 6)]).map(tids)).toEqual([['latest40'], ['next25']]);
+    expect(seasonPriorityGroups([...stale, t('next20', 20, 6)]).map(tids)).toEqual([['latest40'], ['next20']]);
     expect(seasonPriorityGroups([...stale, t('live30', 30, 4)]).map(tids)).toEqual([['live30'], ['latest40']]);
+    expect(defaultSeasonId([...stale, t('next25', 25, 6)])).toBe('latest40');
+    expect(defaultSeasonId([...stale, t('next25', 25, 6), t('live30', 30, 4)])).toBe('live30');
     // Started on the same day is not newer.
     expect(seasonPriorityGroups([t('same25', 25, 5), t('latest40', 40, 5)]).map(tids)).toEqual([['latest40']]);
-    // Without a date on either side staleness cannot be shown: still a candidate.
-    expect(seasonPriorityGroups([t('undated25', 25, null), t('latest40', 40, 5)]).map(tids)).toEqual([['undated25'], ['latest40']]);
+    // Without a date on either side staleness cannot be shown: still a candidate, after the finished one.
+    expect(seasonPriorityGroups([t('undated25', 25, null), t('latest40', 40, 5)]).map(tids)).toEqual([['latest40'], ['undated25']]);
+  });
+
+  it('real TDO on 2026-12-17: 2026/4th (25, t_date 0) is listed first but 2026/3rd (40) is the default', () => {
+    const parsed = parseLeagueTournaments(
+      {
+        result: 0,
+        list: [
+          { tdid: 't_AGFj_0259', title: 'TDO 2026/4th', status: 25, t_date: 0, createTime: 1796920150 },
+          { tdid: 't_i3FQ_9507', title: 'TDO 2026/3rd', status: 40, t_date: 0, createTime: 1790122869 },
+          { tdid: 't_q428_0541', title: 'TDO 2026/2nd', status: 40, t_date: 1774485960, createTime: 1781929970 },
+        ],
+      },
+      TDO,
+    );
+    expect(parsed.tournaments.map((x) => x.startedAt)).toEqual([null, null, 1774485960 * 1000]);
+    expect(tids(newestFirst(parsed.tournaments))).toEqual(['t_AGFj_0259', 't_i3FQ_9507', 't_q428_0541']);
+    expect(defaultSeasonId(parsed.tournaments)).toBe('t_i3FQ_9507');
+    expect(seasonPriorityGroups(parsed.tournaments).map(tids)).toEqual([['t_i3FQ_9507'], ['t_AGFj_0259']]);
   });
 
   // TDO-like, as real TDO: an organiser's test tournament left at status 25 long ago.
@@ -486,9 +514,9 @@ describe('status 25 / 20 count as current only when newer than the latest finish
     expect(browse.choices.map((choice) => choice.name)).not.toContain('検証A');
   });
 
-  it('a new season at 25 after the latest finished one: the new season', async () => {
+  it('a new season at 25 after the latest finished one: offered after the finished one', async () => {
     const next = { ...testTournament, tournamentId: 't_TDwi_7101', title: '2026 冬', startDate: '2026-12-01' };
     const browse = await browseLeague(league([next, ...allFinished(), testTournament]), TDO);
-    expect(browse.candidates.map((x) => x.tournamentId)).toEqual(['t_TDwi_7101']);
+    expect(browse.candidates.map((x) => x.tournamentId)).toEqual(['t_TDth_7002', 't_TDwi_7101']);
   });
 });

@@ -16,6 +16,7 @@ import type {
   N01TournamentSummary,
 } from './types';
 import { knownLeague } from './leagueRegistry';
+import { N01_STATUS } from './types';
 import { newestFirst, pickSeasonByMembership, seasonPriorityGroups } from './seasonResolver';
 import { entryById, findTeamEntries, identityOfEntry, teamChoices, type TeamChoice } from './teamResolver';
 import { resolveDivision } from './divisionResolver';
@@ -110,7 +111,11 @@ export async function browseLeague(
     onProgress('season', 'error');
     throw new N01Error('notFound', 'このリーグには開催中・受付中・終了済みのシーズンがありません。', 'league/tournament/list');
   }
-  const candidates = await Promise.all(groups[0].map((t) => client.tournament(t.tournamentId)));
+  // In progress first. With none, the latest finished season and any newer one not started yet
+  // are offered together: a team that entered only the next season can still be linked, and one
+  // in both chooses (a season before its start is not the current one by itself).
+  const offered = groups[0][0].status === N01_STATUS.RUNNING ? groups[0] : groups.flat();
+  const candidates = await Promise.all(offered.map((t) => client.tournament(t.tournamentId)));
   onProgress('season', 'done');
   return {
     league: { leagueId, title: leagueTitleOf(leagueId, list.league.title, fallbackTitle) },
@@ -138,7 +143,15 @@ export async function resolveLinkedTeam(
 ): Promise<LinkedResolution> {
   onProgress('season', 'running');
   const list = await client.leagueTournaments(binding.leagueId);
-  const groups = seasonPriorityGroups(list.tournaments);
+  // Never go back in time: a team already synced in a newer season that is no longer
+  // found there (most often a renamed team) is not silently re-synced to an older one.
+  const order = newestFirst(list.tournaments).map((t) => t.tournamentId);
+  const lastIndex = order.indexOf(binding.lastTournamentId);
+  const notOlder = (id: string): boolean => lastIndex < 0 || order.indexOf(id) <= lastIndex;
+  // A team kept on a season not started yet stays there until it starts (the finished one is older).
+  const groups = seasonPriorityGroups(list.tournaments)
+    .map((group) => group.filter((t) => notOlder(t.tournamentId)))
+    .filter((group) => group.length > 0);
   const details = new Map<string, N01Tournament>();
   for (const group of groups) {
     const fetched = await Promise.all(group.map((t) => client.tournament(t.tournamentId)));
@@ -163,11 +176,6 @@ export async function resolveLinkedTeam(
   };
   if (pick.kind === 'notFound') return { kind: 'teamNotFound', browse: notFoundBrowse() };
 
-  // Never go back in time: a team already synced in a newer season that is no longer
-  // found there (most often a renamed team) is not silently re-synced to an older one.
-  const order = newestFirst(list.tournaments).map((t) => t.tournamentId);
-  const lastIndex = order.indexOf(binding.lastTournamentId);
-  const notOlder = (id: string): boolean => lastIndex < 0 || order.indexOf(id) <= lastIndex;
   const ids = (pick.kind === 'resolved' ? [pick.tournamentId] : pick.tournamentIds).filter(notOlder);
   if (ids.length === 0) {
     onProgress('season', 'error');

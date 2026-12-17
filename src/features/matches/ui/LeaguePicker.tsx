@@ -1,24 +1,31 @@
 import { useState } from 'react';
 import { KNOWN_LEAGUES } from '../../../integrations/n01/leagueRegistry';
 import { describeN01Error } from '../../../integrations/n01/client';
-import { useN01Environment } from '../../../state/n01Environment';
 import type { WatchSettings } from '../../../domain/types';
 import { useMatchesApiFactory } from '../environment';
 import { parseCompetitionReference } from '../competition';
 import type { BrowseCategory } from '../browse';
 import { useFollowed } from './useMatchContext';
 import { FollowedChip } from './BrowseView';
-import { BROWSE_CATEGORIES } from '../browse';
+import { BROWSE_CATEGORIES, LEAGUE_PAGE, TOURNAMENT_PAGE, TOURNAMENT_STATUS_LABEL, appendPage, browseLabel, mayHaveMore } from '../browse';
 
 /**
  * What to watch: a league (its seasons), a tournament or event, or one match. The known
- * leagues are one tap; anything else on n01 by name, id or page link. Leagues and tournaments
- * are searched together.
+ * leagues are one tap; anything else on n01 by name, id or page link. A name is searched in
+ * n01's two official lists at once, each kept apart and in its own order (the same conditions
+ * as the n01リーグ / n01トーナメント lists, checked against the official pages on 2026-12-17).
  */
 
 interface Hit {
   target: WatchSettings;
   note: string;
+}
+
+interface HitGroup {
+  category: Extract<BrowseCategory, 'league' | 'tournament'>;
+  hits: Hit[];
+  /** n01 returned a full page: the list goes on in the official list. */
+  more: boolean;
 }
 
 /**
@@ -29,7 +36,6 @@ interface Hit {
  */
 const MAJOR_EVENTS = ['JDO', 'D-TOUR', 'THE STEEL', 'JAPAN OPEN'] as const;
 
-const STATUS: Record<number, string> = { 10: '準備中', 20: '受付中', 25: '作成中', 30: '開催中', 40: '終了' };
 
 export function LeaguePicker({
   onPick,
@@ -42,17 +48,16 @@ export function LeaguePicker({
   onPick: (target: WatchSettings, listed?: boolean) => void;
   /** A pasted match id or link: open that one game. */
   onMatch?: (mid: string) => void;
-  /** n01 公式メニューの一覧 (n01オンライン → n01トーナメント → n01リーグ) を開く。 */
-  onBrowse?: (category: BrowseCategory) => void;
+  /** n01 公式メニューの一覧 (n01オンライン → n01トーナメント → n01リーグ) を開く。`keyword`: その語で検索した一覧。 */
+  onBrowse?: (category: BrowseCategory, keyword?: string) => void;
   /** 注目選手の試合を開く (注目選手が登録されているときだけ表示)。 */
   onFollowed?: () => void;
   current?: string | null;
 }): React.JSX.Element {
-  const environment = useN01Environment();
   const followedCount = useFollowed().names.size;
   const factory = useMatchesApiFactory();
   const [query, setQuery] = useState('');
-  const [state, setState] = useState<{ kind: 'idle' } | { kind: 'busy' } | { kind: 'error'; message: string } | { kind: 'hits'; hits: Hit[] }>({ kind: 'idle' });
+  const [state, setState] = useState<{ kind: 'idle' } | { kind: 'busy' } | { kind: 'error'; message: string } | { kind: 'hits'; keyword: string; groups: HitGroup[] }>({ kind: 'idle' });
 
   const search = async (typed: string = query): Promise<void> => {
     const text = typed.trim();
@@ -75,21 +80,32 @@ export function LeaguePicker({
       return;
     }
     setState({ kind: 'busy' });
-    const [leagues, tournaments] = await Promise.allSettled([environment.createClient().searchLeagues(text), factory().searchCompetitions(text)]);
+    const api = factory();
+    const [leagues, tournaments] = await Promise.allSettled([api.browseLeagues({ keyword: text }), api.browseTournaments({ keyword: text })]);
     if (leagues.status === 'rejected' && tournaments.status === 'rejected') {
       setState({ kind: 'error', message: describeN01Error(leagues.reason) });
       return;
     }
-    const hits: Hit[] = [
-      ...(leagues.status === 'fulfilled' ? leagues.value.slice(0, 30).map((hit) => ({ target: { kind: 'league' as const, id: hit.leagueId, title: hit.title || hit.leagueId }, note: 'リーグ' })) : []),
-      ...(tournaments.status === 'fulfilled'
-        ? tournaments.value
-            .filter((hit) => !hit.leagueId)
-            .slice(0, 25)
-            .map((hit) => ({ target: { kind: 'tournament' as const, id: hit.tdid, title: hit.title || hit.tdid }, note: `大会 ・ ${STATUS[hit.status ?? 0] ?? ''}` }))
-        : []),
-    ];
-    setState({ kind: 'hits', hits });
+    // 公式と同じ順のまま。同じ ID が重なったら最初の位置だけ残す。
+    const groups: HitGroup[] = [];
+    if (leagues.status === 'fulfilled') {
+      groups.push({
+        category: 'league',
+        hits: appendPage([], leagues.value.items, (item) => item.lgid).items.map((item) => ({ target: { kind: 'league' as const, id: item.lgid, title: item.title || item.lgid }, note: 'リーグ' })),
+        more: mayHaveMore(leagues.value.rows, LEAGUE_PAGE),
+      });
+    }
+    if (tournaments.status === 'fulfilled') {
+      groups.push({
+        category: 'tournament',
+        hits: appendPage([], tournaments.value.items, (item) => item.tdid).items.map((item) => ({
+          target: { kind: 'tournament' as const, id: item.tdid, title: item.title || item.tdid },
+          note: TOURNAMENT_STATUS_LABEL[item.status ?? 0] ?? '大会',
+        })),
+        more: mayHaveMore(tournaments.value.rows, TOURNAMENT_PAGE),
+      });
+    }
+    setState({ kind: 'hits', keyword: text, groups });
   };
 
   return (
@@ -173,18 +189,33 @@ export function LeaguePicker({
         </p>
       ) : null}
       {state.kind === 'hits' ? (
-        state.hits.length === 0 ? (
+        state.groups.every((group) => group.hits.length === 0) ? (
           <p className="small-text muted">見つかりませんでした。</p>
         ) : (
-          <ul className="league-hits">
-            {state.hits.map((hit) => (
-              <li key={`${hit.target.kind}:${hit.target.id}`}>
-                <button type="button" className="btn ghost small" onClick={() => onPick(hit.target, true)}>
-                  {hit.target.title} <span className="muted small-text">({hit.note})</span>
-                </button>
-              </li>
-            ))}
-          </ul>
+          state.groups.map((group) =>
+            group.hits.length === 0 ? null : (
+              <section key={group.category} className="league-hit-group" aria-labelledby={`league-hits-${group.category}`} data-testid={`league-hits-${group.category}`}>
+                <h3 id={`league-hits-${group.category}`} className="browse-entries-title">
+                  {browseLabel(group.category)}
+                  <span className="muted small-text"> ・ 公式と同じ並び ({group.category === 'league' ? '更新順' : 'アクティブ順'})</span>
+                </h3>
+                <ul className="league-hits">
+                  {group.hits.map((hit) => (
+                    <li key={`${hit.target.kind}:${hit.target.id}`}>
+                      <button type="button" className="btn ghost small" onClick={() => onPick(hit.target, true)}>
+                        {hit.target.title} <span className="muted small-text">({hit.note})</span>
+                      </button>
+                    </li>
+                  ))}
+                </ul>
+                {group.more && onBrowse ? (
+                  <button type="button" className="btn ghost small" onClick={() => onBrowse(group.category, state.keyword)}>
+                    続きを{browseLabel(group.category)}の一覧で見る
+                  </button>
+                ) : null}
+              </section>
+            ),
+          )
         )
       ) : null}
     </div>
