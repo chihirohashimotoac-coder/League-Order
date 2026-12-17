@@ -9400,6 +9400,8 @@ ul.plain {
   --draw-gap: 12px;
   --draw-unit: 64px;
   position: relative;
+  /* 1 本指の縦横スクロールはブラウザ、2 本指のピンチは表の拡大・縮小 (useBracketZoom)。 */
+  touch-action: pan-x pan-y;
   max-width: 100%;
   max-height: min(78vh, 960px);
   overflow: auto;
@@ -9407,6 +9409,21 @@ ul.plain {
   border: 1px solid var(--color-border);
   border-radius: var(--radius-md);
   background: var(--color-paper);
+}
+.draw-zoom {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px;
+  min-width: 0;
+}
+.draw-zoom .btn {
+  min-width: 44px;
+  min-height: 44px;
+  font-variant-numeric: tabular-nums;
+}
+.draw-zoom-hint {
+  margin-left: 4px;
 }
 .draw-scroll:focus-visible {
   outline: 2px solid var(--color-accent);

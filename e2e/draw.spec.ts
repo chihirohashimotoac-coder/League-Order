@@ -129,6 +129,115 @@ test('対戦表から試合一覧に切り替えられる', async ({ page }) => 
   await expect(page.getByTestId('competition-match')).toHaveCount(rows.length);
 });
 
+const gridZoom = (page: Page): Promise<number> => page.getByTestId('draw-bracket').locator('.draw-grid').evaluate((element) => Number(getComputedStyle(element).zoom));
+
+test('対戦表の拡大・縮小: ボタンと + / - / 0 キー、100% に戻す。表だけが変わり、ページは横に広がらない', async ({ page }) => {
+  await page.setViewportSize({ width: 320, height: 640 });
+  await open(page);
+  const zoomBar = page.getByTestId('draw-zoom');
+  const reset = page.getByTestId('draw-zoom-reset');
+  await expect(reset).toHaveText('100%');
+  await expect(reset).toBeDisabled();
+  const before = await page.getByTestId('draw-bracket').locator('button[data-testid="draw-match"]').first().boundingBox();
+  await zoomBar.getByRole('button', { name: '拡大' }).click();
+  await expect(reset).toHaveText('125%');
+  expect(await gridZoom(page)).toBeCloseTo(1.25);
+  const after = await page.getByTestId('draw-bracket').locator('button[data-testid="draw-match"]').first().boundingBox();
+  expect(after!.height).toBeCloseTo(before!.height * 1.25, 0);
+  await noSidewaysScroll(page);
+  await reset.click();
+  await expect(reset).toHaveText('100%');
+  // キー: 表の枠にフォーカスがあるときだけ。
+  const bracket = page.getByTestId('draw-bracket');
+  await bracket.focus();
+  await page.keyboard.press('-');
+  await expect(reset).toHaveText('80%');
+  await page.keyboard.press('0');
+  await expect(reset).toHaveText('100%');
+  await page.getByRole('searchbox', { name: '選手名で対戦表を検索' }).fill('-');
+  await expect(reset).toHaveText('100%');
+});
+
+test('対戦表の拡大のまま: 検索・ラウンド移動・試合を開いて戻る (倍率と位置がそのまま)', async ({ page }) => {
+  await open(page);
+  const bracket = page.getByTestId('draw-bracket');
+  await page.getByTestId('draw-zoom').getByRole('button', { name: '拡大' }).click();
+  await page.getByTestId('draw-zoom').getByRole('button', { name: '拡大' }).click();
+  await expect(page.getByTestId('draw-zoom-reset')).toHaveText('150%');
+  await page.getByTestId('draw-round-chips').getByRole('button', { name: '決勝', exact: true }).click();
+  const final = bracket.locator('[data-round="4"] [data-testid="draw-match"]');
+  await expect.poll(async () => {
+    const [outer, inner] = [await bracket.boundingBox(), await final.boundingBox()];
+    return inner!.x >= outer!.x - 1 && inner!.x + inner!.width <= outer!.x + outer!.width + 1;
+  }).toBe(true);
+  await page.getByRole('searchbox', { name: '選手名で対戦表を検索' }).fill(name(table[table.length - 1][0]));
+  await expect(page.getByTestId('draw-hits')).toHaveText('一致 5 件中 1 件目');
+  await page.getByRole('searchbox', { name: '選手名で対戦表を検索' }).fill('');
+  const target = bracket.locator('[data-round="1"] button[data-testid="draw-match"]').nth(3);
+  // 検索の移動 (なめらかなスクロール) が終わってから、試合ページから戻る前の位置を決める (倍率 1 の 160, 420 と同じ所)。
+  await page.waitForTimeout(800);
+  await bracket.evaluate((element) => element.scrollTo(240, 630));
+  await page.waitForTimeout(200);
+  const kept = await bracket.evaluate((element) => [element.scrollLeft, element.scrollTop]);
+  await target.click();
+  await expect(page).toHaveURL(/m=dg1x3/u);
+  await page.getByTestId('set-page-back').click();
+  await expect(page.getByTestId('draw-view')).toBeVisible();
+  await expect(page.getByTestId('draw-zoom-reset')).toHaveText('150%');
+  await expect.poll(() => bracket.evaluate((element) => [element.scrollLeft, element.scrollTop])).toEqual(kept);
+});
+
+/** 2 本指のピンチ (CDP のタッチ)。`from`・`to` は 2 本の指の間隔 (px)。 */
+async function pinch(page: Page, center: { x: number; y: number }, from: number, to: number): Promise<void> {
+  const cdp = await page.context().newCDPSession(page);
+  const points = (gap: number) => [
+    { x: center.x - gap / 2, y: center.y, id: 0 },
+    { x: center.x + gap / 2, y: center.y, id: 1 },
+  ];
+  await cdp.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: points(from) });
+  for (let step = 1; step <= 8; step += 1) {
+    await cdp.send('Input.dispatchTouchEvent', { type: 'touchMove', touchPoints: points(from + ((to - from) * step) / 8) });
+  }
+  await cdp.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] });
+  await cdp.detach();
+}
+
+test('スマホ: 表の中の 2 本指のピンチで、指の間を中心に拡大・縮小。直後のタップで試合は開かない', async ({ page }, info) => {
+  test.skip(info.project.name !== 'mobile', 'タッチはスマホの設定だけ');
+  await open(page);
+  const bracket = page.getByTestId('draw-bracket');
+  await bracket.scrollIntoViewIfNeeded();
+  const box = (await bracket.boundingBox())!;
+  const center = { x: box.x + box.width / 2, y: box.y + box.height / 2 };
+  // 指の間の点の下にある表の点 (倍率 1 の座標)。
+  const pointBefore = await bracket.evaluate((element, c) => {
+    const rect = element.getBoundingClientRect();
+    return { x: element.scrollLeft + c.x - rect.left - element.clientLeft, y: element.scrollTop + c.y - rect.top - element.clientTop };
+  }, center);
+  await pinch(page, center, 80, 160);
+  await expect(page.getByTestId('draw-zoom-reset')).toHaveText('200%');
+  const pointAfter = await bracket.evaluate((element, c) => {
+    const rect = element.getBoundingClientRect();
+    return { x: (element.scrollLeft + c.x - rect.left - element.clientLeft) / 2, y: (element.scrollTop + c.y - rect.top - element.clientTop) / 2 };
+  }, center);
+  expect(Math.abs(pointAfter.x - pointBefore.x)).toBeLessThanOrEqual(2);
+  expect(Math.abs(pointAfter.y - pointBefore.y)).toBeLessThanOrEqual(2);
+  // ピンチの直後のタップは試合を開かない。
+  const match = bracket.locator('button[data-testid="draw-match"]').first();
+  await page.evaluate(() => {
+    const element = document.querySelector('[data-testid="draw-bracket"] button[data-testid="draw-match"]') as HTMLElement;
+    element.click();
+  });
+  await expect(page).not.toHaveURL(/m=/u);
+  await noSidewaysScroll(page);
+  // 縮小のピンチ、100% に戻す。
+  await pinch(page, center, 200, 100);
+  await expect(page.getByTestId('draw-zoom-reset')).toHaveText('100%');
+  await page.waitForTimeout(500);
+  await match.click();
+  await expect(page).toHaveURL(/m=/u);
+});
+
 for (const theme of ['stadium', 'clean']) {
   test(`theme ${theme}: 対戦表が WCAG AA`, async ({ page }, info) => {
     await open(page, theme);

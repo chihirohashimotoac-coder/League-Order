@@ -1,0 +1,145 @@
+import { useCallback, useEffect, useRef, useState } from 'react';
+import type { RefObject } from 'react';
+
+/**
+ * トーナメント表 (横・縦にスクロールする枠の中の表) だけの拡大・縮小。
+ *
+ * - スマホ: 枠の中の 2 本指のピンチ。指の間の点を中心に拡大・縮小し、2 本指のまま動かせば表も一緒に動く。
+ *   1 本指の縦横スクロールはブラウザのまま (枠は `touch-action: pan-x pan-y`)。枠の外のピンチ (ページ全体の
+ *   拡大) は止めない。ピンチの直後に指を離したときの「タップ」は試合を開かない (誤遷移の防止)。
+ * - PC など: 縮小・倍率 (押すと 100% に戻す)・拡大のボタン。枠にフォーカスがあるときは + / - / 0 キー。
+ *   Ctrl + ホイール (ブラウザの拡大) は横取りしない。
+ * - 倍率は CSS の `zoom` で表 (`.draw-grid`) にだけ掛ける: スクロールできる範囲・位置の計算 (getBoundingClientRect)
+ *   がそのまま合う。倍率は画面を離れて戻っても保つ (DrawView が残っている間)。
+ */
+
+export const ZOOM_MIN = 0.5;
+export const ZOOM_MAX = 2;
+/** ボタンで選ぶ倍率。 */
+export const ZOOM_STEPS = [0.5, 0.67, 0.8, 1, 1.25, 1.5, 2] as const;
+/** ピンチの指を離してから、タップを試合を開く操作として受け付けない時間。 */
+export const PINCH_CLICK_GUARD_MS = 400;
+
+export const clampZoom = (zoom: number): number => Math.min(ZOOM_MAX, Math.max(ZOOM_MIN, Math.round(zoom * 100) / 100));
+
+/** 今の倍率から、ボタンの一段上 (`+1`)・一段下 (`-1`) の倍率。 */
+export function stepZoom(zoom: number, direction: 1 | -1): number {
+  if (direction > 0) return ZOOM_STEPS.find((step) => step > zoom + 0.001) ?? ZOOM_MAX;
+  return [...ZOOM_STEPS].reverse().find((step) => step < zoom - 0.001) ?? ZOOM_MIN;
+}
+
+/**
+ * 表の上の点 `point` (倍率 1 の座標) を、枠の左上から `focus` px の位置に置くスクロール量。
+ */
+export const scrollToKeep = (point: number, zoom: number, focus: number): number => Math.max(0, point * zoom - focus);
+
+const distance = (touches: TouchList): number => Math.hypot(touches[0].clientX - touches[1].clientX, touches[0].clientY - touches[1].clientY);
+const middle = (touches: TouchList): { x: number; y: number } => ({ x: (touches[0].clientX + touches[1].clientX) / 2, y: (touches[0].clientY + touches[1].clientY) / 2 });
+
+export interface BracketZoom {
+  zoom: number;
+  /** ボタン・キー: 枠の中央を中心に一段。 */
+  zoomBy: (direction: 1 | -1) => void;
+  reset: () => void;
+  /** 枠の click (キャプチャ): ピンチの直後のタップを止める。 */
+  onClickCapture: (event: React.MouseEvent) => void;
+  /** 枠の keydown: + / - / 0 (枠そのものにフォーカスがあるときだけ)。 */
+  onKeyDown: (event: React.KeyboardEvent) => void;
+}
+
+/** `active`: 表 (枠) を表示しているとき。 */
+export function useBracketZoom(scroller: RefObject<HTMLDivElement | null>, grid: RefObject<HTMLDivElement | null>, active: boolean): BracketZoom {
+  const [zoom, setZoom] = useState(1);
+  const current = useRef(1);
+  const guardUntil = useRef(0);
+  const pinching = useRef(false);
+
+  /** 倍率を `next` に。`point` (表の点、倍率 1 の座標。省略時は `focus` の下の点) を、枠の左上から `focus` px に置く。 */
+  const apply = useCallback(
+    (next: number, point: { x: number; y: number } | null, focus: { x: number; y: number } | null): void => {
+      const box = scroller.current;
+      const inner = grid.current;
+      if (!box || !inner) return;
+      const to = clampZoom(next);
+      const from = current.current;
+      const at = focus ?? { x: box.clientWidth / 2, y: box.clientHeight / 2 };
+      const kept = point ?? { x: (box.scrollLeft + at.x) / from, y: (box.scrollTop + at.y) / from };
+      if (to !== from) {
+        inner.style.zoom = String(to);
+        current.current = to;
+      }
+      box.scrollLeft = scrollToKeep(kept.x, to, at.x);
+      box.scrollTop = scrollToKeep(kept.y, to, at.y);
+    },
+    [scroller, grid],
+  );
+
+  useEffect(() => {
+    const box = scroller.current;
+    if (!box || !active) return;
+    let start: { distance: number; zoom: number; point: { x: number; y: number } } | null = null;
+    const local = (touches: TouchList): { x: number; y: number } => {
+      const rect = box.getBoundingClientRect();
+      const mid = middle(touches);
+      return { x: mid.x - rect.left - box.clientLeft, y: mid.y - rect.top - box.clientTop };
+    };
+    const onStart = (event: TouchEvent): void => {
+      if (event.touches.length !== 2) return;
+      event.preventDefault();
+      const at = local(event.touches);
+      start = { distance: Math.max(1, distance(event.touches)), zoom: current.current, point: { x: (box.scrollLeft + at.x) / current.current, y: (box.scrollTop + at.y) / current.current } };
+      pinching.current = true;
+    };
+    const onMove = (event: TouchEvent): void => {
+      if (!start || event.touches.length !== 2) return;
+      event.preventDefault();
+      apply(start.zoom * (distance(event.touches) / start.distance), start.point, local(event.touches));
+    };
+    const onEnd = (event: TouchEvent): void => {
+      if (!start || event.touches.length >= 2) return;
+      start = null;
+      pinching.current = false;
+      guardUntil.current = performance.now() + PINCH_CLICK_GUARD_MS;
+      setZoom(current.current);
+    };
+    // Safari: ページ全体の拡大を、枠の中のピンチでは起こさない (枠の外は止めない)。
+    const onGesture = (event: Event): void => event.preventDefault();
+    box.addEventListener('touchstart', onStart, { passive: false });
+    box.addEventListener('touchmove', onMove, { passive: false });
+    box.addEventListener('touchend', onEnd);
+    box.addEventListener('touchcancel', onEnd);
+    box.addEventListener('gesturestart', onGesture);
+    return () => {
+      box.removeEventListener('touchstart', onStart);
+      box.removeEventListener('touchmove', onMove);
+      box.removeEventListener('touchend', onEnd);
+      box.removeEventListener('touchcancel', onEnd);
+      box.removeEventListener('gesturestart', onGesture);
+    };
+  }, [scroller, active, apply]);
+
+  const set = (next: number): void => {
+    apply(next, null, null);
+    setZoom(current.current);
+  };
+
+  return {
+    zoom,
+    zoomBy: (direction) => set(stepZoom(current.current, direction)),
+    reset: () => set(1),
+    onClickCapture: (event) => {
+      if (pinching.current || performance.now() < guardUntil.current) {
+        event.preventDefault();
+        event.stopPropagation();
+      }
+    },
+    onKeyDown: (event) => {
+      if (event.target !== event.currentTarget || event.ctrlKey || event.metaKey || event.altKey) return;
+      if (event.key === '+' || event.key === '=') set(stepZoom(current.current, 1));
+      else if (event.key === '-') set(stepZoom(current.current, -1));
+      else if (event.key === '0') set(1);
+      else return;
+      event.preventDefault();
+    },
+  };
+}

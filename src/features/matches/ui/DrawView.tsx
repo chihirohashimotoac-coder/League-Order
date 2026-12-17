@@ -5,6 +5,7 @@ import { drawIndex, matchLive, rowScore } from '../draw';
 import type { DrawBracket, DrawMatch } from '../draw';
 import { RankingSearch, matchesQuery } from './rankingList';
 import { WatchShownContext } from './useScreenWake';
+import { ZOOM_MAX, ZOOM_MIN, useBracketZoom } from './useBracketZoom';
 
 /**
  * 対戦表 (トーナメント表・予選グループ)。n01 の大会文書 (`doc.draw`) をそのまま並べる:
@@ -140,7 +141,9 @@ export function DrawView({
   useEffect(() => setCursor(0), [query, shownSection]);
 
   const scroller = useRef<HTMLDivElement | null>(null);
+  const grid = useRef<HTMLDivElement | null>(null);
   const root = useRef<HTMLDivElement | null>(null);
+  const zoom = useBracketZoom(scroller, grid, bracket !== null);
   const bring = (element: Element | null | undefined, inline: 'start' | 'center' = 'center'): void => {
     const box = scroller.current;
     if (!box || !element) return;
@@ -225,6 +228,20 @@ export function DrawView({
             </span>
           ) : null}
         </div>
+        {bracket ? (
+          <div className="draw-zoom" role="group" aria-label="トーナメント表の拡大・縮小" data-testid="draw-zoom">
+            <button type="button" className="btn small ghost icon" onClick={() => zoom.zoomBy(-1)} disabled={zoom.zoom <= ZOOM_MIN} aria-label="縮小">
+              −
+            </button>
+            <button type="button" className="btn small ghost draw-zoom-level" onClick={zoom.reset} disabled={zoom.zoom === 1} aria-label={`表示倍率 ${Math.round(zoom.zoom * 100)}%。100% に戻す`} data-testid="draw-zoom-reset">
+              {Math.round(zoom.zoom * 100)}%
+            </button>
+            <button type="button" className="btn small ghost icon" onClick={() => zoom.zoomBy(1)} disabled={zoom.zoom >= ZOOM_MAX} aria-label="拡大">
+              ＋
+            </button>
+            <span className="muted small-text draw-zoom-hint">スマホは 2 本指で拡大・縮小</span>
+          </div>
+        ) : null}
         {bracket && bracket.rounds.length > 1 ? (
           <div className="chip-row round-chips" role="group" aria-label="ラウンドへ移動" data-testid="draw-round-chips">
             {bracket.rounds.map((_, round) => (
@@ -237,8 +254,18 @@ export function DrawView({
       </div>
       {bracket ? (
         <>
-          <div className="draw-scroll" ref={scroller} onScroll={remember} tabIndex={0} role="region" aria-label={`${sections.find(([key]) => key === shownSection)?.[1] ?? 'トーナメント表'} (横・縦にスクロール)`} data-testid="draw-bracket">
-            <div className="draw-grid" style={{ ['--draw-rows' as string]: rows }}>
+          <div
+            className="draw-scroll"
+            ref={scroller}
+            onScroll={remember}
+            onClickCapture={zoom.onClickCapture}
+            onKeyDown={zoom.onKeyDown}
+            tabIndex={0}
+            role="region"
+            aria-label={`${sections.find(([key]) => key === shownSection)?.[1] ?? 'トーナメント表'} (横・縦にスクロール、+ / - で拡大・縮小)`}
+            data-testid="draw-bracket"
+          >
+            <div className="draw-grid" ref={grid} style={{ ['--draw-rows' as string]: rows, zoom: zoom.zoom }}>
               {bracket.rounds.map((list, round) => (
                 <section key={round} className="draw-round" data-round={round} aria-label={roundName(doc, bracket, round)}>
                   <h4 className="draw-round-head">{roundName(doc, bracket, round)}</h4>
