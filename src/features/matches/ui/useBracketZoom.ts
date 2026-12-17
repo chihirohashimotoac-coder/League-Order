@@ -110,10 +110,17 @@ export function useBracketZoom(scroller: RefObject<HTMLDivElement | null>, grid:
       guardUntil.current = performance.now() + PINCH_CLICK_GUARD_MS;
       setZoom(current.current);
     };
-    // Safari: 枠の中で始まった 2 本指のピンチ (touchstart で受けたもの) のときだけ、ページ全体の拡大を止める。
-    // 枠の外の指を含むピンチの gesturestart は止めない。
+    // Safari: gesturestart は 2 本目の touchstart より先に届く。ジェスチャーの中心 (2 本の指の間) が枠の中なら
+    // ページ全体の拡大を止め、枠の外なら止めない。座標がなければ、受け付けたピンチのときだけ止める。
+    // shortcut: 枠の端をまたぐピンチの扱いは中心の位置で決まる。iOS 実機で確かめたら見直す。
     const onGesture = (event: Event): void => {
-      if (start) event.preventDefault();
+      const { clientX, clientY } = event as Event & { clientX?: number; clientY?: number };
+      if (typeof clientX !== 'number' || typeof clientY !== 'number') {
+        if (start) event.preventDefault();
+        return;
+      }
+      const rect = box.getBoundingClientRect();
+      if (clientX >= rect.left && clientX <= rect.right && clientY >= rect.top && clientY <= rect.bottom) event.preventDefault();
     };
     box.addEventListener('touchstart', onStart, { passive: false });
     box.addEventListener('touchmove', onMove, { passive: false });
