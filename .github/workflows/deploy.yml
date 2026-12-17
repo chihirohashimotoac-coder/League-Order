@@ -19,13 +19,14 @@ name: Build, verify and publish to GitHub Pages
 # rather than annotate it. Steps run in order and a failure ends the job, so nothing
 # reaches `gh-pages` unless everything before it passed.
 #
-# Two jobs, so that only the publish holds write access. `verify` runs every check and the
+# Separate jobs, so that only the publish holds write access. `verify` runs every check and the
 # build with a read-only token and no credentials left in the checkout, so code that runs
 # during install, tests or the build cannot push. It hands the verified `dist/` to `publish`
 # as an artifact of this run, with a checksum of every file; `publish` runs only on main and
 # only when `verify` passed, checks the files against that checksum, and pushes them as they
 # are: no checkout, no install, no rebuild. The checksum guards the hand-over, not `verify`
 # itself: code that runs there (dependencies, tests) is trusted not to rewrite `dist/`.
+# `main-only` decides, with no access and no repository code, whether this run may publish.
 
 on:
   push:
