@@ -24,7 +24,8 @@ name: Build, verify and publish to GitHub Pages
 # during install, tests or the build cannot push. It hands the verified `dist/` to `publish`
 # as an artifact of this run, with a checksum of every file; `publish` runs only on main and
 # only when `verify` passed, checks the files against that checksum, and pushes them as they
-# are: no checkout, no install, no rebuild.
+# are: no checkout, no install, no rebuild. The checksum guards the hand-over, not `verify`
+# itself: code that runs there (dependencies, tests) is trusted not to rewrite `dist/`.
 
 on:
   push:
@@ -155,21 +156,30 @@ jobs:
           if-no-files-found: error
           retention-days: 1
 
+  # Main only, compared exactly: `==` in an `if` ignores case (a branch `Main` would pass),
+  # so the check runs in a shell, in a job that runs no repository code and holds no access.
+  main-only:
+    name: Publish only from main
+    runs-on: ubuntu-latest
+    permissions: {}
+    outputs:
+      is-main: ${{ steps.ref.outputs.is-main }}
+    steps:
+      - id: ref
+        run: |
+          if [ "$GITHUB_REF" = refs/heads/main ]; then echo "is-main=true" >> "$GITHUB_OUTPUT"; else echo "not main ($GITHUB_REF): verify only, no publish"; fi
+
   publish:
     name: Publish to gh-pages
-    needs: verify
-    # `needs` already skips this unless every step of `verify` succeeded; main only, so a
-    # manual run on another branch still verifies everything but never publishes.
-    if: github.ref == 'refs/heads/main'
+    needs: [verify, main-only]
+    # `needs` skips this unless every step of `verify` succeeded. A manual run on another
+    # branch still verifies everything but never publishes.
+    if: needs.main-only.outputs.is-main == 'true'
     runs-on: ubuntu-latest
     permissions:
       # Only to push the built site to the `gh-pages` branch.
       contents: write
     steps:
-      # The `if` above compares without regard to case (`Main` would pass); this does not.
-      - name: Refuse anything but main
-        run: test "$GITHUB_REF" = refs/heads/main || { echo "not main ($GITHUB_REF) — refusing to publish"; exit 1; }
-
       - name: Download the verified site
         uses: actions/download-artifact@v4
         with:
