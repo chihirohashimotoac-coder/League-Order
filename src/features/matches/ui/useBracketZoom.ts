@@ -33,8 +33,8 @@ export function stepZoom(zoom: number, direction: 1 | -1): number {
  */
 export const scrollToKeep = (point: number, zoom: number, focus: number): number => Math.max(0, point * zoom - focus);
 
-const distance = (touches: TouchList): number => Math.hypot(touches[0].clientX - touches[1].clientX, touches[0].clientY - touches[1].clientY);
-const middle = (touches: TouchList): { x: number; y: number } => ({ x: (touches[0].clientX + touches[1].clientX) / 2, y: (touches[0].clientY + touches[1].clientY) / 2 });
+const distance = (touches: ArrayLike<Touch>): number => Math.hypot(touches[0].clientX - touches[1].clientX, touches[0].clientY - touches[1].clientY);
+const middle = (touches: ArrayLike<Touch>): { x: number; y: number } => ({ x: (touches[0].clientX + touches[1].clientX) / 2, y: (touches[0].clientY + touches[1].clientY) / 2 });
 
 export interface BracketZoom {
   zoom: number;
@@ -77,8 +77,14 @@ export function useBracketZoom(scroller: RefObject<HTMLDivElement | null>, grid:
   useEffect(() => {
     const box = scroller.current;
     if (!box || !active) return;
-    let start: { distance: number; zoom: number; point: { x: number; y: number } } | null = null;
-    const local = (touches: TouchList): { x: number; y: number } => {
+    let start: { ids: [number, number]; distance: number; zoom: number; point: { x: number; y: number } } | null = null;
+    /** 開始した 2 本の指 (3 本目が加わっても、この組だけを見る)。崩れたら null。 */
+    const pair = (touches: TouchList): [Touch, Touch] | null => {
+      if (!start) return null;
+      const found = start.ids.map((id) => Array.from(touches).find((touch) => touch.identifier === id));
+      return found[0] && found[1] ? [found[0], found[1]] : null;
+    };
+    const local = (touches: ArrayLike<Touch>): { x: number; y: number } => {
       const rect = box.getBoundingClientRect();
       const mid = middle(touches);
       return { x: mid.x - rect.left - box.clientLeft, y: mid.y - rect.top - box.clientTop };
@@ -88,16 +94,17 @@ export function useBracketZoom(scroller: RefObject<HTMLDivElement | null>, grid:
       if (event.touches.length !== 2 || !Array.from(event.touches).every((touch) => touch.target instanceof Node && box.contains(touch.target))) return;
       event.preventDefault();
       const at = local(event.touches);
-      start = { distance: Math.max(1, distance(event.touches)), zoom: current.current, point: { x: (box.scrollLeft + at.x) / current.current, y: (box.scrollTop + at.y) / current.current } };
+      start = { ids: [event.touches[0].identifier, event.touches[1].identifier], distance: Math.max(1, distance(event.touches)), zoom: current.current, point: { x: (box.scrollLeft + at.x) / current.current, y: (box.scrollTop + at.y) / current.current } };
       pinching.current = true;
     };
     const onMove = (event: TouchEvent): void => {
-      if (!start || event.touches.length !== 2) return;
+      const touches = pair(event.touches);
+      if (!start || !touches) return;
       event.preventDefault();
-      apply(start.zoom * (distance(event.touches) / start.distance), start.point, local(event.touches));
+      apply(start.zoom * (distance(touches) / start.distance), start.point, local(touches));
     };
     const onEnd = (event: TouchEvent): void => {
-      if (!start || event.touches.length >= 2) return;
+      if (!start || pair(event.touches)) return;
       start = null;
       pinching.current = false;
       guardUntil.current = performance.now() + PINCH_CLICK_GUARD_MS;
@@ -111,6 +118,8 @@ export function useBracketZoom(scroller: RefObject<HTMLDivElement | null>, grid:
     box.addEventListener('touchcancel', onEnd);
     box.addEventListener('gesturestart', onGesture);
     return () => {
+      // ピンチの途中で表を離れたら、そこまでの倍率で確定する。
+      if (start) setZoom(current.current);
       start = null;
       pinching.current = false;
       box.removeEventListener('touchstart', onStart);
@@ -131,8 +140,9 @@ export function useBracketZoom(scroller: RefObject<HTMLDivElement | null>, grid:
     zoomBy: (direction) => set(stepZoom(current.current, direction)),
     reset: () => set(1),
     onClickCapture: (event) => {
-      // キーボードで押したとき (detail 0) は止めない。
-      if (event.detail !== 0 && (pinching.current || performance.now() < guardUntil.current)) {
+      // 止めるのは指のタップだけ (キーボード = detail 0、マウス・ペンは止めない)。
+      const pointer = (event.nativeEvent as PointerEvent).pointerType;
+      if (event.detail !== 0 && pointer !== 'mouse' && pointer !== 'pen' && (pinching.current || performance.now() < guardUntil.current)) {
         event.preventDefault();
         event.stopPropagation();
       }

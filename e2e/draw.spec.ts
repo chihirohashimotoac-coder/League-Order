@@ -258,6 +258,31 @@ test('スマホ: 1 本でも表の枠の外で始まった 2 本指では、表�
   await expect(page.getByTestId('draw-zoom-reset')).toHaveText('100%');
 });
 
+test('スマホ: ピンチの 2 本の組が崩れたら (1 本離して別の指が残っても) 表の拡大は止まる', async ({ page }, info) => {
+  test.skip(info.project.name !== 'mobile', 'タッチはスマホの設定だけ');
+  await open(page);
+  const bracket = page.getByTestId('draw-bracket');
+  await bracket.scrollIntoViewIfNeeded();
+  const box = (await bracket.boundingBox())!;
+  const cy = box.y + box.height / 2;
+  const a = { x: box.x + box.width / 2 - 30, y: cy, id: 0 };
+  const b = { x: box.x + box.width / 2 + 30, y: cy, id: 1 };
+  const outside = { x: box.x + box.width / 2, y: box.y - 20, id: 2 };
+  const cdp = await page.context().newCDPSession(page);
+  await cdp.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [a, b] });
+  await cdp.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [a, b, outside] });
+  // 枠の中の 1 本 (a) を離し、残った b と枠の外の指を広げる。
+  // CDP の touchEnd は、離した指を並べる。
+  await cdp.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [a] });
+  for (let step = 1; step <= 6; step += 1) {
+    await cdp.send('Input.dispatchTouchEvent', { type: 'touchMove', touchPoints: [{ ...b, x: b.x + step * 20 }, { ...outside, y: outside.y - step * 20 }] });
+  }
+  await cdp.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [b, outside] });
+  await cdp.detach();
+  await expect(page.getByTestId('draw-zoom-reset')).toHaveText('100%');
+  expect(await gridZoom(page)).toBeCloseTo(1);
+});
+
 for (const theme of ['stadium', 'clean']) {
   test(`theme ${theme}: 対戦表が WCAG AA`, async ({ page }, info) => {
     await open(page, theme);
