@@ -164,7 +164,8 @@ export default function WatchPage({ initialTab, onNavigate }: { initialTab: Watc
   const season = data.kind === 'ready' ? data.value.season : null;
   // A league's event that is not played as a league table (an open tournament kept under a
   // league, as JDO's are: brackets, round robins): shown with the tournament views.
-  const notStarted = league !== null && season !== null && isBeforeStart(season.status);
+  // シーズン本体の状態を優先し、欠けていれば一覧の状態 (どちらも n01 の値、推測で補わない)。
+  const notStarted = league !== null && season !== null && isBeforeStart(season.status ?? listed?.status ?? null);
   const bracketEvent = league !== null && season !== null && !notStarted && season.divisions.length === 0 ? season : null;
   const teamMap = useRegisteredTeamMap(season);
   const registered = useMemo(() => [...teamMap.keys()], [teamMap]);
@@ -1271,26 +1272,33 @@ function UsageTable({ teamId, data, onPlayer }: { teamId: string; data: SeasonDa
 
 /** 開催前のシーズン: 状態・公式の開催予定日・部門とエントリー (n01 の公開情報) だけを出す。 */
 function PreStartSeason({ season, listed }: { season: SeasonDocument; listed: N01TournamentSummary | undefined }): React.JSX.Element {
-  const note = listed ? seasonNote(listed, Date.now()) : seasonStatusLabel(season.status);
+  const status = season.status ?? listed?.status ?? null;
+  const note = listed ? seasonNote({ ...listed, status }, Date.now()) : seasonStatusLabel(status);
+  // 部門に入っていない公開済みのエントリー (リーグ表がまだない受付中など)。
+  const placed = new Set(season.divisions.flatMap((division) => division.teamIds));
+  const unplaced = [...season.teams.entries()].filter(([id]) => !placed.has(id)).map(([, name]) => name);
   return (
     <section className="pre-start-season" aria-labelledby="pre-start-title" data-testid="season-pre-start">
       <p className="notice warn small-text" role="status" data-testid="season-unfixed">
-        このシーズンは{seasonStatusLabel(season.status)}です。リーグ表・日程・順位・成績は n01 でまだ確定していないため表示しません。
+        このシーズンは{seasonStatusLabel(status)}です。リーグ表・日程・順位・成績は n01 でまだ確定していないため表示しません。
       </p>
       <h3 id="pre-start-title" className="browse-entries-title">
         {season.title}
         {note ? <span className="muted small-text"> ・ {note}</span> : null}
       </h3>
-      {season.divisions.length > 0 ? (
-        season.divisions.map((division) => (
-          <div key={division.index} className="pre-start-division">
-            <h4 className="small-text">{division.title || '部門'}</h4>
-            <p className="small-text">{division.teamIds.map((id) => season.teams.get(id) ?? id).join('・') || 'エントリーはまだありません。'}</p>
-          </div>
-        ))
-      ) : (
-        <p className="muted small-text">部門・エントリーは n01 でまだ公開されていません。</p>
-      )}
+      {season.divisions.map((division) => (
+        <div key={division.index} className="pre-start-division">
+          <h4 className="small-text">{division.title || '部門'}</h4>
+          <p className="small-text">{division.teamIds.map((id) => season.teams.get(id) ?? id).join('・') || 'エントリーはまだありません。'}</p>
+        </div>
+      ))}
+      {unplaced.length > 0 ? (
+        <div className="pre-start-division" data-testid="season-pre-start-entries">
+          <h4 className="small-text">{season.divisions.length > 0 ? '部門未定のエントリー' : 'エントリー'}</h4>
+          <p className="small-text">{unplaced.join('・')}</p>
+        </div>
+      ) : null}
+      {season.divisions.length === 0 && unplaced.length === 0 ? <p className="muted small-text">部門・エントリーは n01 でまだ公開されていません。</p> : null}
       {season.url ? (
         <p className="small-text">
           <a href={season.url} target="_blank" rel="noreferrer noopener">

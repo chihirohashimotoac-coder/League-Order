@@ -90,6 +90,14 @@ describe('next match', () => {
     expect(jstToday(FIXTURE_NOW)).toBe('2026-10-07');
   });
 
+  it('a season not started yet (25): its schedule is not fixed, so no next match is synced, with a note', async () => {
+    const c = client();
+    const { data } = await kalavinka(c);
+    const fetched = await fetchIntelligence(c, { ...data, tournament: { ...data.tournament, status: 25 } }, { historyDepth: 0, now: () => FIXTURE_NOW });
+    expect(fetched.resolution).toEqual({ kind: 'none' });
+    expect(fetched.notes).toContain('このシーズンはリーグ表作成中です。n01 で日程が確定していないため、次の対戦は同期しません。');
+  });
+
   it('a missing schedule is not fatal: no next match, and a note', async () => {
     const { fetched } = await intelligence(0, { override: (request) => (request.operation === 'league/schedule/get' ? FAIL : undefined) });
     expect(fetched.resolution).toEqual({ kind: 'none' });
