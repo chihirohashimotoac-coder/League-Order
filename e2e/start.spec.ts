@@ -150,10 +150,12 @@ test.describe('online and other leagues', () => {
     await wizard.getByRole('button', { name: '検索', exact: true }).click();
     await wizard.getByRole('button', { name: /TDA\s*lg_Ev9v_7379/ }).click();
     await wizard.getByRole('button', { name: /スターズ/ }).click();
+    // 開催中がないので、最新の終了と受付中の両方に登録があるチームはシーズンを選ぶ。
+    await wizard.getByRole('region', { name: 'シーズンを選択' }).getByRole('button', { name: /2026 Winter \(受付中\)/ }).click();
     await expect(wizard.getByTestId('n01-preview')).toBeVisible();
     await wizard.getByRole('button', { name: 'このチームを作成' }).click();
     await expect(page.getByTestId('n01-team-status')).toContainText('TDA');
-    expect(server.log).toContain('league/list?keyword=TDA');
+    expect(server.log).toContain('league/list?keyword=TDA&order=desc&sort=updateTime');
   });
 
   test('an online league n01 does not have (Light League): explained, then made by hand, n01 offline', async ({ page }) => {
