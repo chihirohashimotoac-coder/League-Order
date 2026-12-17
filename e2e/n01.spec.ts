@@ -4,6 +4,7 @@ import { pinFixtureClock, serveN01, type N01ServerControl } from './n01Server';
 import { clickGenerate } from './ruleQuestions';
 import { waitForRest } from './axe';
 import { tab } from './nav';
+import { candidateStatOverflow } from './candidateCards';
 
 /**
  * n01 integration in a real browser, against the fixture n01 server.
@@ -168,6 +169,13 @@ test.describe('n01 league native sync (Phase 1)', () => {
     await expect(panel).toContainText('通常の勝利優先');
     await expect(page.locator('.tag.predict')).toHaveCount(7);
     await audit(page, 'RESULT (opponent-optimised)');
+    // 推定勝率・期待勝数の行があっても、4 枚の候補カード (スマホは 2 × 2) の数値は枠の内側に収まる。
+    await expect(page.locator('.candidate-tab dt', { hasText: '推定勝率' })).toHaveCount(4);
+    for (const width of [320, 360, 390, 430, 1280]) {
+      await page.setViewportSize({ width, height: 900 });
+      await expect.poll(() => candidateStatOverflow(page), { message: `${width}px` }).toBeLessThanOrEqual(0.5);
+      expect(await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth), `${width}px`).toBeLessThanOrEqual(1);
+    }
   });
 });
 

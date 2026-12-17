@@ -87,6 +87,16 @@ const gap = (box: Locator): Promise<number> => box.evaluate((el) => el.scrollHei
 const top = (box: Locator): Promise<number> => box.evaluate((el) => el.scrollTop);
 const pageTop = (page: Page): Promise<number> => page.evaluate(() => document.scrollingElement!.scrollTop);
 const following = (box: Locator): Promise<string | null> => box.getAttribute('data-following');
+/** Waits until the box's own smooth scroll has stopped (the same position 150 ms apart). */
+async function settled(page: Page, box: Locator): Promise<void> {
+  await expect
+    .poll(async () => {
+      const before = await top(box);
+      await page.waitForTimeout(150);
+      return (await top(box)) - before;
+    })
+    .toBe(0);
+}
 /** Visits drawn in the box (Scored cells holding a number). */
 const drawn = (box: Locator): Promise<number> => box.evaluate((el) => [...el.querySelectorAll('tbody tr:not(.start) td.sc')].filter((td) => /^\d+$/u.test(td.textContent ?? '')).length);
 
@@ -148,6 +158,7 @@ test.describe('U02: the live score sheet follows the newest visit', () => {
     // Reading earlier rounds: following stops, the position is kept through two more updates.
     await readHistory(page, box, isMobile);
     await expect.poll(() => following(box)).toBe('false');
+    await settled(page, box); // the wheel stops following as it turns: read the position once it stopped
     const reading = await top(box);
     expect(await gap(box)).toBeGreaterThan(40);
     await expect(page.getByTestId('follow-latest')).toBeVisible();
@@ -181,6 +192,7 @@ test.describe('U02: the live score sheet follows the newest visit', () => {
     await box.focus();
     await page.keyboard.press('Home');
     await expect.poll(() => following(box)).toBe('false');
+    await expect.poll(() => top(box)).toBe(0); // the keyboard scroll has finished (a visit during it: the test below)
     game.visits.push(24);
     game.rev += 1;
     await expect.poll(() => drawn(box)).toBe(29);
@@ -224,6 +236,101 @@ test.describe('U02: the live score sheet follows the newest visit', () => {
     await expect.poll(() => drawn(page.getByTestId('live-scroll'))).toBe(22);
     await expect.poll(() => gap(page.getByTestId('live-scroll'))).toBeLessThanOrEqual(2);
     expect(await following(page.getByTestId('live-scroll'))).toBe('true');
+  });
+
+  test('a re-read with the same visits never moves the sheet, so a keyboard scroll is not cut short', async ({ page }) => {
+    // n01 answers every read with a new object even when nothing changed. Moving the box to the
+    // newest row on such a read (it is already there) used to cancel a Home/End scroll that had
+    // just started: the sheet stopped a row short (seen in CI, 39 px).
+    const game: Game = { mid: 'c003_db01', schid: 'db01', visits: Array.from({ length: 24 }, (_, i) => 10 + (i % 7)), rev: 0 };
+    const log = await serve(page, game);
+    const box = await openLive(page);
+    await expect.poll(() => drawn(box)).toBe(24);
+    await expect.poll(() => gap(box)).toBeLessThanOrEqual(2);
+    expect(await following(box)).toBe('true');
+    // Count every move of the box made by the app (scrollTo / scrollTop), not by the viewer.
+    await box.evaluate((el) => {
+      const w = window as unknown as { sheetMoves: number };
+      w.sheetMoves = 0;
+      const scrollTop = Object.getOwnPropertyDescriptor(Element.prototype, 'scrollTop')!;
+      Object.defineProperty(el, 'scrollTop', {
+        configurable: true,
+        get: () => scrollTop.get!.call(el),
+        set: (value: number) => {
+          w.sheetMoves += 1;
+          scrollTop.set!.call(el, value);
+        },
+      });
+      const scrollTo = el.scrollTo.bind(el) as (...args: unknown[]) => void;
+      el.scrollTo = ((...args: unknown[]) => {
+        w.sheetMoves += 1;
+        scrollTo(...args);
+      }) as typeof el.scrollTo;
+    });
+    const moves = (): Promise<number> => page.evaluate(() => (window as unknown as { sheetMoves: number }).sheetMoves);
+    // Count from two frames on: a first size notice of the box still due is not a re-read.
+    await page.evaluate(() => new Promise<void>((resolve) => requestAnimationFrame(() => requestAnimationFrame(() => resolve()))));
+    await page.evaluate(() => ((window as unknown as { sheetMoves: number }).sheetMoves = 0));
+    const reads = (): number => log.filter((entry) => entry.startsWith('match/live')).length;
+
+    // Two more reads with the same visits: the sheet is not touched.
+    const before = reads();
+    await expect.poll(reads, { timeout: 15_000 }).toBeGreaterThanOrEqual(before + 2);
+    await page.waitForTimeout(300);
+    expect(await moves()).toBe(0);
+
+    // A real new visit while following still brings the newest row into view.
+    game.visits.push(20);
+    game.rev += 1;
+    await expect.poll(() => drawn(box)).toBe(25);
+    expect(await gap(box)).toBeLessThanOrEqual(2);
+    expect(await moves()).toBeGreaterThan(0);
+
+    // Home, with same-content reads arriving meanwhile: reaches the very start and stays there.
+    await box.focus();
+    await page.keyboard.press('Home');
+    await expect.poll(() => top(box)).toBe(0);
+    expect(await following(box)).toBe('false');
+    const reading = reads();
+    await expect.poll(reads, { timeout: 15_000 }).toBeGreaterThanOrEqual(reading + 2);
+    expect(await top(box)).toBe(0);
+    // End follows again.
+    await page.keyboard.press('End');
+    await expect.poll(() => following(box)).toBe('true');
+    await expect.poll(() => gap(box)).toBeLessThanOrEqual(2);
+  });
+
+  test('a new visit arriving just as Home is pressed does not cut the scroll short', async ({ page }) => {
+    // Home scrolls smoothly: for its first frames the box is still within a row of the end, so it
+    // read as "following", and a new visit drawn then pulled it back to the newest row.
+    const game: Game = { mid: 'c003_db01', schid: 'db01', visits: Array.from({ length: 24 }, (_, i) => 10 + (i % 7)), rev: 0 };
+    await serve(page, game);
+    const box = await openLive(page);
+    await expect.poll(() => drawn(box)).toBe(24);
+    await expect.poll(() => gap(box)).toBeLessThanOrEqual(2);
+    // Hold the next read of the live score; answer it, with a new visit, right after Home.
+    let release!: () => void;
+    let arrived!: () => void;
+    const gate = new Promise<void>((resolve) => (release = resolve));
+    const waiting = new Promise<void>((resolve) => (arrived = resolve));
+    await page.route(
+      (url) => url.pathname.endsWith('/match/live'),
+      async (route) => {
+        arrived();
+        await gate;
+        await route.fallback();
+      },
+      { times: 1 },
+    );
+    await waiting;
+    game.visits.push(20);
+    game.rev += 1;
+    await box.focus();
+    await page.keyboard.press('Home');
+    release();
+    await expect.poll(() => drawn(box)).toBe(25);
+    await expect.poll(() => top(box)).toBe(0);
+    expect(await following(box)).toBe('false');
   });
 
   test('with reduced motion the sheet jumps to the newest visit (no animation to pile up)', async ({ page }) => {

@@ -1,6 +1,7 @@
 import { expect, test, type Page } from '@playwright/test';
 import { clickGenerate } from './ruleQuestions';
 import { tab } from './nav';
+import { candidateStatOverflow } from './candidateCards';
 
 /**
  * vNext regressions in a real browser: text selection inside sheets, Rating + PPR,
@@ -327,6 +328,10 @@ test.describe('light theme', () => {
         () => document.documentElement.scrollWidth - document.documentElement.clientWidth,
       );
       expect(overflow).toBeLessThanOrEqual(1);
+      // 候補カードの数値 (出場差・役割最多・連続・平均) がカードの枠からはみ出さない。
+      // 端末のフォントで文字幅が変わっても成り立つこと (v1.17.0 の CI で 320px が 3px はみ出した)。
+      const statOverflow = await candidateStatOverflow(page);
+      expect(statOverflow, 'candidate stats overflow their card').toBeLessThanOrEqual(0.5);
       // Selection reads as solid accent + border + check, not a glow.
       const selected = page.locator('.candidate-tab[aria-pressed="true"]');
       await expect(selected.locator('.c-current')).toBeVisible();
