@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { seededRng } from './behavior';
 import { HarimaruController } from './controller';
-import { DEFAULT_ANIMATION, DEFAULT_BEHAVIOR, DEFAULT_INTERACTION, DEFAULT_MOTION, DEFAULT_TIMING } from './params';
+import { DEFAULT_ANIMATION, DEFAULT_BEHAVIOR, DEFAULT_INTERACTION, DEFAULT_MOTION, DEFAULT_TIMING, SPRITE } from './params';
 import type { Rect } from './terrain';
 import type { MeasuredTerrain } from './terrainDom';
 
@@ -643,13 +643,54 @@ describe('HarimaruController (PR2)', () => {
     make2({ behavior: only({ jump: 1, idle: 0.0001 }), motion: { reconsiderChance: 0 } }).start();
     entered();
     for (let i = 0; i < 2_000 && controller.snapshot().action !== 'hopJump'; i += 1) advance(16);
+    // 踏み切ったあと (空中)。
+    advance(400);
     expect(controller.snapshot().airborne).toBe(true);
+    expect(controller.snapshot().abs?.y).toBeLessThan(300 - SPRITE.height);
     const event = new Event('transitionrun', { bubbles: true });
     Object.defineProperty(event, 'propertyName', { value: 'transform' });
     tile.dispatchEvent(event);
     expect(controller.snapshot().events).toContain('jump:aborted');
     expect(controller.snapshot().airborne).toBe(false);
     expect(sprite.dataset.visible).toBe('false');
+  });
+
+  // 0 = 最初の段 (縁を見る 160ms) の間、200 = 2 段目 (構え jumpPrep 110ms) の間。
+  it.each([0, 200])('踏み切る前 (縁を見る・構えの間、%i ms) に立っている足場が動き始めたら、消えずに跳ぶのをやめて、上辺に合わせて一緒に動く', (wait) => {
+    // PC のホームで、浮いていたタイルからマウスが離れ (元の高さへ戻り始め)、ちょうど小ジャンプの構えに入っていた場面。
+    const start = document.createElement('div');
+    const target = document.createElement('div');
+    root.append(start, target);
+    let startTop = 300;
+    start.getBoundingClientRect = () => ({ left: 100, right: 300, top: startTop, bottom: startTop + 80, width: 200, height: 80, x: 100, y: startTop, toJSON: () => ({}) }) as DOMRect;
+    target.getBoundingClientRect = () => ({ left: 340, right: 600, top: 296, bottom: 380, width: 260, height: 84, x: 340, y: 296, toJSON: () => ({}) }) as DOMRect;
+    current = { ...terrain([{ left: 100, right: 300, top: 300 }, { left: 340, right: 600, top: 296 }]), elements: [start, target] };
+    make2({ behavior: only({ jump: 1, idle: 0.0001 }), motion: { reconsiderChance: 0 } }).start();
+    entered();
+    for (let i = 0; i < 2_000 && controller.snapshot().action !== 'hopJump'; i += 1) advance(16);
+    if (wait > 0) advance(wait);
+    // 踏み切る前: まだ出発の足場の上に立っている。
+    expect(controller.snapshot().airborne).toBe(true);
+    expect(controller.snapshot().abs?.y).toBe(300 - SPRITE.height);
+    const run = (type: string): void => {
+      const event = new Event(type, { bubbles: true });
+      Object.defineProperty(event, 'propertyName', { value: 'transform' });
+      start.dispatchEvent(event);
+    };
+    run('transitionrun');
+    let state = controller.snapshot();
+    expect(state.events).not.toContain('jump:aborted');
+    expect(state.events).toContain('jump:skipped:moving');
+    expect(state.airborne).toBe(false);
+    expect(state.placed).toBe(true);
+    expect(sprite.dataset.visible).toBe('true');
+    startTop = 302;
+    advance(50);
+    expect(controller.snapshot().top).toBe(302);
+    run('transitionend');
+    state = controller.snapshot();
+    expect(state.placed).toBe(true);
+    expect(sprite.dataset.visible).toBe('true');
   });
 
   it('踏切の前から足場が動いている途中なら跳ばない (動いたあとの高さが分からない)', () => {
