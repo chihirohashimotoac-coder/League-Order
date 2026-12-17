@@ -464,6 +464,19 @@ for (const width of [360, 820, 1280]) {
   });
 }
 
+test('名前の検索: 片方の種類だけ n01 が失敗したら、その種類は失敗と出し、もう片方は出す (「見つかりませんでした」にしない)', async ({ page }) => {
+  await start(page);
+  await page.route(/\/api\/v1\/league\/list\?/u, (route) =>
+    route.fulfill({ status: 200, contentType: 'application/json', headers: { 'access-control-allow-origin': '*' }, body: JSON.stringify({ result: -54, error: 'timeout' }) }),
+  );
+  const box = page.getByRole('textbox', { name: 'リーグ・大会を検索' });
+  await box.fill('o');
+  await box.press('Enter');
+  await expect(page.getByTestId('league-hits-league-error')).toContainText('n01リーグの検索');
+  await expect(page.getByTestId('league-hits-tournament').getByRole('listitem').first()).toBeVisible();
+  await expect(page.getByText('見つかりませんでした。')).toHaveCount(0);
+});
+
 test('名前の検索: n01リーグ・n01トーナメントを公式と同じ条件・並びで、種類ごとに分けて出し、続きは一覧で同じ語のまま見られる', async ({ page }) => {
   const control = await start(page);
   const box = page.getByRole('textbox', { name: 'リーグ・大会を検索' });

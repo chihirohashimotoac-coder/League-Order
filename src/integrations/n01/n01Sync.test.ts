@@ -296,6 +296,18 @@ describe('season resolution', () => {
     expect(browse.candidates.map((x) => x.status)).toEqual([40, 20]);
   });
 
+  it('TDA: an open season that cannot be read is left out; the finished one is still offered', async () => {
+    const c = client();
+    const read = c.tournament.bind(c);
+    c.tournament = async (id) => {
+      const tournament = await read(id);
+      if (tournament.status === 20) throw new Error('unreadable');
+      return tournament;
+    };
+    const browse = await browseLeague(c, TDA);
+    expect(browse.candidates.map((x) => x.status)).toEqual([40]);
+  });
+
   it('a renamed team is not found, and is never fuzzily remapped', async () => {
     const data = await kalavinka();
     const plan = planN01Sync({ team: TEAM, localPlayers: [], existingFormat: null, data, now: FIXTURE_NOW, newId: ids('a') });

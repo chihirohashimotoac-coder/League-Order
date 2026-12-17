@@ -387,6 +387,18 @@ describe('status 25 (building the bracket) is not in progress: it comes after th
     const plan = planN01Sync({ team: { id: 'team_st', name: 'スターズ', createdAt: 0 }, localPlayers: [], existingFormat: null, data, now: FIXTURE_NOW, newId: ids('b') });
     expect(await resolveLinkedTeam(c(), plan.team.n01!)).toEqual({ kind: 'ok', selection });
   });
+
+  it('a team kept on a season not started yet is still found when it has the same date as the latest finished one', async () => {
+    const sameDay = generateLeague({
+      ...tdaSpec(),
+      seasons: tdaSpec().seasons.map((season) => (season.tournamentId === 't_TAop_8101' ? { ...season, status: 25 as const, startDate: '2026-06-04' } : season)),
+    });
+    const sameDayClient = new N01Client(createFixtureTransport({ datasets: [sameDay.dataset] }), { now: () => FIXTURE_NOW });
+    const selection = { leagueId: TDA, leagueTitle: 'TDA', tournamentId: 't_TAop_8101', teamTpid: 'St3w' };
+    const data = await fetchTeamData(client(), selection, () => FIXTURE_NOW);
+    const plan = planN01Sync({ team: { id: 'team_st', name: 'スターズ', createdAt: 0 }, localPlayers: [], existingFormat: null, data, now: FIXTURE_NOW, newId: ids('c') });
+    expect(await resolveLinkedTeam(sameDayClient, plan.team.n01!)).toEqual({ kind: 'ok', selection });
+  });
 });
 
 // ---------------------------------------------------------------------------

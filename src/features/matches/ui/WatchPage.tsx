@@ -562,6 +562,12 @@ export default function WatchPage({ initialTab, onNavigate }: { initialTab: Watc
           </p>
         ) : null}
         {data.kind === 'error' ? <Retry message={data.message} onRetry={() => setRefresh((n) => n + 1)} /> : null}
+        {/* 開催前のシーズン: リーグ表がまだない (部門が空で大会の表示になる) ときも出す。 */}
+        {league && season && isBeforeStart(season.status) ? (
+          <p className="notice warn small-text" role="status" data-testid="season-unfixed">
+            このシーズンは{seasonStatusLabel(season.status)}です。{bracketEvent ? '対戦表' : 'リーグ表'}・日程・結果は n01 でまだ確定していません。
+          </p>
+        ) : null}
         {bracketEvent ? (
           <TournamentHub
             key={`${bracketEvent.tournamentId}:${refresh}`}
@@ -580,11 +586,6 @@ export default function WatchPage({ initialTab, onNavigate }: { initialTab: Watc
               <p className="muted small-text matches-meta">
                 n01 公式データ ・ 取得 {formatClock(data.fetchedAt)}
                 {registered.length ? ` ・ 登録チーム ${registered.map((id) => data.value.season.teams.get(id)).join('・')}` : ''}
-              </p>
-            ) : null}
-            {league && isBeforeStart(data.value.season.status) ? (
-              <p className="notice warn small-text" role="status" data-testid="season-unfixed">
-                このシーズンは{seasonStatusLabel(data.value.season.status)}です。リーグ表・日程・結果は n01 でまだ確定していません。
               </p>
             ) : null}
             {/* 途中のページで止まった一覧は上限の案内ではなく、取得エラー (再試行) として出す。 */}

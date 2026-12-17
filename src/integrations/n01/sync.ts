@@ -17,7 +17,7 @@ import type {
 } from './types';
 import { knownLeague } from './leagueRegistry';
 import { N01_STATUS } from './types';
-import { newestFirst, pickSeasonByMembership, seasonPriorityGroups } from './seasonResolver';
+import { isBeforeStart, newestFirst, pickSeasonByMembership, seasonPriorityGroups } from './seasonResolver';
 import { entryById, findTeamEntries, identityOfEntry, teamChoices, type TeamChoice } from './teamResolver';
 import { resolveDivision } from './divisionResolver';
 import { buildManagedFormat, describeFormat, disciplineOf, formatShape } from './formatResolver';
@@ -114,8 +114,13 @@ export async function browseLeague(
   // In progress first. With none, the latest finished season and any newer one not started yet
   // are offered together: a team that entered only the next season can still be linked, and one
   // in both chooses (a season before its start is not the current one by itself).
-  const offered = groups[0][0].status === N01_STATUS.RUNNING ? groups[0] : groups.flat();
-  const candidates = await Promise.all(offered.map((t) => client.tournament(t.tournamentId)));
+  const offered = groups[0][0].status === N01_STATUS.RUNNING ? [] : groups.slice(1).flat();
+  const [first, extra] = await Promise.all([
+    Promise.all(groups[0].map((t) => client.tournament(t.tournamentId))),
+    // A season not started yet that cannot be read is left out; the finished one is still offered.
+    Promise.allSettled(offered.map((t) => client.tournament(t.tournamentId))),
+  ]);
+  const candidates = [...first, ...extra.flatMap((result) => (result.status === 'fulfilled' ? [result.value] : []))];
   onProgress('season', 'done');
   return {
     league: { leagueId, title: leagueTitleOf(leagueId, list.league.title, fallbackTitle) },
@@ -152,6 +157,10 @@ export async function resolveLinkedTeam(
   const groups = seasonPriorityGroups(list.tournaments)
     .map((group) => group.filter((t) => notOlder(t.tournamentId)))
     .filter((group) => group.length > 0);
+  // The season the team is kept on, not started yet, is looked at last even when the general
+  // rule leaves it out (the same date as the latest finished one, for example).
+  const linked = list.tournaments.find((t) => t.tournamentId === binding.lastTournamentId);
+  if (linked && isBeforeStart(linked.status) && !groups.some((group) => group.includes(linked))) groups.push([linked]);
   const details = new Map<string, N01Tournament>();
   for (const group of groups) {
     const fetched = await Promise.all(group.map((t) => client.tournament(t.tournamentId)));

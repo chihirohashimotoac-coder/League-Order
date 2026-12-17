@@ -26,6 +26,8 @@ interface HitGroup {
   hits: Hit[];
   /** n01 returned a full page: the list goes on in the official list. */
   more: boolean;
+  /** この種類の検索だけ失敗した (もう一方は出す)。 */
+  failed?: string;
 }
 
 /**
@@ -88,14 +90,16 @@ export function LeaguePicker({
     }
     // 公式と同じ順のまま。同じ ID が重なったら最初の位置だけ残す。
     const groups: HitGroup[] = [];
-    if (leagues.status === 'fulfilled') {
+    if (leagues.status === 'rejected') groups.push({ category: 'league', hits: [], more: false, failed: describeN01Error(leagues.reason) });
+    else {
       groups.push({
         category: 'league',
         hits: appendPage([], leagues.value.items, (item) => item.lgid).items.map((item) => ({ target: { kind: 'league' as const, id: item.lgid, title: item.title || item.lgid }, note: 'リーグ' })),
         more: mayHaveMore(leagues.value.rows, LEAGUE_PAGE),
       });
     }
-    if (tournaments.status === 'fulfilled') {
+    if (tournaments.status === 'rejected') groups.push({ category: 'tournament', hits: [], more: false, failed: describeN01Error(tournaments.reason) });
+    else {
       groups.push({
         category: 'tournament',
         hits: appendPage([], tournaments.value.items, (item) => item.tdid).items.map((item) => ({
@@ -189,11 +193,15 @@ export function LeaguePicker({
         </p>
       ) : null}
       {state.kind === 'hits' ? (
-        state.groups.every((group) => group.hits.length === 0) ? (
+        state.groups.every((group) => group.hits.length === 0 && !group.failed) ? (
           <p className="small-text muted">見つかりませんでした。</p>
         ) : (
           state.groups.map((group) =>
-            group.hits.length === 0 ? null : (
+            group.failed ? (
+              <p key={group.category} className="small-text" role="alert" data-testid={`league-hits-${group.category}-error`}>
+                {browseLabel(group.category)}の検索: {group.failed}
+              </p>
+            ) : group.hits.length === 0 ? null : (
               <section key={group.category} className="league-hit-group" aria-labelledby={`league-hits-${group.category}`} data-testid={`league-hits-${group.category}`}>
                 <h3 id={`league-hits-${group.category}`} className="browse-entries-title">
                   {browseLabel(group.category)}
