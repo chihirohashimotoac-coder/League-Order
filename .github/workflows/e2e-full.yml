@@ -42,9 +42,8 @@ jobs:
       - name: Install Playwright Chromium
         run: npx playwright install --with-deps chromium
 
-      # TEMPORARY (revert before review): repeat the flaky harimaru hover test 10 times, no retries.
       - name: End-to-end tests (mobile and desktop)
-        run: npx playwright test e2e/harimaru.spec.ts:249 --project=desktop --repeat-each=10 --retries=0
+        run: npm run test:e2e
 
       # As in deploy.yml: printed into the log as well as uploaded.
       - name: Print the failure context
