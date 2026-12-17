@@ -5,7 +5,7 @@ import type { RefObject } from 'react';
  * トーナメント表 (横・縦にスクロールする枠の中の表) だけの拡大・縮小。
  *
  * - スマホ: 枠の中の 2 本指のピンチ。指の間の点を中心に拡大・縮小し、2 本指のまま動かせば表も一緒に動く。
- *   1 本指の縦横スクロールはブラウザのまま (枠は `touch-action: pan-x pan-y`)。枠の外のピンチ (ページ全体の
+ *   1 本指の縦横スクロールはブラウザのまま (枠に touch-action は付けない)。枠の外のピンチ (ページ全体の
  *   拡大) は止めない。ピンチの直後に指を離したときの「タップ」は試合を開かない (誤遷移の防止)。
  * - PC など: 縮小・倍率 (押すと 100% に戻す)・拡大のボタン。枠にフォーカスがあるときは + / - / 0 キー。
  *   Ctrl + ホイール (ブラウザの拡大) は横取りしない。
@@ -110,8 +110,11 @@ export function useBracketZoom(scroller: RefObject<HTMLDivElement | null>, grid:
       guardUntil.current = performance.now() + PINCH_CLICK_GUARD_MS;
       setZoom(current.current);
     };
-    // Safari: ページ全体の拡大を、枠の中のピンチでは起こさない (枠の外は止めない)。
-    const onGesture = (event: Event): void => event.preventDefault();
+    // Safari: 枠の中で始まった 2 本指のピンチ (touchstart で受けたもの) のときだけ、ページ全体の拡大を止める。
+    // 枠の外の指を含むピンチの gesturestart は止めない。
+    const onGesture = (event: Event): void => {
+      if (start) event.preventDefault();
+    };
     box.addEventListener('touchstart', onStart, { passive: false });
     box.addEventListener('touchmove', onMove, { passive: false });
     box.addEventListener('touchend', onEnd);

@@ -9400,8 +9400,8 @@ ul.plain {
   --draw-gap: 12px;
   --draw-unit: 64px;
   position: relative;
-  /* 1 本指の縦横スクロールはブラウザ、2 本指のピンチは表の拡大・縮小 (useBracketZoom)。 */
-  touch-action: pan-x pan-y;
+  /* touch-action は付けない: pan-x pan-y だと、1 本でも枠の中の指を含むピンチで、ページ全体の拡大
+     (ブラウザのアクセシビリティの拡大) まで止まる。枠の中の 2 本指だけを useBracketZoom が止める。 */
   max-width: 100%;
   max-height: min(78vh, 960px);
   overflow: auto;

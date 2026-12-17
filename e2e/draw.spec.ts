@@ -216,6 +216,8 @@ test('スマホ: 表の中の 2 本指のピンチで、指の間を中心に拡
   }, center);
   await pinch(page, center, 80, 160);
   await expect(page.getByTestId('draw-zoom-reset')).toHaveText('200%');
+  // 枠の中の 2 本指は表だけ: ページ全体は拡大しない。
+  expect(await page.evaluate(() => window.visualViewport?.scale ?? 1)).toBe(1);
   const pointAfter = await bracket.evaluate((element, c) => {
     const rect = element.getBoundingClientRect();
     return { x: (element.scrollLeft + c.x - rect.left - element.clientLeft) / 2, y: (element.scrollTop + c.y - rect.top - element.clientTop) / 2 };
@@ -253,9 +255,11 @@ test('スマホ: 1 本でも表の枠の外で始まった 2 本指では、表�
     return record.value;
   });
   expect(prevented).toBe(false);
-  await pinch(page, { x: box.x + box.width / 2, y: box.y }, 60, 120, 'y');
+  await pinch(page, { x: box.x + box.width / 2, y: box.y }, 60, 260, 'y');
   expect(await page.evaluate(() => (window as unknown as { __record: { value: boolean } }).__record.value)).toBe(false);
   await expect(page.getByTestId('draw-zoom-reset')).toHaveText('100%');
+  // ページ全体の拡大 (ブラウザ) は効く: 枠に touch-action: pan-x pan-y を付けると、ここで止まる。
+  await expect.poll(() => page.evaluate(() => window.visualViewport?.scale ?? 1)).toBeGreaterThan(1);
 });
 
 test('スマホ: ピンチの 2 本の組が崩れたら (1 本離して別の指が残っても) 表の拡大は止まる', async ({ page }, info) => {
