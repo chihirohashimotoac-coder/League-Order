@@ -330,10 +330,22 @@ const openSheets: symbol[] = [];
 const yieldingSheets = new Set<symbol>();
 const sheetListeners = new Set<() => void>();
 let othersOpen = false;
+let anyOpen = false;
 
 function sheetsChanged(): void {
   othersOpen = openSheets.some((sheet) => !yieldingSheets.has(sheet));
+  anyOpen = openSheets.length > 0;
   for (const listener of sheetListeners) listener();
+}
+
+const subscribeSheets = (listener: () => void): (() => void) => {
+  sheetListeners.add(listener);
+  return () => void sheetListeners.delete(listener);
+};
+
+/** シート・ダイアログ (譲る側も含む) がどれか開いているか。HOME の起動演出は、閉じるまで待つ。 */
+export function useAnySheetOpen(): boolean {
+  return useSyncExternalStore(subscribeSheets, () => anyOpen, () => false);
 }
 
 /**
@@ -341,14 +353,7 @@ function sheetsChanged(): void {
  * 真の間は出さず、閉じてから出す (リンクから開いたチーム詳細・初期設定から開くフォーマット編集など)。
  */
 export function useOtherDialogOpen(): boolean {
-  return useSyncExternalStore(
-    (listener) => {
-      sheetListeners.add(listener);
-      return () => void sheetListeners.delete(listener);
-    },
-    () => othersOpen,
-    () => false,
-  );
+  return useSyncExternalStore(subscribeSheets, () => othersOpen, () => false);
 }
 
 /**
