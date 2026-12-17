@@ -13,17 +13,18 @@ test.use({ serviceWorkers: 'block' });
 const NEXT = 't_Next_0002';
 const LEAGUE = 'lg_l3hI_3397';
 
-async function serve(page: Page): Promise<string[]> {
+// 公式に公開された未来の開催日 (2099-01-10 12:00 JST)。
+const PLANNED = Date.parse('2099-01-10T03:00:00Z') / 1000;
+const BOTH = [
+  // n01 の並び (作成の新しい順)。新しいシーズンは作成中・開催日未設定。
+  { tdid: NEXT, title: 'Test League 2nd', status: 25, t_date: 0, createTime: 1_800_100_000 },
+  { tdid: TDID, title: 'Test League 1st', status: 40, t_date: 0, createTime: 1_790_000_000 },
+];
+const ONLY_BEFORE_START = [{ tdid: NEXT, title: 'Test League 2nd', status: 25, t_date: PLANNED, createTime: 1_800_100_000 }];
+
+async function serve(page: Page, list: readonly object[] = BOTH): Promise<string[]> {
   return serveN01Canned(page, undefined, (operation, q) => {
-    if (operation === 'league/tournament/list')
-      return {
-        result: 0,
-        list: [
-          // n01 の並び (作成の新しい順)。新しいシーズンは作成中・開催日未設定。
-          { tdid: NEXT, title: 'Test League 2nd', status: 25, t_date: 0, createTime: 1_800_100_000 },
-          { tdid: TDID, title: 'Test League 1st', status: 40, t_date: 0, createTime: 1_790_000_000 },
-        ],
-      };
+    if (operation === 'league/tournament/list') return { result: 0, list };
     if (operation === 'tournament/get' && q.get('tdid') === TDID) {
       const doc = tournamentDoc() as { tournament: Record<string, unknown> };
       return { ...doc, tournament: { ...doc.tournament, status: 40 } };
@@ -48,7 +49,42 @@ test('作成中の新シーズンがあっても、最新の終了シーズン�
   await select.selectOption(NEXT);
   await expect(page.getByTestId('season-label')).toHaveText('Test League 2nd (リーグ表作成中)');
   await expect(page.getByTestId('season-unfixed')).toContainText('リーグ表作成中');
-  await expect(page.getByTestId('season-unfixed')).toContainText('確定していません');
+  await expect(page.getByTestId('season-unfixed')).toContainText('確定していない');
+});
+
+/** 開催前のシーズンは、日程・試合・順位・成績を読まず、どのタブでも出さない (シーズンの情報だけ)。 */
+async function expectPreStartOnly(page: Page, log: readonly string[]): Promise<void> {
+  const panel = page.getByTestId('season-pre-start');
+  await expect(panel).toBeVisible();
+  await expect(panel.getByTestId('season-unfixed')).toContainText('リーグ表作成中');
+  for (const name of ['ライブ', '日程・結果', '順位', 'スタッツ']) {
+    await page.getByRole('tab', { name, exact: true }).click();
+    await expect(panel).toBeVisible();
+    await expect(page.getByTestId('standings-tab')).toHaveCount(0);
+  }
+  // 開催前のシーズン本体 (tournament/get) 以外は、そのシーズンについて読まない。
+  expect(log.filter((entry) => entry.includes(NEXT) && !entry.startsWith('tournament/get'))).toEqual([]);
+}
+
+test('終了と開催前が共存: 開催前を選ぶと、未確定の日程・順位・成績は読まず出さない', async ({ page }) => {
+  const log = await serve(page);
+  await page.goto(`/#/watch?l=${LEAGUE}`);
+  const select = page.getByRole('combobox', { name: 'シーズン' });
+  await expect(select).toHaveValue(TDID);
+  await expect(page.getByTestId('season-pre-start')).toHaveCount(0);
+  await select.selectOption(NEXT);
+  await expectPreStartOnly(page, log);
+  await expect(page.getByTestId('season-pre-start')).toContainText('Test League 2nd');
+});
+
+test('開催前のシーズンしかないリーグ: 空にせず、状態・公式の開催予定日・部門とエントリーを出す (日程・順位・成績は出さない)', async ({ page }) => {
+  const log = await serve(page, ONLY_BEFORE_START);
+  await page.goto(`/#/watch?l=${LEAGUE}`);
+  await expect(page.getByRole('combobox', { name: 'シーズン' })).toHaveValue(NEXT);
+  const panel = page.getByTestId('season-pre-start');
+  await expect(panel.getByRole('heading', { level: 3 })).toContainText('リーグ表作成中・開催予定 1/10');
+  await expect(panel.getByRole('heading', { level: 4 }).first()).toBeVisible();
+  await expectPreStartOnly(page, log);
 });
 
 test('シーズンを指定したリンクは、作成中のシーズンでもそのまま開く', async ({ page }) => {
@@ -56,4 +92,7 @@ test('シーズンを指定したリンクは、作成中のシーズンでも�
   await page.goto(`/#/watch?l=${LEAGUE}&t=${NEXT}`);
   await expect(page.getByRole('combobox', { name: 'シーズン' })).toHaveValue(NEXT);
   await expect(page.getByTestId('season-unfixed')).toBeVisible();
+  // リンクで開いても、未確定の日程・順位は出さない。
+  await expect(page.getByTestId('season-pre-start')).toBeVisible();
+  await expect(page.getByTestId('standings-tab')).toHaveCount(0);
 });

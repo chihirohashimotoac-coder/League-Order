@@ -9,7 +9,7 @@ import { useMatchesApiFactory } from '../../matches/environment';
 import { useSeasons } from '../../matches/ui/useMatchContext';
 import { KNOWN_LEAGUES } from '../../../integrations/n01/leagueRegistry';
 import { describeN01Error } from '../../../integrations/n01/client';
-import { defaultSeasonId, seasonNote } from '../../../integrations/n01/seasonResolver';
+import { defaultSeasonId, isBeforeStart, seasonNote, seasonStatusLabel } from '../../../integrations/n01/seasonResolver';
 import type { N01TournamentSummary } from '../../../integrations/n01/types';
 import { LeaguePicker } from '../../matches/ui/LeaguePicker';
 import type { PeriodMode, PeriodRequest } from '../seasons';
@@ -395,6 +395,7 @@ export default function AnalyticsPage({
       </>
     );
   }
+  const baseListed = explicit && seasons.kind === 'ready' ? seasons.value.find((entry) => entry.tournamentId === publicSeason) : undefined;
   const key = `${target.binding.leagueId}|${target.binding.lastTournamentId}|${target.binding.lastTeamId}|${target.publicRoster ? 'public' : team?.id}`;
   return (
     <>
@@ -402,6 +403,11 @@ export default function AnalyticsPage({
       {target.publicRoster && !target.binding.lastTeamId ? (
         <p className="small-text notice info" data-testid="analytics-pick-team">
           チームを選ぶと、そのチームの選手 (基準の季の登録選手) と、チーム内・ディビジョン内の比較を表示します。リーグ全体の比較はチームなしでも表示します。
+        </p>
+      ) : null}
+      {baseListed && isBeforeStart(baseListed.status) ? (
+        <p className="small-text notice warn" role="status" data-testid="analytics-season-unfixed">
+          このシーズンは{seasonStatusLabel(baseListed.status)}です。n01 で試合が確定していないため、このシーズンの成績はまだありません (前のシーズンは確定した試合から集計します)。
         </p>
       ) : null}
       {picked.candidate && !useCandidate ? (
