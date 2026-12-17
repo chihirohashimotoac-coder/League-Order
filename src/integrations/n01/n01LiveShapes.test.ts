@@ -388,9 +388,27 @@ describe('status 25 (building the bracket) is not in progress: it comes after th
     expect(await resolveLinkedTeam(c(), plan.team.n01!)).toEqual({ kind: 'ok', selection });
   });
 
+  it('with no season played yet, one that cannot be read is left out; all unreadable fails as before', async () => {
+    const early = generateLeague({
+      ...tdaSpec(),
+      seasons: tdaSpec().seasons.map((season) => ({ ...season, status: season.tournamentId === 't_TAop_8101' ? (25 as const) : (20 as const) })),
+    });
+    const make = (unreadable: (id: string) => boolean) => {
+      const c = new N01Client(createFixtureTransport({ datasets: [early.dataset] }), { now: () => FIXTURE_NOW });
+      const read = c.tournament.bind(c);
+      c.tournament = (id) => (unreadable(id) ? Promise.reject(new Error('unreadable')) : read(id));
+      return c;
+    };
+    const browse = await browseLeague(make((id) => id === 't_TAop_8101'), TDA);
+    expect(browse.candidates.map((t) => [t.tournamentId, t.status])).toEqual([['t_TAsu_8000', 20]]);
+    await expect(browseLeague(make(() => true), TDA)).rejects.toThrow('unreadable');
+  });
+
   it('a team kept on a season not started yet is still found when it has the same date as the latest finished one', async () => {
+    // n01 の形 (古い順に並ぶ): 同じ日付なら終了シーズンが一覧で先。チームは両方に登録されている。
     const sameDay = generateLeague({
       ...tdaSpec(),
+      shape: 'n01',
       seasons: tdaSpec().seasons.map((season) => (season.tournamentId === 't_TAop_8101' ? { ...season, status: 25 as const, startDate: '2026-06-04' } : season)),
     });
     const sameDayClient = new N01Client(createFixtureTransport({ datasets: [sameDay.dataset] }), { now: () => FIXTURE_NOW });

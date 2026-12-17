@@ -114,13 +114,16 @@ export async function browseLeague(
   // In progress first. With none, the latest finished season and any newer one not started yet
   // are offered together: a team that entered only the next season can still be linked, and one
   // in both chooses (a season before its start is not the current one by itself).
-  const offered = groups[0][0].status === N01_STATUS.RUNNING ? [] : groups.slice(1).flat();
-  const [first, extra] = await Promise.all([
-    Promise.all(groups[0].map((t) => client.tournament(t.tournamentId))),
-    // A season not started yet that cannot be read is left out; the finished one is still offered.
-    Promise.allSettled(offered.map((t) => client.tournament(t.tournamentId))),
-  ]);
-  const candidates = [...first, ...extra.flatMap((result) => (result.status === 'fulfilled' ? [result.value] : []))];
+  const offered = groups[0][0].status === N01_STATUS.RUNNING ? groups[0] : groups.flat();
+  // A season in progress or finished that cannot be read fails the browse, as before. One not
+  // started yet that cannot be read is left out, unless nothing else could be read.
+  const settled = await Promise.allSettled(offered.map((t) => client.tournament(t.tournamentId)));
+  const failed = settled.find((result, index) => result.status === 'rejected' && (!isBeforeStart(offered[index].status) || settled.every((other) => other.status === 'rejected')));
+  if (failed?.status === 'rejected') {
+    onProgress('season', 'error');
+    throw failed.reason;
+  }
+  const candidates = settled.flatMap((result) => (result.status === 'fulfilled' ? [result.value] : []));
   onProgress('season', 'done');
   return {
     league: { leagueId, title: leagueTitleOf(leagueId, list.league.title, fallbackTitle) },
@@ -157,10 +160,15 @@ export async function resolveLinkedTeam(
   const groups = seasonPriorityGroups(list.tournaments)
     .map((group) => group.filter((t) => notOlder(t.tournamentId)))
     .filter((group) => group.length > 0);
-  // The season the team is kept on, not started yet, is looked at last even when the general
+  // The season the team is kept on, not started yet, stays a candidate even when the general
   // rule leaves it out (the same date as the latest finished one, for example).
+  // It is looked at before the finished one (which may carry the same team, on the same date).
   const linked = list.tournaments.find((t) => t.tournamentId === binding.lastTournamentId);
-  if (linked && isBeforeStart(linked.status) && !groups.some((group) => group.includes(linked))) groups.push([linked]);
+  if (linked && isBeforeStart(linked.status)) {
+    const rest = groups.map((group) => group.filter((t) => t !== linked)).filter((group) => group.length > 0);
+    const at = rest[0]?.[0].status === N01_STATUS.RUNNING ? 1 : 0;
+    groups.splice(0, groups.length, ...rest.slice(0, at), [linked], ...rest.slice(at));
+  }
   const details = new Map<string, N01Tournament>();
   for (const group of groups) {
     const fetched = await Promise.all(group.map((t) => client.tournament(t.tournamentId)));
