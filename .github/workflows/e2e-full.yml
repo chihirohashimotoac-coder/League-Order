@@ -43,7 +43,7 @@ jobs:
         run: npx playwright install --with-deps chromium
 
       - name: End-to-end tests (mobile and desktop)
-        run: npx playwright test e2e/harimaruLive.spec.ts -g "過去の Leg から戻った直後" --repeat-each=10 --retries=0
+        run: npm run test:e2e
 
       # As in deploy.yml: printed into the log as well as uploaded.
       - name: Print the failure context
