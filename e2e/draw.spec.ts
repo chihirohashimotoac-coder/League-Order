@@ -188,11 +188,11 @@ test('対戦表の拡大のまま: 検索・ラウンド移動・試合を開い
 });
 
 /** 2 本指のピンチ (CDP のタッチ)。`from`・`to` は 2 本の指の間隔 (px)。 */
-async function pinch(page: Page, center: { x: number; y: number }, from: number, to: number): Promise<void> {
+async function pinch(page: Page, center: { x: number; y: number }, from: number, to: number, axis: 'x' | 'y' = 'x'): Promise<void> {
   const cdp = await page.context().newCDPSession(page);
   const points = (gap: number) => [
-    { x: center.x - gap / 2, y: center.y, id: 0 },
-    { x: center.x + gap / 2, y: center.y, id: 1 },
+    { x: center.x - (axis === 'x' ? gap / 2 : 0), y: center.y - (axis === 'y' ? gap / 2 : 0), id: 0 },
+    { x: center.x + (axis === 'x' ? gap / 2 : 0), y: center.y + (axis === 'y' ? gap / 2 : 0), id: 1 },
   ];
   await cdp.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: points(from) });
   for (let step = 1; step <= 8; step += 1) {
@@ -226,7 +226,8 @@ test('スマホ: 表の中の 2 本指のピンチで、指の間を中心に拡
   const match = bracket.locator('button[data-testid="draw-match"]').first();
   await page.evaluate(() => {
     const element = document.querySelector('[data-testid="draw-bracket"] button[data-testid="draw-match"]') as HTMLElement;
-    element.click();
+    // 指のタップと同じ detail 1 の click (detail 0 はキーボードの操作として止めない)。
+    element.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true, detail: 1 }));
   });
   await expect(page).not.toHaveURL(/m=/u);
   await noSidewaysScroll(page);
@@ -236,6 +237,25 @@ test('スマホ: 表の中の 2 本指のピンチで、指の間を中心に拡
   await page.waitForTimeout(500);
   await match.click();
   await expect(page).toHaveURL(/m=/u);
+});
+
+test('スマホ: 1 本でも表の枠の外で始まった 2 本指では、表を拡大しない (ページ全体の拡大はブラウザのまま)', async ({ page }, info) => {
+  test.skip(info.project.name !== 'mobile', 'タッチはスマホの設定だけ');
+  await open(page);
+  const bracket = page.getByTestId('draw-bracket');
+  await bracket.scrollIntoViewIfNeeded();
+  const box = (await bracket.boundingBox())!;
+  // 上の指は枠の外 (枠の上端より上)、下の指は枠の中。
+  const prevented = await page.evaluate(() => {
+    const record = { value: false };
+    document.querySelector('[data-testid="draw-bracket"]')!.addEventListener('touchstart', (event) => queueMicrotask(() => (record.value ||= event.defaultPrevented)));
+    (window as unknown as { __record: typeof record }).__record = record;
+    return record.value;
+  });
+  expect(prevented).toBe(false);
+  await pinch(page, { x: box.x + box.width / 2, y: box.y }, 60, 120, 'y');
+  expect(await page.evaluate(() => (window as unknown as { __record: { value: boolean } }).__record.value)).toBe(false);
+  await expect(page.getByTestId('draw-zoom-reset')).toHaveText('100%');
 });
 
 for (const theme of ['stadium', 'clean']) {

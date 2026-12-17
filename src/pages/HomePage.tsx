@@ -103,9 +103,11 @@ export function HomePage({
         frame = requestAnimationFrame(() => {
           const entering = (leadRef.current?.getAnimations?.() ?? []).filter((animation) => (animation as CSSAnimation).animationName === 'section-in');
           void Promise.all(entering.map((animation) => animation.finished.catch(() => undefined))).then(() => {
-            if (cancelled || signaturePlayed) return;
+            // 待っている間に隠れたら、まだ流さない (表示に戻ったとき visibilitychange でやり直す)。
+            if (cancelled || signaturePlayed || document.visibilityState !== 'visible') return;
             signaturePlayed = true;
-            setSignature('play');
+            // 動きを減らす設定では流さず、止まった線のまま (animationend が来ないので 'play' を残さない)。
+            setSignature(window.matchMedia?.('(prefers-reduced-motion: reduce)').matches ? null : 'play');
           });
         });
       });

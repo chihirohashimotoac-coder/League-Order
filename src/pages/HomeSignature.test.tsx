@@ -79,4 +79,37 @@ describe('HOME signature', () => {
     visibility('visible');
     await waitFor(() => expect(lead()).toHaveAttribute('data-signature', 'play'));
   });
+  it('does not use up the signature when the page is hidden while the heading is still entering', async () => {
+    let finish: () => void = () => undefined;
+    const entering = { animationName: 'section-in', finished: new Promise<void>((resolve) => (finish = resolve)) };
+    const spy = vi.fn(() => [entering]);
+    Object.defineProperty(HTMLElement.prototype, 'getAnimations', { configurable: true, value: spy });
+    try {
+      await seed();
+      renderApp();
+      await screen.findByRole('heading', { name: 'チームA', level: 1 });
+      await waitFor(() => expect(spy).toHaveBeenCalled());
+      visibility('hidden');
+      finish();
+      await new Promise((resolve) => setTimeout(resolve, 50));
+      expect(lead()).toHaveAttribute('data-signature', 'wait');
+      visibility('visible');
+      await waitFor(() => expect(lead()).toHaveAttribute('data-signature', 'play'));
+    } finally {
+      delete (HTMLElement.prototype as { getAnimations?: unknown }).getAnimations;
+    }
+  });
+
+  it('with reduced motion, shows the line still (no play state left waiting for an animationend)', async () => {
+    const original = window.matchMedia;
+    window.matchMedia = ((query: string) => ({ matches: query.includes('prefers-reduced-motion'), media: query, addEventListener: () => undefined, removeEventListener: () => undefined, addListener: () => undefined, removeListener: () => undefined, onchange: null, dispatchEvent: () => false })) as typeof window.matchMedia;
+    try {
+      await seed();
+      renderApp();
+      await screen.findByRole('heading', { name: 'チームA', level: 1 });
+      await waitFor(() => expect(lead()).not.toHaveAttribute('data-signature'));
+    } finally {
+      window.matchMedia = original;
+    }
+  });
 });

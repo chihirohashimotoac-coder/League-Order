@@ -84,7 +84,8 @@ export function useBracketZoom(scroller: RefObject<HTMLDivElement | null>, grid:
       return { x: mid.x - rect.left - box.clientLeft, y: mid.y - rect.top - box.clientTop };
     };
     const onStart = (event: TouchEvent): void => {
-      if (event.touches.length !== 2) return;
+      // 2 本とも枠の中で始まったときだけ (1 本でも枠の外ならページ全体の拡大としてブラウザに任せる)。
+      if (event.touches.length !== 2 || !Array.from(event.touches).every((touch) => touch.target instanceof Node && box.contains(touch.target))) return;
       event.preventDefault();
       const at = local(event.touches);
       start = { distance: Math.max(1, distance(event.touches)), zoom: current.current, point: { x: (box.scrollLeft + at.x) / current.current, y: (box.scrollTop + at.y) / current.current } };
@@ -110,6 +111,8 @@ export function useBracketZoom(scroller: RefObject<HTMLDivElement | null>, grid:
     box.addEventListener('touchcancel', onEnd);
     box.addEventListener('gesturestart', onGesture);
     return () => {
+      start = null;
+      pinching.current = false;
       box.removeEventListener('touchstart', onStart);
       box.removeEventListener('touchmove', onMove);
       box.removeEventListener('touchend', onEnd);
@@ -128,7 +131,8 @@ export function useBracketZoom(scroller: RefObject<HTMLDivElement | null>, grid:
     zoomBy: (direction) => set(stepZoom(current.current, direction)),
     reset: () => set(1),
     onClickCapture: (event) => {
-      if (pinching.current || performance.now() < guardUntil.current) {
+      // キーボードで押したとき (detail 0) は止めない。
+      if (event.detail !== 0 && (pinching.current || performance.now() < guardUntil.current)) {
         event.preventDefault();
         event.stopPropagation();
       }
