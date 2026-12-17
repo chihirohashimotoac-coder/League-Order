@@ -230,7 +230,7 @@ export class HarimaruController {
    * スクロール位置 sx・sy で計画した画面の座標)、page = 本文の足場だけを使う経路。null は混ざる・上下の端からの経路
    * (スクロールで続けられない)。
    */
-  private path: { frame: 'fixed' | 'page' | null; sx: number; sy: number; plan: MovePlan; scrolled: boolean } | null = null;
+  private path: { frame: 'fixed' | 'page' | null; sx: number; sy: number; plan: MovePlan; scrolled: boolean; takeoff: number } | null = null;
   /** スクロールで中断した姿を、描いていた姿勢と位置のままフェードで消している間 (描き直さない)。 */
   private fading = false;
   /** PC: 最近着地した足場の要素 (同じ段へすぐ戻る候補を選びにくくする)。 */
@@ -611,8 +611,9 @@ export class HarimaruController {
       if (this.destroyed || this.pauses.has('hidden') || this.pauses.has('modal')) return;
       // 登場の途中 (まだ足場に立っていない) でも、位置の変わる動きがあれば中断する。
       if (!event.target || (!this.placed && !this.entering)) return;
+      // 踏み切る前 (縁を見る・構えの間) は、まだ出発の足場の上に立っている: 消さずに跳ぶのをやめ、立っているときと同じに扱う。
       // 空中では、着地先の足場が浮く・沈むと着地の高さが合わなくなる: 位置の変わる動きがあれば中断して出直す。
-      if (this.abortAirborne()) return;
+      if (!this.skipBeforeTakeoff() && this.abortAirborne()) return;
       if (this.isPlatform(event.target)) {
         const keys = this.riding.get(event.target) ?? new Set<string>();
         keys.add(shiftKey(event));
@@ -903,6 +904,16 @@ export class HarimaruController {
         this.after(between(this.rng, [300, 1_200]), () => this.wake());
       }
     }
+  }
+
+  /** 足場の間の移動を、踏み切る前にやめて立ち止まる (踏切の前から足場が動いているときと同じ)。踏み切ったあと・登場では false。 */
+  private skipBeforeTakeoff(): boolean {
+    if (!this.airborne || this.entering || !this.path || this.now() >= this.path.takeoff) return false;
+    this.log('jump:skipped:moving');
+    this.interrupt();
+    this.action = 'idle';
+    this.idle(between(this.rng, this.behavior.idleMs));
+    return true;
   }
 
   /**
@@ -1621,9 +1632,9 @@ export class HarimaruController {
     return kinds.every(Boolean) ? 'fixed' : kinds.some(Boolean) ? null : 'page';
   }
 
-  /** 経路を再生し始める (座標系とスクロール位置を覚える)。 */
-  private beginPath(plan: MovePlan): void {
-    this.path = { frame: this.frameOf(plan), sx: this.win.scrollX, sy: this.win.scrollY, plan, scrolled: false };
+  /** 経路を再生し始める (座標系とスクロール位置を覚える)。takeoff = 踏み切る時刻 (それまでは出発の足場の上に立っている)。 */
+  private beginPath(plan: MovePlan, takeoff = 0): void {
+    this.path = { frame: this.frameOf(plan), sx: this.win.scrollX, sy: this.win.scrollY, plan, scrolled: false, takeoff };
   }
 
   /**
@@ -1742,14 +1753,13 @@ export class HarimaruController {
    * 経路 (段の並び) を再生する。時刻から段と途中の位置を求めて描く (コマは段が変わったときだけ切り替える)。
    * check が false を返したら (掴んでいる・着地する要素が消えた・動いた)、そこでやめて姿を消し、出直す。
    */
-  private playSteps(steps: readonly Step[], done: () => void, check?: () => boolean): void {
+  private playSteps(steps: readonly Step[], done: () => void, check?: () => boolean, startedAt = this.now()): void {
     const starts: number[] = [];
     let total = 0;
     for (const step of steps) {
       starts.push(total);
       total += step.ms;
     }
-    const startedAt = this.now();
     let shown = -1;
     const tick = (): void => {
       this.frame = null;
@@ -2195,12 +2205,15 @@ export class HarimaruController {
       this.action = p.kind === 'hop' ? 'hopJump' : p.kind === 'drop' ? 'drop' : 'wallClimb';
       this.log(`move:${p.kind}`);
       this.airborne = true;
-      this.beginPath(p);
+      // 小ジャンプ・飛び降りの最初の段 (縁を見る・構え) は、出発の位置のまま。よじ登りは最初から側面をつかむ。
+      const ground = p.kind === 'climb' ? 0 : p.steps.findIndex((s) => s.tween !== 'hold');
+      const startedAt = this.now();
+      this.beginPath(p, startedAt + p.steps.slice(0, Math.max(0, ground)).reduce((sum, s) => sum + s.ms, 0));
       const client = this.path?.frame === 'fixed';
       const held = [p.fromBox, p.toBox, p.wallBox]
         .filter((i): i is number => i !== null && this.platformEls[i] !== undefined)
         .map((i) => [this.platformEls[i], this.frameRect(this.platformEls[i], client)] as const);
-      this.playSteps(p.steps, () => this.finishMove(p), () => held.every(([el, rect]) => this.sameRect(el, rect, client)));
+      this.playSteps(p.steps, () => this.finishMove(p), () => held.every(([el, rect]) => this.sameRect(el, rect, client)), startedAt);
     });
   }
 
