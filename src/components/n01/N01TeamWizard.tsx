@@ -11,6 +11,7 @@ import type { TeamChoice } from '../../integrations/n01/teamResolver';
 import type { N01LeagueSummary } from '../../integrations/n01/types';
 import { describeFormat } from '../../integrations/n01/formatResolver';
 import { rosterSource } from '../../integrations/n01/rosterResolver';
+import { seasonStatusLabel } from '../../integrations/n01/seasonResolver';
 import { useAppStore } from '../../state/appStore';
 import { useN01Sync } from '../../state/useN01Sync';
 import { DisciplineBadge, Field, Sheet, useToast } from '../ui';
@@ -254,13 +255,16 @@ export function N01TeamWizard({
           <h3 id="n01-season-title" className="wizard-title">
             シーズンを選択
           </h3>
-          <p className="tiny muted">{choice.name} は複数の開催中シーズンに登録されています。</p>
+          <p className="tiny muted">{choice.name} は複数のシーズンに登録されています。</p>
           <ul className="choice-list">
             {choice.seasons.map((season, index) => (
               <li key={season.tournamentId}>
                 <button type="button" className="list-row" onClick={() => chooseSeason(choice, index)}>
                   <span className="grow">
-                    <span className="title">{season.tournamentTitle}</span>
+                    <span className="title">
+                      {season.tournamentTitle}
+                      {seasonStatusLabel(season.status) ? <span className="muted"> ({seasonStatusLabel(season.status)})</span> : null}
+                    </span>
                     <span className="meta">{season.division ? divisionLabel(season.division.title) : 'ディビジョンなし'}</span>
                   </span>
                   <Icon name="chevronRight" size={18} className="chevron" />

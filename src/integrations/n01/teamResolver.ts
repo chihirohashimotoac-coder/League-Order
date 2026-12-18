@@ -37,7 +37,7 @@ export interface TeamChoice {
   identity: N01StableIdentity;
   name: string;
   /** Seasons in which the team appears, with its tpid and division in each. */
-  seasons: { tournamentId: string; tournamentTitle: string; teamId: string; division: N01Division | null }[];
+  seasons: { tournamentId: string; tournamentTitle: string; status: number | null; teamId: string; division: N01Division | null }[];
 }
 
 export function teamChoices(tournaments: readonly N01Tournament[]): TeamChoice[] {
@@ -50,6 +50,7 @@ export function teamChoices(tournaments: readonly N01Tournament[]): TeamChoice[]
       choice.seasons.push({
         tournamentId: tournament.tournamentId,
         tournamentTitle: tournament.title,
+        status: tournament.status,
         teamId: entry.teamId,
         division: resolveDivision(tournament, entry.teamId),
       });

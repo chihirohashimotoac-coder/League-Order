@@ -9,6 +9,7 @@ import type { PlayerStatsRow } from '../../analytics/types';
 import type { MatchCard } from '../cards';
 import { buildCards } from '../cards';
 import type { N01TournamentSummary } from '../../../integrations/n01/types';
+import { isBeforeStart, newestFirst } from '../../../integrations/n01/seasonResolver';
 import { describeN01Error } from '../../../integrations/n01/client';
 import type { OfficialStandingGroup } from '../../analytics/types';
 
@@ -48,7 +49,7 @@ export function useSeasons(api: MatchesApi | null, leagueId: string | null): Loa
       .seasons(leagueId)
       .then((result) => {
         if (!live) return;
-        const sorted = [...result.tournaments].sort((a, b) => (b.startedAt ?? 0) - (a.startedAt ?? 0) || a.listIndex - b.listIndex);
+        const sorted = newestFirst(result.tournaments);
         setState({ kind: 'ready', value: sorted, fetchedAt: Date.now() });
       })
       .catch((error) => live && setState({ kind: 'error', message: describeN01Error(error) }));
@@ -91,7 +92,13 @@ export function seasonGamesGap(data: SeasonData): string | null {
 
 const SEASON_LOADING: Load<SeasonData> = { kind: 'loading' };
 
-export function useSeasonData(api: MatchesApi | null, tournamentId: string | null): Load<SeasonData> {
+/**
+ * `beforeStart`: the season list already says the season has not started (準備中・受付中・リーグ表作成中).
+ * Its fixtures, games and standings are not fixed: they are neither read nor shown, only the season
+ * itself (title, status, divisions and entries as n01 publishes them). A season found not started only
+ * once it is read is treated the same (what was already asked for is dropped).
+ */
+export function useSeasonData(api: MatchesApi | null, tournamentId: string | null, beforeStart = false): Load<SeasonData> {
   const [state, setState] = useState<{ id: string | null; load: Load<SeasonData> }>({ id: null, load: SEASON_LOADING });
   useEffect(() => {
     if (!api || !tournamentId) return;
@@ -102,16 +109,16 @@ export function useSeasonData(api: MatchesApi | null, tournamentId: string | nul
     const fetchedAt = Date.now();
     // 通信回数の上限は接続エラーと言わない (再試行・更新で取り直せる)。
     const caught = <T,>(promise: Promise<T>): Promise<{ ok: T } | { error: string }> => promise.then((ok) => ({ ok }), (error: unknown) => ({ error: error instanceof MatchBudgetError ? error.message : describeN01Error(error) }));
-    const fixturesRead = caught(api.fixtures(tournamentId));
-    const gamesRead = caught(api.seasonGames(tournamentId));
-    const standingsRead = caught(api.standings(tournamentId));
+    const details = beforeStart ? null : ([caught(api.fixtures(tournamentId)), caught(api.seasonGames(tournamentId)), caught(api.standings(tournamentId))] as const);
     api
       .season(tournamentId)
       .then(async (season) => {
         if (!live) return;
-        const empty: SeasonData = { season, fixtures: [], games: [], cards: [], standings: null, standingsError: null, unreadableGames: 0, truncated: false, pending: true, gamesError: null, fixturesError: null };
+        const notStarted = beforeStart || isBeforeStart(season.status);
+        const empty: SeasonData = { season, fixtures: [], games: [], cards: [], standings: null, standingsError: null, unreadableGames: 0, truncated: false, pending: !notStarted, gamesError: null, fixturesError: null };
         setState({ id: tournamentId, load: { kind: 'ready', value: empty, fetchedAt } });
-        const [fixtures, games, standings] = await Promise.all([fixturesRead, gamesRead, standingsRead]);
+        if (notStarted || !details) return;
+        const [fixtures, games, standings] = await Promise.all(details);
         if (!live) return;
         const fixtureList = 'ok' in fixtures ? fixtures.ok : [];
         const gameList = 'ok' in games ? games.ok.games : [];
@@ -139,7 +146,7 @@ export function useSeasonData(api: MatchesApi | null, tournamentId: string | nul
     return () => {
       live = false;
     };
-  }, [api, tournamentId]);
+  }, [api, tournamentId, beforeStart]);
   // 季を切り替えた直後の描画 (effect の前) に、前の季の成績を新しい季の下に出さない (要求した季で照合)。
   return state.id === tournamentId ? state.load : SEASON_LOADING;
 }

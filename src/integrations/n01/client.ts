@@ -201,7 +201,8 @@ export class N01Client {
   }
 
   searchLeagues(query: string): Promise<N01LeagueSummary[]> {
-    return this.parsed('league/list', { keyword: query }, parseLeagueSearch);
+    // 公式の n01リーグ一覧と同じ並び (更新の新しい順、2026-12-17 に公式画面と照合)。
+    return this.parsed('league/list', { keyword: query, sort: 'updateTime', order: 'desc' }, parseLeagueSearch);
   }
 
   leagueTournaments(leagueId: string): Promise<N01LeagueTournaments> {

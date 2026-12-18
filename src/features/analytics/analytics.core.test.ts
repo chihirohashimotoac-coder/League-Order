@@ -209,6 +209,9 @@ describe('seasons', () => {
     const t = tournament('x', [{ id: 'a', name: 'A' }]);
     expect(classifySeason({ title: '2026 3rd', status: 40 }, t).kind).toBe('league');
     expect(classifySeason({ title: '2026 3rd', status: 40 }, { ...t, divisions: [] }).kind).toBe('unknown');
+    // 一覧では開催中でも、詳細で開催前 (10/20/25) なら集計しない。
+    for (const status of [10, 20, 25]) expect(classifySeason({ title: '2026 3rd', status: 30 }, { ...t, status }).kind).toBe('excluded');
+    expect(classifySeason({ title: '2026 3rd', status: 30 }, { ...t, status: 30 }).kind).toBe('league');
   });
 
   it('current / specified pick one season; a non-league one is refused with the reason', () => {

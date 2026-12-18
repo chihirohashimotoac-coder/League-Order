@@ -18,6 +18,15 @@ name: Build, verify and publish to GitHub Pages
 # in the season standings cannot be deleted — so a red suite must stop the release
 # rather than annotate it. Steps run in order and a failure ends the job, so nothing
 # reaches `gh-pages` unless everything before it passed.
+#
+# Separate jobs, so that only the publish holds write access. `verify` runs every check and the
+# build with a read-only token and no credentials left in the checkout, so code that runs
+# during install, tests or the build cannot push. It hands the verified `dist/` to `publish`
+# as an artifact of this run, with a checksum of every file; `publish` runs only on main and
+# only when `verify` passed, checks the files against that checksum, and pushes them as they
+# are: no checkout, no install, no rebuild. The checksum guards the hand-over, not `verify`
+# itself: code that runs there (dependencies, tests) is trusted not to rewrite `dist/`.
+# `main-only` decides, with no access and no repository code, whether this run may publish.
 
 on:
   push:
@@ -25,9 +34,9 @@ on:
   # Lets a publish be re-run from the Actions tab without pushing a commit.
   workflow_dispatch:
 
+# Read-only by default; `publish` alone raises it to push `gh-pages`.
 permissions:
-  # Only to push the built site to the `gh-pages` branch.
-  contents: write
+  contents: read
 
 # Never let two publishes race onto the same branch. In-progress runs are allowed to
 # finish so a half-pushed tree is never left behind.
@@ -36,11 +45,20 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
-  verify-build-and-publish:
-    name: Verify, build and publish
+  verify:
+    name: Verify and build
     runs-on: ubuntu-latest
+    outputs:
+      # Checksum of the file list below, carried by the job output (not inside the artifact),
+      # so `publish` can tell that what it downloaded is what passed here.
+      manifest-sha256: ${{ steps.manifest.outputs.sha256 }}
+      # One name per attempt: a re-run of `verify` uploads anew instead of clashing with the
+      # artifact of the earlier attempt.
+      artifact: verified-site-${{ github.run_attempt }}
     steps:
       - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
 
       - uses: actions/setup-node@v4
         with:
@@ -113,17 +131,83 @@ jobs:
           path: playwright-report/
           retention-days: 7
 
-      # Reached only when every check above passed.
-      #
+      # Reached only when every check above passed. A checksum of every built file, taken
+      # after the E2E run, travels with the site; its own checksum goes out as a job output.
+      - name: Checksum the verified site
+        id: manifest
+        run: |
+          set -euo pipefail
+          test -f dist/index.html || { echo "dist/index.html is missing — refusing to hand it on"; exit 1; }
+          # Only plain files: a link would be followed by the upload (and could carry files from
+          # outside dist), and a .git would steer the git commands of `publish`.
+          odd=$(find dist ! -type f ! -type d -o -name .git)
+          test -z "$odd" || { echo "refusing to hand on links, devices or .git: $odd"; exit 1; }
+          (cd dist && find . -type f -print0 | LC_ALL=C sort -z | xargs -0 sha256sum) > site.sha256
+          echo "sha256=$(sha256sum site.sha256 | cut -d' ' -f1)" >> "$GITHUB_OUTPUT"
+          echo "$(wc -l < site.sha256) files"
+
+      - name: Upload the verified site
+        uses: actions/upload-artifact@v4
+        with:
+          name: verified-site-${{ github.run_attempt }}
+          path: |
+            dist/
+            site.sha256
+          include-hidden-files: true
+          if-no-files-found: error
+          retention-days: 1
+
+  # Main only, compared exactly: `==` in an `if` ignores case (a branch `Main` would pass),
+  # so the check runs in a shell, in a job that runs no repository code and holds no access.
+  main-only:
+    name: Publish only from main
+    runs-on: ubuntu-latest
+    permissions: {}
+    outputs:
+      is-main: ${{ steps.ref.outputs.is-main }}
+    steps:
+      - id: ref
+        run: |
+          if [ "$GITHUB_REF" = refs/heads/main ]; then echo "is-main=true" >> "$GITHUB_OUTPUT"; else echo "not main ($GITHUB_REF): verify only, no publish"; fi
+
+  publish:
+    name: Publish to gh-pages
+    needs: [verify, main-only]
+    # `needs` skips this unless every step of `verify` succeeded. A manual run on another
+    # branch still verifies everything but never publishes.
+    if: needs.main-only.outputs.is-main == 'true'
+    runs-on: ubuntu-latest
+    permissions:
+      # Only to push the built site to the `gh-pages` branch.
+      contents: write
+    steps:
+      - name: Download the verified site
+        uses: actions/download-artifact@v4
+        with:
+          name: ${{ needs.verify.outputs.artifact }}
+          path: verified
+
+      # Same files as verified, none missing, none added.
+      - name: Check the site against the verified checksum
+        env:
+          EXPECTED: ${{ needs.verify.outputs.manifest-sha256 }}
+        run: |
+          set -euo pipefail
+          cd verified
+          test -n "$EXPECTED" || { echo "no checksum from verify — refusing to publish"; exit 1; }
+          echo "$EXPECTED  site.sha256" | sha256sum -c -
+          (cd dist && find . -type f -print0 | LC_ALL=C sort -z | xargs -0 sha256sum) | diff - site.sha256
+          odd=$(find dist ! -type f ! -type d -o -name .git)
+          test -z "$odd" || { echo "refusing to publish links, devices or .git: $odd"; exit 1; }
+          echo "$(wc -l < site.sha256) files match"
+
       # `gh-pages` holds generated output, not source history: each publish replaces it
       # with a single fresh commit, so the force-push rewrites nothing anyone works from.
       # `vite.config.ts` sets `base: './'`, so the built asset, manifest and
       # service-worker references are relative and work unchanged under the project
       # sub-path (…github.io/League-Order/) with no rewriting here.
-      # Only main is ever published: a manual run on another branch still verifies
-      # everything above but never reaches gh-pages.
       - name: Publish the built site to gh-pages
-        if: github.ref == 'refs/heads/main'
+        working-directory: verified
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |

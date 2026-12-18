@@ -1,4 +1,4 @@
-import { newestFirst } from '../../integrations/n01/seasonResolver';
+import { isBeforeStart, newestFirst } from '../../integrations/n01/seasonResolver';
 import type { N01ScheduleSlot, N01Tournament, N01TournamentSummary } from '../../integrations/n01/types';
 import { N01_STATUS } from '../../integrations/n01/types';
 
@@ -28,6 +28,8 @@ export function classifySeason(summary: Pick<N01TournamentSummary, 'title' | 'st
   }
   if (!tournament) return { kind: 'unknown', reason: '大会の詳細を未取得' };
   if (EXCLUDED_TITLE.test(tournament.title)) return { kind: 'excluded', reason: 'チャンピオンシップ・テスト等の通常リーグ戦以外' };
+  // 一覧が古く、詳細では開催前 (準備中・受付中・リーグ表作成中) に戻っている季は、確定した試合がないので集計しない。
+  if (isBeforeStart(tournament.status)) return { kind: 'excluded', reason: '開催前のため n01 で試合が確定していません' };
   if (tournament.divisions.length === 0 || tournament.entries.length === 0) {
     return { kind: 'unknown', reason: 'ディビジョンまたはチーム登録を確認できません' };
   }

@@ -60,9 +60,17 @@ let lightMemory: LightState | null = null;
 /** 一覧を最初から表示しなおすまでの時間 (カテゴリ切替で前の一覧を使う上限)。 */
 const REUSE_MS = 10 * 60_000;
 
-/** 選手・大会・リーグの選択画面からカテゴリを開く: 公式の初期表示と同じ条件で読み直す。 */
-export function startBrowse(category: BrowseCategory): void {
+/** 検索の結果から開いた一覧の検索語 (開き直すたびに決め直す)。 */
+const seeded = new Map<BrowseCategory, string>();
+
+/**
+ * 選手・大会・リーグの選択画面からカテゴリを開く: 公式の初期表示と同じ条件で読み直す。
+ * `keyword`: 検索の続きを見るとき、その語で検索した一覧を開く。
+ */
+export function startBrowse(category: BrowseCategory, keyword = ''): void {
   memory.delete(category);
+  if (keyword) seeded.set(category, keyword);
+  else seeded.delete(category);
   if (returning === category) returning = null;
   if (category === 'online') {
     lightOnly = false;
@@ -73,6 +81,7 @@ export function startBrowse(category: BrowseCategory): void {
 /** テスト用: 記憶をすべて消す。 */
 export function resetBrowseMemory(): void {
   memory.clear();
+  seeded.clear();
   returning = null;
   lightOnly = false;
   lightMemory = null;
@@ -96,8 +105,8 @@ function useBrowseList<T>(category: BrowseCategory, load: PageLoader<T>, id: (it
     return { saved: restoring || reusable ? saved : undefined, restoring };
   });
   // 離れたときに続きを読み込み中だった一覧は、その読み込みを中止しているので、押せる状態で戻す。
-  const [state, setState] = useState<ListState<T>>(() => (boot.saved ? { ...(boot.saved.state as ListState<T>), loadingMore: false } : initial<T>('')));
-  const [draft, setDraft] = useState(() => boot.saved?.draft ?? '');
+  const [state, setState] = useState<ListState<T>>(() => (boot.saved ? { ...(boot.saved.state as ListState<T>), loadingMore: false } : initial<T>(seeded.get(category) ?? '')));
+  const [draft, setDraft] = useState(() => boot.saved?.draft ?? seeded.get(category) ?? '');
   const current = useRef(state);
   current.current = state;
   const sequence = useRef(0);

@@ -205,7 +205,8 @@ export async function loadPeriod(options: PeriodServiceOptions): Promise<PeriodL
       if (filled() >= wanted) return;
       if (result.source === 'stale-cache') usedStale = true;
       meta.push(toMeta(summary, result));
-      loaded.push({ ...buildSeasonData(result.input), startedAt: summary.startedAt });
+      // 主催者規則の適用範囲の判定に使う季の時期: 開催日、無ければ作成日時 (表示はしない。従来と同じ値)。
+      loaded.push({ ...buildSeasonData(result.input), startedAt: summary.startedAt ?? summary.createdAt ?? null });
       window.push({ tournamentId: summary.tournamentId, title: summary.title, state: 'loaded' });
     });
     progress();
