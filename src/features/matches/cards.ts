@@ -28,8 +28,24 @@ export interface CardGame {
   /** 01: 3-dart average; Cricket: MPR. Per card side, `null` when n01 gives none. */
   rate: [number | null, number | null];
   members: [string[], string[]];
-  /** True when the game row lists the card's second team first. */
-  flip: boolean;
+  /**
+   * True when the game row lists the card's second team first; `null` when its sides cannot be
+   * matched to the card's teams by id (`cardFlip`) — then no winner, legs, rate or members per team.
+   */
+  flip: boolean | null;
+}
+
+/**
+ * n01 の 2 つの side とカードの 2 チームの対応を、両側のチーム ID だけで照合する。false = 同じ順、
+ * true = 逆順、null = 照合できない (片側・両側の ID がない、カードにない ID、同じ ID が 2 つ)。
+ * 片側の ID からもう片側を推測しない (n01 のデータに、両側の tpid がそろう保証は見当たらない)。
+ */
+export function cardFlip(sides: readonly [{ teamId: string | null }, { teamId: string | null }], teams: readonly [{ id: string }, { id: string }]): boolean | null {
+  const [left, right] = [sides[0].teamId, sides[1].teamId];
+  if (!left || !right || teams[0].id === teams[1].id) return null;
+  if (left === teams[0].id && right === teams[1].id) return false;
+  if (left === teams[1].id && right === teams[0].id) return true;
+  return null;
 }
 
 export interface MatchCard {
@@ -45,6 +61,11 @@ export interface MatchCard {
   official: [number, number] | null;
   /** Games won counted from the game rows (League Order's own count). */
   counted: [number, number];
+  /**
+   * `counted` は League Order の集計で、チームと照合できない終了ゲーム (`CardGame.flip` が null) を
+   * 含む: 対戦全体の獲得ゲームとしては不完全 (集計未確定)。照合できるライブの獲得セット数なら false。
+   */
+  incomplete?: boolean;
   /** n01's card averages, when official. */
   officialAvg: [number | null, number | null];
   games: CardGame[];
@@ -101,7 +122,8 @@ export function buildCards(season: SeasonDocument, fixtures: readonly Fixture[],
       const game = bySlot.get(slot.schid) ?? null;
       if (!game) return { slot, state: 'notPlayed', game: null, winner: null, legs: [null, null], rate: [null, null], members: [[], []], flip: false };
       // Card order may differ from the row's side order.
-      const flip = game.sides[0].teamId === teams[1].id;
+      const flip = cardFlip(game.sides, teams);
+      if (flip === null) return { slot, state: game.finished ? 'finished' : 'live', game, winner: null, legs: [null, null], rate: [null, null], members: [[], []], flip };
       const idx = (cardSide: 0 | 1): 0 | 1 => (flip ? ((1 - cardSide) as 0 | 1) : cardSide);
       const rowWinner = gameWinner(game);
       const winner = rowWinner === null ? null : ((flip ? 1 - rowWinner : rowWinner) as 0 | 1);
@@ -135,6 +157,7 @@ export function buildCards(season: SeasonDocument, fixtures: readonly Fixture[],
       state,
       official,
       counted,
+      incomplete: unmatchedEnd(cardGames),
       officialAvg: [result?.get(teams[0].id)?.avg ?? null, result?.get(teams[1].id)?.avg ?? null],
       games: cardGames,
       playedFrom: starts.length ? Math.min(...starts) : null,
@@ -173,30 +196,36 @@ export function cardWithLive(card: MatchCard, states: ReadonlyMap<string, LiveSt
     if (!ahead || !state) {
       return entry.state === 'live' && row && over(row.mid) ? { ...entry, state: 'finished', game: { ...row, finished: true } } : entry;
     }
-    const flip = state.sides[0].teamId === card.teams[1].id;
+    const flip = cardFlip(state.sides, card.teams);
     const pick = <T>(pair: readonly [T, T]): [T, T] => (flip ? [pair[1], pair[0]] : [pair[0], pair[1]]);
     const ended = state.gameEnded || over(state.mid);
-    const legs = pick(state.legs);
-    const winner = state.gameEnded && legs[0] !== legs[1] ? (legs[0] > legs[1] ? 0 : 1) : null;
+    const legs = flip === null ? null : pick(state.legs);
+    const winner = state.gameEnded && legs && legs[0] !== legs[1] ? (legs[0] > legs[1] ? 0 : 1) : null;
     const same = row?.mid === state.mid;
+    const fromLive = gameRowOfLive(state);
+    // 同じゲームの一覧の行には、ライブの Leg 数をチーム ID で重ねる (位置では重ねない)。チームと照合できない
+    // ライブは、ライブ自身の行 (n01 の順と名前: 投擲記録と同じ順) で見せる。
+    const game: GameRow =
+      same && row && flip !== null ? { ...row, sides: row.sides.map((side) => ({ ...side, legsWon: fromLive.sides.find((other) => other.teamId === side.teamId)?.legsWon ?? null })) as GameRow['sides'] } : fromLive;
     return {
       ...entry,
       state: ended ? 'finished' : 'live',
-      game: { ...(same && row ? { ...row, sides: gameRowOfLive(state).sides.map((side, i) => ({ ...row.sides[i], legsWon: side.legsWon })) as GameRow['sides'] } : gameRowOfLive(state)), finished: ended },
+      game: { ...game, finished: ended },
       winner,
-      legs,
-      rate: same ? entry.rate : [null, null],
-      members: pick([state.sides[0].members, state.sides[1].members]),
+      legs: legs ?? [null, null],
+      rate: same && flip !== null ? entry.rate : [null, null],
+      members: flip === null ? [[], []] : pick([state.sides[0].members, state.sides[1].members]),
       flip,
     };
   });
   const counted: [number, number] = [0, 0];
   for (const game of games) if (game.winner !== null) counted[game.winner] += 1;
-  if (!current) return { ...card, games, counted };
-  const latestFlip = current.sides[0].teamId === card.teams[1].id;
-  const won: [number, number] = current.isSchedule ? (latestFlip ? [current.sets[1], current.sets[0]] : [current.sets[0], current.sets[1]]) : counted;
+  if (!current) return { ...card, games, counted, incomplete: unmatchedEnd(games) };
+  const latestFlip = cardFlip(current.sides, card.teams);
+  const sets = current.isSchedule && latestFlip !== null;
+  const won: [number, number] = sets ? (latestFlip ? [current.sets[1], current.sets[0]] : [current.sets[0], current.sets[1]]) : counted;
   const state: CardState = current.cardEnded ? 'unrecorded' : 'live';
-  return { ...card, games, counted: won, state, updatedAt: Math.max(card.updatedAt ?? 0, current.updateTime) };
+  return { ...card, games, counted: won, incomplete: !sets && unmatchedEnd(games), state, updatedAt: Math.max(card.updatedAt ?? 0, current.updateTime) };
 }
 
 /**
@@ -208,10 +237,20 @@ export function liveSuperseded(card: MatchCard, latest: LiveState): boolean {
   return row !== null && row !== undefined && row.mid !== latest.mid && row.updateTime !== null && row.updateTime > latest.updateTime;
 }
 
-/** The score to show and whose it is: n01's official score, else League Order's count. */
-export function cardScore(card: MatchCard): { score: [number, number]; source: 'official' | 'counted' } | null {
+/** チームと照合できない終了ゲームがある (League Order の集計は不完全)。 */
+export function unmatchedEnd(games: readonly { state: GameState; flip: boolean | null }[]): boolean {
+  return games.some((game) => game.state === 'finished' && game.flip === null);
+}
+
+/**
+ * The score to show and whose it is: n01's official score, else League Order's count (n01's live
+ * sets when they can be matched to the teams). A count missing a game that cannot be matched to
+ * the teams is not shown as the card's score: `incomplete` (集計未確定).
+ */
+export function cardScore(card: MatchCard): { score: [number, number]; source: 'official' | 'counted' } | { score: null; source: 'incomplete' } | null {
   if (card.official) return { score: card.official, source: 'official' };
   if (card.state === 'scheduled') return null;
+  if (card.incomplete) return { score: null, source: 'incomplete' };
   return { score: card.counted, source: 'counted' };
 }
 

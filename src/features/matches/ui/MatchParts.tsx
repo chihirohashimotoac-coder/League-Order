@@ -1,7 +1,8 @@
 import { useEffect, useRef, useState } from 'react';
 import type { KeyboardEvent, ReactNode } from 'react';
 import type { MatchesApi } from '../api';
-import type { LiveState } from '../parse';
+import type { GameRow, LiveState } from '../parse';
+import { cardFlip } from '../cards';
 import { LivePoller } from '../livePoller';
 import type { LiveStatus } from '../livePoller';
 import { Icon } from '../../../components/icons';
@@ -167,6 +168,45 @@ export function LiveReturn({ text, onReturn, label = 'ライブに戻る' }: { t
       <span className="grow">{text}</span>
       <span className="go">{label}</span>
     </button>
+  );
+}
+
+/** ライブのゲームの左右 (`cardFlip`): true = n01 がカードと逆順、null = チーム ID で照合できない。ライブがなければ false。 */
+export function liveFlip(live: LiveState | null, teams: readonly [{ id: string }, { id: string }]): boolean | null {
+  return live ? cardFlip(live.sides, teams) : false;
+}
+
+/** LiveReturn の 1 行: ライブのゲームの Leg 数と残り点数を、カードの順で (照合できなければ Leg 番号だけ)。 */
+export function liveReturnText(label: string | null, live: LiveState, flip: boolean | null): string {
+  const head = `${label} ・ Leg ${(live.leg?.index ?? live.currentLeg ?? 0) + 1}`;
+  if (flip === null) return head;
+  const card = <T,>([a, b]: readonly [T, T]): [T, T] => (flip ? [b, a] : [a, b]);
+  const legs = card(live.legs);
+  const left = live.leg?.left ? card(live.leg.left) : null;
+  return `${head} ・ ${legs[0]}-${legs[1]}${left ? ` ・ 残り ${left[0]} / ${left[1]}` : ''}`;
+}
+
+/** n01 の side の名前 (出場選手、いなければ n01 のチーム名): チームと照合できないゲームを n01 の順で見せるときに。 */
+export function n01Names(game: GameRow): [string, string] {
+  return [0, 1].map((i) => game.sides[i].members.map((m) => m.name).join(' / ') || game.sides[i].name) as [string, string];
+}
+
+/** 対戦全体の獲得ゲームが集計未確定 (チームと照合できない終了ゲームがある) ときの、スコアの代わりの表示と理由。 */
+export const UNSETTLED_SCORE = '— - —';
+export function UnsettledScore(): React.JSX.Element {
+  return (
+    <p className="muted small-text center match-note" data-testid="score-unsettled">
+      獲得ゲームは集計未確定です (n01 のデータでチームを照合できない終了ゲームがあるため)。
+    </p>
+  );
+}
+
+/** チーム ID でカードの 2 チームと照合できないゲーム: 左右は n01 の順で、どちらのチームかは示さない。 */
+export function UnmatchedSides(): React.JSX.Element {
+  return (
+    <p className="muted small-text" role="note" data-testid="unmatched-sides">
+      n01 のデータでチームを照合できないため、左右は n01 の順です (対戦カードの左右と一致しない場合があります)。
+    </p>
   );
 }
 

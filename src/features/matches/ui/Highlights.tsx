@@ -26,7 +26,8 @@ export interface HighlightFocus {
 type State = { kind: 'loading'; done: number; total: number } | { kind: 'ready'; items: Highlight[]; failed: number };
 
 export function Highlights({ card, api, onOpen }: { card: MatchCard; api: MatchesApi; onOpen: (focus: HighlightFocus) => void }): React.JSX.Element | null {
-  const games = card.games.filter((entry) => entry.game?.finished);
+  // チーム ID で照合できないゲーム (flip が null) は、どちらのチームの見どころにもしない。
+  const games = card.games.filter((entry) => entry.game?.finished && entry.flip !== null);
   const [state, setState] = useState<State>({ kind: 'loading', done: 0, total: games.length });
   const [all, setAll] = useState(false);
   const key = games.map((entry) => entry.game!.mid).join(',');
@@ -44,7 +45,7 @@ export function Highlights({ card, api, onOpen }: { card: MatchCard; api: Matche
         const entry = games[next++];
         try {
           const reply = await api.throws(entry.game!.mid, null, { finished: true });
-          candidates.push(...gameHighlights(reply.legs, { schid: entry.slot.schid, slotLabel: entry.slot.label, flip: entry.flip, names, members: entry.members }));
+          candidates.push(...gameHighlights(reply.legs, { schid: entry.slot.schid, slotLabel: entry.slot.label, flip: entry.flip === true, names, members: entry.members }));
         } catch {
           failed += 1;
         }

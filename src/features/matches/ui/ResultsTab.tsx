@@ -12,7 +12,7 @@ import type { WatchLink } from '../watchLink';
 import { closeWatchLink, pushWatchLink, replaceWatchLink, watchLinkUrl } from '../watchLink';
 import type { SeasonData } from './useMatchContext';
 import { formatClock, formatRate, seasonGamesGap } from './useMatchContext';
-import { LiveReturn, MatchBar, MatchHead, UnitChips, UnitHead, useCardLive } from './MatchParts';
+import { LiveReturn, MatchBar, MatchHead, UNSETTLED_SCORE, UnitChips, UnitHead, UnmatchedSides, UnsettledScore, liveFlip, liveReturnText, n01Names, useCardLive } from './MatchParts';
 import { useScreenWake } from './useScreenWake';
 import { LiveSheet } from './LiveSheet';
 import { liveStatusText } from './MatchSheet';
@@ -200,7 +200,7 @@ function CardRow({ card, registered, onOpen }: { card: MatchCard; registered: st
     <button type="button" className={`match-row state-${card.state}`} onClick={onOpen} data-testid="match-card" data-card-key={card.key}>
       <span className="match-teams">
         <span className={registered.includes(card.teams[0].id) ? 'own' : ''}>{card.teams[0].name}</span>
-        <span className="match-score">{score ? `${score.score[0]} - ${score.score[1]}` : 'vs'}</span>
+        <span className="match-score">{score ? (score.score ? `${score.score[0]} - ${score.score[1]}` : UNSETTLED_SCORE) : 'vs'}</span>
         <span className={registered.includes(card.teams[1].id) ? 'own' : ''}>{card.teams[1].name}</span>
       </span>
       {card.state !== 'scheduled' ? (
@@ -212,7 +212,7 @@ function CardRow({ card, registered, onOpen }: { card: MatchCard; registered: st
       ) : null}
       <span className="match-tags">
         <span className={`tag state-${card.state}`}>{CARD_STATE_LABELS[card.state]}</span>
-        {score?.source === 'counted' ? <span className="tag">ゲーム数は League Order の集計</span> : null}
+        {score?.source === 'counted' ? <span className="tag">ゲーム数は League Order の集計</span> : score?.source === 'incomplete' ? <span className="tag">獲得ゲームは集計未確定</span> : null}
         <span className="muted small-text">{card.divisionTitle}</span>
       </span>
     </button>
@@ -371,7 +371,8 @@ function MatchCenter({
             {names[1]}
           </button>,
         ]}
-        score={score ? `${score.score[0]} - ${score.score[1]}` : 'vs'}
+        score={score ? (score.score ? `${score.score[0]} - ${score.score[1]}` : UNSETTLED_SCORE) : 'vs'}
+        scoreLabel={score?.source === 'incomplete' ? '獲得ゲーム 集計未確定' : undefined}
         note={
           <>
             {card.title} ・ {card.divisionTitle} ・ {card.official ? '公式結果 (n01)' : CARD_STATE_LABELS[card.state]}
@@ -387,6 +388,7 @@ function MatchCenter({
           </>
         }
       />
+      {score?.source === 'incomplete' ? <UnsettledScore /> : null}
       <UnitChips
         label="ゲーム"
         names={names}
@@ -424,24 +426,26 @@ function MatchCenter({
             setFocus(null);
             setGame(null);
           }}
-          text={`${slotLabelOf(card, liveSchid)} ・ Leg ${(live.leg?.index ?? live.currentLeg ?? 0) + 1} ・ ${live.legs[0]}-${live.legs[1]}${live.leg?.left ? ` ・ 残り ${live.leg.left[0]} / ${live.leg.left[1]}` : ''}`}
+          text={liveReturnText(slotLabelOf(card, liveSchid), live, liveFlip(live, card.teams))}
         />
       ) : null}
       {showsLive && live ? (
         <section className="game-panel" aria-label={`${slotLabelOf(card, live.schid)} の詳細`} data-testid="game-panel">
-          <LiveSheet key={live.mid} api={api} live={live} harimaruSource={harimaruSource} title={slotLabelOf(card, live.schid)} status={{ ...liveStatusText(status, card.state !== 'live'), updated: new Date(live.updateTime).toLocaleTimeString('ja-JP') }} />
+          {liveFlip(live, card.teams) === null ? <UnmatchedSides /> : null}
+          <LiveSheet key={live.mid} api={api} live={live} flip={liveFlip(live, card.teams) === true} harimaruSource={harimaruSource} title={slotLabelOf(card, live.schid)} status={{ ...liveStatusText(status, card.state !== 'live'), updated: new Date(live.updateTime).toLocaleTimeString('ja-JP') }} />
         </section>
       ) : chosen ? (
         <section className="game-panel" id={`game-${chosen.slot.schid}`} aria-label={`${chosen.slot.label} の詳細`} data-testid="game-panel">
           <UnitHead label={chosen.slot.label} kind={slotKindLabel(chosen.slot)} state={chosen.state === 'live' ? 'live' : 'finished'} sides={[side(chosen, 0), side(chosen, 1)]} legs={chosen.legs} winner={chosen.winner} />
+          {chosen.flip === null ? <UnmatchedSides /> : null}
           <GameView
             key={`${chosen.slot.schid}:${focus?.schid === chosen.slot.schid ? `${focus.leg}:${focus.n01Side}:${focus.round}` : 'game'}`}
             api={api}
             mid={chosen.game!.mid}
             cricket={chosen.slot.matchType === 'cricket'}
             finished={chosen.game!.finished}
-            names={[chosen.members[0].join(' / ') || names[0], chosen.members[1].join(' / ') || names[1]]}
-            flip={chosen.flip}
+            names={chosen.flip === null ? n01Names(chosen.game!) : [chosen.members[0].join(' / ') || names[0], chosen.members[1].join(' / ') || names[1]]}
+            flip={chosen.flip === true}
             focus={focus?.schid === chosen.slot.schid ? focus : null}
             openPlayedLeg
             rules={seasonRuleContext(data.season, chosen.slot.schid, card.divisionIndex)}
