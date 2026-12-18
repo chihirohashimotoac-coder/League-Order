@@ -21,7 +21,7 @@ import { GameView } from './GameView';
 import { seasonRuleContext } from '../../arrange/matchRules';
 import { CardTrail, shortSlot } from './CardTrail';
 import { LiveSheet } from './LiveSheet';
-import { LiveReturn, UnitChips, UnitHead } from './MatchParts';
+import { LiveReturn, UnitChips, UnitHead, liveFlip as liveFlipOf, liveReturnText } from './MatchParts';
 import type { MatchUnit } from './MatchParts';
 import { liveStatusText } from './MatchSheet';
 import type { PlayerLevel } from './LiveSheet';
@@ -125,15 +125,17 @@ export function boardCards(season: SeasonDocument, games: readonly GameRow[]): B
   for (const game of [...games].sort((x, y) => (x.startTime ?? 0) - (y.startTime ?? 0))) {
     const parts = parseLeagueTmid(game.tmid, season.tournamentId);
     if (!parts || !game.tmid) continue;
+    const teamName = (id: string): string => season.teams.get(id) ?? game.sides.find((side) => side.teamId === id)?.name ?? id;
     const card =
       byTmid.get(game.tmid) ??
       ({
         tmid: game.tmid,
         divisionIndex: parts.divisionIndex,
         lsid: parts.lsid,
+        // シーズンに名前がないチームは、同じチーム ID の側の名前で (位置で取ると n01 の順が逆のとき左右が入れ替わる)。
         teams: [
-          { id: parts.teamIds[0], name: season.teams.get(parts.teamIds[0]) ?? game.sides[0].name },
-          { id: parts.teamIds[1], name: season.teams.get(parts.teamIds[1]) ?? game.sides[1].name },
+          { id: parts.teamIds[0], name: teamName(parts.teamIds[0]) },
+          { id: parts.teamIds[1], name: teamName(parts.teamIds[1]) },
         ],
         won: [0, 0],
         games: [],
@@ -442,6 +444,7 @@ function FocusCard({
   const following = !card.pending || started;
 
   // The card in progress is followed by `match/live` (tmid): 1.5 s, paused when hidden.
+  const secondTeam = card.teams[1].id;
   useEffect(() => {
     if (card.finished || !following) return;
     const poller = new LivePoller(liveApi, { tmid: card.tmid }, {
@@ -451,6 +454,8 @@ function FocusCard({
         const add: LiveEvent[] = [];
         const at = Date.now();
         const sideNames: [string, string] = [state.sides[0].name, state.sides[1].name];
+        // スコアはカードの見出しと同じ順で (選手名は n01 の side のまま)。
+        const inCardOrder = <T,>([a, b]: readonly [T, T]): string => (state.sides[0].teamId === secondTeam ? `${b}-${a}` : `${a}-${b}`);
         if (state.leg) {
           const sameLeg = before && before.mid === state.mid && before.leg?.index === state.leg.index;
           add.push(...throwEvents(sameLeg ? before!.leg!.throws : [], state.leg.throws, sideNames, `${state.mid}:${state.leg.index}`, at));
@@ -459,9 +464,9 @@ function FocusCard({
           }
         }
         if (state.gameEnded && !(before && before.mid === state.mid && before.gameEnded)) {
-          add.push({ id: `${state.mid}:game`, kind: 'game', at, text: `${state.title.split(' ').slice(-1)[0]} 決着 (${state.legs[0]}-${state.legs[1]})` });
+          add.push({ id: `${state.mid}:game`, kind: 'game', at, text: `${state.title.split(' ').slice(-1)[0]} 決着 (${inCardOrder(state.legs)})` });
         }
-        if (state.cardEnded && !before?.cardEnded) add.push({ id: `${state.tmid}:card`, kind: 'card', at, text: `対戦終了 ${state.sets[0]}-${state.sets[1]}` });
+        if (state.cardEnded && !before?.cardEnded) add.push({ id: `${state.tmid}:card`, kind: 'card', at, text: `対戦終了 ${inCardOrder(state.sets)}` });
         // First reply: what already happened is not news.
         if (before) setEvents((held) => [...add.filter((event) => !held.some((h) => h.id === event.id)).reverse(), ...held].slice(0, 40));
         previous.current = state;
@@ -481,7 +486,7 @@ function FocusCard({
       document.removeEventListener('visibilitychange', onVisibility);
       poller.stop();
     };
-  }, [card.tmid, card.finished, following, liveApi]);
+  }, [card.tmid, card.finished, following, liveApi, secondTeam]);
   // 対戦が進行中の間、画面の自動スリープを防ぐ (終了はポーラーの判定: `end_schedule`、または
   // 1 ゲームの対戦の終了)。ゲームの合間も保持し、再試行中は最後に確認した状態に従う。
   // ポーラーが取得上限 (`budget`) で止まったら解除する。
@@ -548,7 +553,7 @@ function FocusCard({
     !game ? null : game.sides.every((sideRow) => sideRow.legsWon === null) && game.finished ? null : flipOf(game) ? [game.sides[1].legsWon ?? 0, game.sides[0].legsWon ?? 0] : [game.sides[0].legsWon ?? 0, game.sides[1].legsWon ?? 0];
 
   // Card score: n01's live count when there is one (it includes the game just won), else the board's.
-  const liveFlip = live?.sides[0].teamId === card.teams[1].id;
+  const liveFlip = liveFlipOf(live, card.teams);
   const won: [number, number] = live?.isSchedule ? (liveFlip ? [live.sets[1], live.sets[0]] : [live.sets[0], live.sets[1]]) : card.won;
 
   // Estimate: season win rates per kind (without this card's games), the game in progress by its
@@ -700,7 +705,7 @@ function FocusCard({
       {live && !live.gameEnded && !showsLive ? (
         <LiveReturn
           onReturn={() => setPicked(null)}
-          text={`${liveLabel} ・ Leg ${(live.leg?.index ?? live.currentLeg ?? 0) + 1} ・ ${live.legs[0]}-${live.legs[1]}${live.leg?.left ? ` ・ 残り ${live.leg.left[0]} / ${live.leg.left[1]}` : ''}`}
+          text={liveReturnText(liveLabel, live, liveFlip)}
         />
       ) : null}
 
@@ -714,6 +719,7 @@ function FocusCard({
             harimaruSource={harimaruSource}
             levels={levels}
             onPlayer={onPlayer}
+            flip={liveFlip}
             status={{ ...liveStatusText(status, card.finished), updated: new Date(live.updateTime).toLocaleTimeString('ja-JP') }}
           />
         </div>

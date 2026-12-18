@@ -32,6 +32,10 @@ import { useHarimaruHold } from '../../harimaru/useHarimaruLive';
  * that leg's score sheet in place of the live one — the points left stay live underneath — and
  * one tap returns to the leg in progress.
  *
+ * `flip` (リーグの対戦カード): n01 の左側がカードの 2 番目のチーム。計算はすべて n01 の順 (`live` の
+ * まま) で行い、描画だけをカードの順 (左から右) に並べる。列 `c` には n01 の side `columns[c]` を描く。
+ * それ以外 (セット試合・n01 オンライン観戦) は従来どおり n01 の順。
+ *
  * `levels` (league cards) are n01's own season figures of the players in this game, shown under
  * the names: how strong the opponent is, without leaving the scoreboard.
  *
@@ -68,6 +72,7 @@ export function LiveSheet({
   onPlayer,
   status,
   harimaruSource,
+  flip = false,
 }: {
   api: MatchesApi;
   live: LiveState;
@@ -81,6 +86,8 @@ export function LiveSheet({
   status?: LiveSheetStatus;
   /** ハリマル: この画面が状態を流している観戦対象 (useHarimaruLive の返り値)。過去の Leg の表示で、これだけを止める。 */
   harimaruSource?: string | null;
+  /** リーグの対戦カード: n01 の左側がカードの 2 番目のチーム (列をカードの順に並べる)。 */
+  flip?: boolean;
 }): React.JSX.Element {
   const cricket = live.matchType === 'cricket';
   const leg = live.leg;
@@ -93,7 +100,10 @@ export function LiveSheet({
   // The live leg laid over the legs read for this game, keeping its own bull flag and darts.
   const all = useMemo(() => withLiveLeg(history.legs, leg), [history.legs, leg]);
   const stats = useMemo(() => gameStats(all, cricket), [all, cricket]);
+  // `names` は n01 の順 (`thrower`・`winner`・`first` と同じ n01 の side で引く)。`columns`: 各列に描く n01 の side。
   const names: [string, string] = [live.sides[0].members.join(' / ') || live.sides[0].name, live.sides[1].members.join(' / ') || live.sides[1].name];
+  const columns: [0 | 1, 0 | 1] = flip ? [1, 0] : [0, 1];
+  const columnNames: [string, string] = [names[columns[0]], names[columns[1]]];
   const thrower = leg && !leg.ended ? leg.thrower : null;
   // An ended leg the viewer chose to look at; `null` = the leg in progress.
   const [pickedLeg, setPickedLeg] = useState<number | null>(null);
@@ -146,6 +156,11 @@ export function LiveSheet({
     const visits = [...all.flatMap((entry) => (entry.index === leg?.index ? [] : entry.throws)), ...mine].filter((entry): entry is Extract<LiveThrow, { kind: '01' }> => entry.side === side && entry.kind === '01').slice(-3);
     return visits.length === 3 ? visits.reduce((sum, entry) => sum + entry.score, 0) / 3 : null;
   };
+  // 勝率 (n01 の side 0 のもの) の表示値: 丸めは 1 回だけ。どちらの順でも左右の合計は 100 のまま。
+  const shares = (p: number): [number, number] => {
+    const n01 = [Math.round(p * 100), 100 - Math.round(p * 100)];
+    return [n01[columns[0]], n01[columns[1]]];
+  };
   const routeTable = useRouteTable();
   useEffect(() => {
     if (!cricket) void refreshRouteTable();
@@ -179,8 +194,8 @@ export function LiveSheet({
           {past ? <p className="ns-left-note small-text">進行中の Leg {legIndex !== null ? legIndex + 1 : ''} の{cricket ? '点数' : '残り点数'}</p> : null}
           {/* Each player's name sits right above their own points left; the legs won between the two. */}
           <div className="ns-left" role="group" aria-label={cricket ? '点数' : '残り点数'}>
-            {([0, 1] as const).map((side) => (
-              <div key={side} className={`ns-col side-${side}`}>
+            {columns.map((side, column) => (
+              <div key={side} className={`ns-col side-${column}`}>
                 <span className="ns-name" data-testid="ns-name">
                   {leg?.first === side ? '* ' : ''}
                   {names[side]}
@@ -191,8 +206,8 @@ export function LiveSheet({
                 </div>
               </div>
             ))}
-            <strong className="ns-legs" aria-label={`Leg ${live.legs[0]} 対 ${live.legs[1]}`}>
-              {live.legs[0]} - {live.legs[1]}
+            <strong className="ns-legs" aria-label={`Leg ${live.legs[columns[0]]} 対 ${live.legs[columns[1]]}`}>
+              {live.legs[columns[0]]} - {live.legs[columns[1]]}
             </strong>
           </div>
           {status ? (
@@ -258,14 +273,14 @@ export function LiveSheet({
                 </button>
               </p>
               <div className="ns-scroll" tabIndex={0} role="region" aria-label={`Leg ${past.index + 1} のスコア表`}>
-                {cricket ? <CricketGrid leg={past} names={names} label={`Leg ${past.index + 1} のスコアシート`} /> : <ZeroOneGrid leg={past} startScore={live.startScore} label={`Leg ${past.index + 1} のスコアシート`} history />}
+                {cricket ? <CricketGrid leg={past} order={columns} names={columnNames} label={`Leg ${past.index + 1} のスコアシート`} /> : <ZeroOneGrid leg={past} startScore={live.startScore} order={columns} label={`Leg ${past.index + 1} のスコアシート`} history />}
               </div>
             </div>
           ) : null}
           {leg ? (
             cricket ? (
               <div hidden={past !== null}>
-                <CricketBoard leg={leg} />
+                <CricketBoard leg={leg} columns={columns} />
               </div>
             ) : (
               <div className="ns-follow" hidden={past !== null}>
@@ -278,7 +293,7 @@ export function LiveSheet({
                   data-testid="live-scroll"
                   data-following={follow.following ? 'true' : 'false'}
                 >
-                  <ZeroOneGrid leg={leg} startScore={live.startScore} thrower={thrower} minRows={4} spare={leg.ended ? 0 : 1} />
+                  <ZeroOneGrid leg={leg} startScore={live.startScore} thrower={thrower} order={columns} minRows={4} spare={leg.ended ? 0 : 1} />
                 </div>
                 {!follow.following ? (
                   <button
@@ -304,7 +319,7 @@ export function LiveSheet({
         <div className="ns-side">
           {hasLevels ? (
             <div className="ns-levels" data-testid="player-levels">
-              {([0, 1] as const).map((side) => (
+              {columns.map((side) => (
                 <ul key={side} className="plain">
                   {levels![side].map((entry) => (
                     <li key={`${entry.oid ?? ''}:${entry.name}`}>
@@ -348,9 +363,9 @@ export function LiveSheet({
                     ]
                 ).map(([label, a, b]) => (
                   <tr key={String(label)}>
-                    <td>{a}</td>
+                    <td>{flip ? b : a}</td>
                     <th scope="row">{label}</th>
-                    <td>{b}</td>
+                    <td>{flip ? a : b}</td>
                   </tr>
                 ))}
               </tbody>
@@ -372,15 +387,15 @@ export function LiveSheet({
             ) : !cricket && left && thrower !== null && left[thrower] <= 170 && left[thrower] > 1 ? (
               <p className="ns-route muted">残り {left[thrower]} は 3 本で上がれない数字です (セットアップ)。</p>
             ) : null}
-            {!cricket && leg ? <RaceChart leg={leg} startScore={live.startScore} names={names} /> : null}
-            {!cricket && complete ? <FinishChances legs={all} names={names} /> : null}
+            {!cricket && leg ? <RaceChart leg={leg} startScore={live.startScore} order={columns} names={columnNames} /> : null}
+            {!cricket && complete ? <FinishChances legs={all} order={columns} names={columnNames} /> : null}
             {!cricket ? (
               <table className="ns-form small-text">
                 <tbody>
                   <tr>
-                    <td>{trend(recent(0), stats[0].rate)}</td>
+                    <td>{trend(recent(columns[0]), stats[columns[0]].rate)}</td>
                     <th scope="row">直近3ラウンド平均</th>
-                    <td>{trend(recent(1), stats[1].rate)}</td>
+                    <td>{trend(recent(columns[1]), stats[columns[1]].rate)}</td>
                   </tr>
                 </tbody>
               </table>
@@ -413,10 +428,10 @@ export function LiveSheet({
                   <div className="ns-chance" data-testid="leg-chance">
                     <span>このLeg</span>
                     <span className="bar" aria-hidden="true">
-                      <i style={{ width: `${Math.round(legP * 100)}%` }} />
+                      <i style={{ width: `${shares(legP)[0]}%` }} />
                     </span>
                     <span>
-                      {Math.round(legP * 100)}% - {100 - Math.round(legP * 100)}%
+                      {shares(legP)[0]}% - {shares(legP)[1]}%
                     </span>
                   </div>
                 ) : null}
@@ -424,10 +439,10 @@ export function LiveSheet({
                   <div className="ns-chance" data-testid="game-chance">
                     <span>{live.showSets ? 'このセット' : 'このゲーム'}</span>
                     <span className="bar" aria-hidden="true">
-                      <i style={{ width: `${Math.round(gameP * 100)}%` }} />
+                      <i style={{ width: `${shares(gameP)[0]}%` }} />
                     </span>
                     <span>
-                      {Math.round(gameP * 100)}% - {100 - Math.round(gameP * 100)}%
+                      {shares(gameP)[0]}% - {shares(gameP)[1]}%
                     </span>
                   </div>
                 ) : null}
@@ -452,24 +467,27 @@ function trend(recent: number | null, game: number | null): string {
   return `${recent.toFixed(1)}${arrow}`;
 }
 
-function CricketBoard({ leg }: { leg: NonNullable<LiveState['leg']> }): React.JSX.Element {
+function CricketBoard({ leg, columns }: { leg: NonNullable<LiveState['leg']>; columns: [0 | 1, 0 | 1] }): React.JSX.Element {
   const mark = (value: number): string => (value >= 3 ? 'Ⓧ' : value === 2 ? 'X' : value === 1 ? '/' : '');
   const numbers = leg.numbers ?? [20, 19, 18, 17, 16, 15, 25];
+  const cell = (side: 0 | 1, index: number): React.JSX.Element => {
+    const value = leg.marks?.[side][index] ?? 0;
+    return (
+      <td className="sc">
+        {mark(value)}
+        {value > 3 ? <small> +{value - 3}</small> : null}
+      </td>
+    );
+  };
   return (
     <div className="ns-scroll">
       <table className="ns-table cricket" data-testid="score-sheet">
         <tbody>
           {numbers.map((number, index) => (
             <tr key={number}>
-              <td className="sc">
-                {mark(leg.marks?.[0][index] ?? 0)}
-                {(leg.marks?.[0][index] ?? 0) > 3 ? <small> +{(leg.marks![0][index] - 3)}</small> : null}
-              </td>
+              {cell(columns[0], index)}
               <td className="mid">{number === 25 ? 'BULL' : number}</td>
-              <td className="sc">
-                {mark(leg.marks?.[1][index] ?? 0)}
-                {(leg.marks?.[1][index] ?? 0) > 3 ? <small> +{(leg.marks![1][index] - 3)}</small> : null}
-              </td>
+              {cell(columns[1], index)}
             </tr>
           ))}
         </tbody>

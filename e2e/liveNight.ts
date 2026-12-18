@@ -75,6 +75,33 @@ export interface NightOptions {
   replayed?: () => 'old' | 'current' | 'ended';
   /** A third card today (c006, Corks – Bulls): its team game played, the next not started. */
   thirdCard?: boolean;
+  /**
+   * AUD-01: カード c003 (Arrows – Corks) のシングルス (sg01・sg02) を、n01 が左右逆 (Corks が先) で
+   * 返す。試合一覧・`match/throws`・`match/live` のすべてで。ほかのゲームはカードの順のまま。
+   * ゲームも結果も同じなので、画面はこのオプションがないときと同じになるはず。
+   */
+  reversedSingles?: boolean;
+}
+
+/** 同じ Leg を、n01 の左右を入れ替えて (side 0 ↔ 1)。 */
+function swapLeg(entry: Record<string, unknown>): Record<string, unknown> {
+  const out: Record<string, unknown> = { ...entry };
+  for (const key of ['first', 'winner', 'thrower']) if (entry[key] === 0 || entry[key] === 1) out[key] = 1 - (entry[key] as number);
+  for (const key of ['start', 'left', 'darts', 'scored', 'score', 'marks']) if (Array.isArray(entry[key])) out[key] = [...(entry[key] as unknown[])].reverse();
+  if (Array.isArray(entry.throws)) out.throws = (entry.throws as Throw[]).map((t) => ({ ...t, p: 1 - t.p }));
+  return out;
+}
+
+/** c003 のシングルスについての n01 の応答を左右逆に (`reversedSingles`)。それ以外はそのまま。 */
+function reverseSingles(operation: string, body: unknown): unknown {
+  const singles = (mid: unknown): boolean => typeof mid === 'string' && /^c003_sg0[12]/u.test(mid);
+  const swap = <T>(pair: unknown): T => [...(pair as unknown[])].reverse() as T;
+  const doc = body as Record<string, unknown>;
+  if (operation === 'match/list') return { ...doc, list: (doc.list as Record<string, unknown>[]).map((row) => (singles(row.mid) ? { ...row, statsData: swap(row.statsData) } : row)) };
+  if (operation === 'match/throws' && singles(doc.mid)) return { ...doc, leg_data: (doc.leg_data as Record<string, unknown>[]).map(swapLeg) };
+  if (operation === 'match/live' && singles(doc.mid))
+    return { ...doc, players: swap(doc.players), sets: swap(doc.sets), legs: swap(doc.legs), stats: swap(doc.stats), leg: doc.leg ? swapLeg(doc.leg as Record<string, unknown>) : doc.leg };
+  return body;
 }
 
 export async function serveNight(page: Page, options: NightOptions = {}): Promise<string[]> {
@@ -187,6 +214,7 @@ export async function serveNight(page: Page, options: NightOptions = {}): Promis
     else if (operation === 'team/player/list')
       body = { result: 0, list: [{ tpid: 'AAAA', oid: 'a1', oname: '青木 一郎' }, { tpid: 'AAAA', oid: 'a2', oname: '井上 次郎' }, { tpid: 'CCCC', oid: 'c1', oname: '加藤 健' }, { tpid: 'CCCC', oid: 'c2', oname: '木村 守' }] };
     if (body === null) return route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ result: -1, error: 'not found' }) });
+    if (options.reversedSingles) body = reverseSingles(operation, body);
     return route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify(body), headers: { 'access-control-allow-origin': '*' } });
   });
   return log;

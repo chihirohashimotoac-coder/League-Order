@@ -170,6 +170,19 @@ export function LiveReturn({ text, onReturn, label = 'ライブに戻る' }: { t
   );
 }
 
+/** ライブのゲームで n01 の左側がカードの 2 番目のチームなら true (チーム ID だけで判定。ID が不明なら反転しない)。 */
+export function liveFlip(live: LiveState | null, teams: readonly [{ id: string }, { id: string }]): boolean {
+  return !!live && live.sides[0].teamId === teams[1].id;
+}
+
+/** LiveReturn の 1 行: ライブのゲームの Leg 数と残り点数を、カードの順で。 */
+export function liveReturnText(label: string | null, live: LiveState, flip: boolean): string {
+  const card = <T,>([a, b]: readonly [T, T]): [T, T] => (flip ? [b, a] : [a, b]);
+  const legs = card(live.legs);
+  const left = live.leg?.left ? card(live.leg.left) : null;
+  return `${label} ・ Leg ${(live.leg?.index ?? live.currentLeg ?? 0) + 1} ・ ${legs[0]}-${legs[1]}${left ? ` ・ 残り ${left[0]} / ${left[1]}` : ''}`;
+}
+
 /** The unit shown: its name and state, then who played it and its legs (a game still to come: PlannedParts.PlannedGameView). */
 export function UnitHead({
   label,

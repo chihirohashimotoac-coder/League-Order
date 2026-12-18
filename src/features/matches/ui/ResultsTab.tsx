@@ -12,7 +12,7 @@ import type { WatchLink } from '../watchLink';
 import { closeWatchLink, pushWatchLink, replaceWatchLink, watchLinkUrl } from '../watchLink';
 import type { SeasonData } from './useMatchContext';
 import { formatClock, formatRate, seasonGamesGap } from './useMatchContext';
-import { LiveReturn, MatchBar, MatchHead, UnitChips, UnitHead, useCardLive } from './MatchParts';
+import { LiveReturn, MatchBar, MatchHead, UnitChips, UnitHead, liveFlip, liveReturnText, useCardLive } from './MatchParts';
 import { useScreenWake } from './useScreenWake';
 import { LiveSheet } from './LiveSheet';
 import { liveStatusText } from './MatchSheet';
@@ -424,12 +424,12 @@ function MatchCenter({
             setFocus(null);
             setGame(null);
           }}
-          text={`${slotLabelOf(card, liveSchid)} ・ Leg ${(live.leg?.index ?? live.currentLeg ?? 0) + 1} ・ ${live.legs[0]}-${live.legs[1]}${live.leg?.left ? ` ・ 残り ${live.leg.left[0]} / ${live.leg.left[1]}` : ''}`}
+          text={liveReturnText(slotLabelOf(card, liveSchid), live, liveFlip(live, card.teams))}
         />
       ) : null}
       {showsLive && live ? (
         <section className="game-panel" aria-label={`${slotLabelOf(card, live.schid)} の詳細`} data-testid="game-panel">
-          <LiveSheet key={live.mid} api={api} live={live} harimaruSource={harimaruSource} title={slotLabelOf(card, live.schid)} status={{ ...liveStatusText(status, card.state !== 'live'), updated: new Date(live.updateTime).toLocaleTimeString('ja-JP') }} />
+          <LiveSheet key={live.mid} api={api} live={live} flip={liveFlip(live, card.teams)} harimaruSource={harimaruSource} title={slotLabelOf(card, live.schid)} status={{ ...liveStatusText(status, card.state !== 'live'), updated: new Date(live.updateTime).toLocaleTimeString('ja-JP') }} />
         </section>
       ) : chosen ? (
         <section className="game-panel" id={`game-${chosen.slot.schid}`} aria-label={`${chosen.slot.label} の詳細`} data-testid="game-panel">
