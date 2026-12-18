@@ -239,9 +239,9 @@ describe('season resolution', () => {
     listIndex,
   });
 
-  it('prefers running, then open, then the latest finished season', () => {
+  it('prefers running, then the latest finished season, then open', () => {
     const list = [t('old', 40, 1, 3), t('newer', 40, 5, 2), t('open', 20, 6, 1)];
-    expect(seasonPriorityGroups(list).map((group) => group.map((x) => x.tournamentId))).toEqual([['open'], ['newer']]);
+    expect(seasonPriorityGroups(list).map((group) => group.map((x) => x.tournamentId))).toEqual([['newer'], ['open']]);
     expect(seasonPriorityGroups([...list, t('live', 30, 7, 0)])[0].map((x) => x.tournamentId)).toEqual(['live']);
     expect(seasonPriorityGroups([t('a', 40, null, 1), t('b', 40, null, 0)])[0][0].tournamentId).toBe('b');
   });
@@ -291,9 +291,21 @@ describe('season resolution', () => {
     });
   });
 
-  it('TDA: only an open season exists, and it is used', async () => {
+  it('TDA: no season in progress: the latest finished one and the open one are offered together', async () => {
     const browse = await browseLeague(client(), TDA);
-    expect(browse.candidates.map((x) => x.status)).toEqual([20]);
+    expect(browse.candidates.map((x) => x.status)).toEqual([40, 20]);
+  });
+
+  it('TDA: an open season that cannot be read is left out; the finished one is still offered', async () => {
+    const c = client();
+    const read = c.tournament.bind(c);
+    c.tournament = async (id) => {
+      const tournament = await read(id);
+      if (tournament.status === 20) throw new Error('unreadable');
+      return tournament;
+    };
+    const browse = await browseLeague(c, TDA);
+    expect(browse.candidates.map((x) => x.status)).toEqual([40]);
   });
 
   it('a renamed team is not found, and is never fuzzily remapped', async () => {

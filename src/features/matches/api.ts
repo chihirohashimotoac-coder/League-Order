@@ -14,8 +14,8 @@ import type { N01RosterPlayer } from '../../integrations/n01/types';
 import type { PlayerStatsRow, TeamStatsRow } from '../analytics/types';
 import { RequestGovernor, sharedGovernor } from './governor';
 import type { LiveTarget } from './livePoller';
-import type { CompetitionDoc, CompetitionSummary, StandingGroup } from './competition';
-import { parseAllStandings, parseCompetition, parseCompetitionList } from './competition';
+import type { CompetitionDoc, StandingGroup } from './competition';
+import { parseAllStandings, parseCompetition } from './competition';
 import type { BrowsePage, LeagueItem, LightLeaguePage, OnlinePage, TournamentItem } from './browse';
 import { LEAGUE_LIST_PARAMS, LIGHT_LEAGUE_LIST_PARAMS, ONLINE_LIST_PARAMS, TOURNAMENT_LIST_PARAMS, parseLeaguePage, parseLightLeaguePage, parseOnlinePage, parseTournamentPage } from './browse';
 
@@ -436,11 +436,6 @@ export class MatchesApi {
   /** Every member of every team of a season (names for the stats rows). */
   roster(tournamentId: string): Promise<N01RosterPlayer[]> {
     return this.read('team/player/list', this.memoised('team/player/list', { tdid: tournamentId }), (raw) => parseRoster(raw, ''));
-  }
-
-  /** Tournaments by title keyword (any status, newest first). */
-  searchCompetitions(keyword: string): Promise<CompetitionSummary[]> {
-    return this.read('tournament/list', this.fresh('tournament/list', { keyword, count: '40', fields: 'tdid,title,status,lgid,t_date' }), parseCompetitionList);
   }
 
   /** A competition's document (entries, titles, kind) — any tournament, league event or not. */

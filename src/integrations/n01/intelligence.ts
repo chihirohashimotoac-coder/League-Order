@@ -24,7 +24,7 @@ import {
   type RoleGameRecord,
 } from '../../domain/n01/roleHistory';
 import type { N01ProgressListener, N01TeamData } from './sync';
-import { previousSeasons } from './seasonResolver';
+import { isBeforeStart, previousSeasons, seasonStatusLabel } from './seasonResolver';
 import { resolveNextMatch, type NextMatchResolution } from './scheduleResolver';
 import { resolveDivision } from './divisionResolver';
 import { effectiveSchedule, matchKind, structuralKind } from './formatResolver';
@@ -131,7 +131,10 @@ export async function fetchIntelligence(
   currentRoster.catch(() => undefined);
 
   onProgress('opponent', 'running');
-  const schedule = await soft(client.schedule(tournamentId), [] as N01Fixture[], notes, 'n01 の日程を取得できませんでした。');
+  // 開催前 (準備中・受付中・リーグ表作成中) のシーズンの日程は確定していない: 次の対戦として扱わない。
+  const notStarted = isBeforeStart(data.tournament.status);
+  if (notStarted) notes.push(`このシーズンは${seasonStatusLabel(data.tournament.status)}です。n01 で日程が確定していないため、次の対戦は同期しません。`);
+  const schedule = notStarted ? [] : await soft(client.schedule(tournamentId), [] as N01Fixture[], notes, 'n01 の日程を取得できませんでした。');
   let resolution = resolveNextMatch(schedule, data.tournament, data.entry.teamId, options.now());
   if (resolution.kind === 'ambiguous' && options.chosenMatchId) {
     const chosen = resolution.options.find((option) => option.matchId === options.chosenMatchId);

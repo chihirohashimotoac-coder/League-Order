@@ -102,21 +102,6 @@ export function parseCompetition(raw: unknown, tdid: string): CompetitionDoc {
   };
 }
 
-export interface CompetitionSummary {
-  tdid: string;
-  title: string;
-  status: number | null;
-  leagueId: string | null;
-}
-
-export function parseCompetitionList(raw: unknown): CompetitionSummary[] {
-  if (!isRec(raw) || !Array.isArray(raw.list)) throw new Error('tournament/list: 一覧がありません。');
-  return raw.list
-    .filter(isRec)
-    .map((row) => ({ tdid: str(row.tdid) ?? '', title: str(row.title) ?? '', status: num(row.status), leagueId: str(row.lgid) }))
-    .filter((row) => row.tdid !== '');
-}
-
 export interface StandingRow {
   teamId: string;
   name: string;

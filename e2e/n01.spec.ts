@@ -119,7 +119,7 @@ test.describe('n01 league native sync (Phase 1)', () => {
     await wizard.getByRole('button', { name: '検索', exact: true }).click();
     await wizard.getByRole('button', { name: /TDA\s*lg_Ev9v_7379/ }).click();
     await expect(wizard.getByRole('button', { name: /スターズ/ })).toBeVisible();
-    expect(server.log).toContain('league/list?keyword=TDA');
+    expect(server.log).toContain('league/list?keyword=TDA&order=desc&sort=updateTime');
     expect(server.log.some((entry) => entry.startsWith('league/search'))).toBe(false);
   });
 

@@ -218,9 +218,10 @@ export function parseLeagueTournaments(raw: unknown, leagueId: string): N01Leagu
       tournamentId,
       title: nonEmpty(first(row, ['title', 't_title', 'name'])) ?? tournamentId,
       status: num(row.status),
-      // `t_date` is n01's competition date (0 on many seasons: not set); the list itself
-      // is in creation order. The first field holding a real date wins, `createTime` last.
-      startedAt: firstEpoch(row, ['t_date', 'start_date', 'startdate', 'date', 'start_time', 'createTime', 'created']),
+      // `t_date` is n01's competition date (0 on many seasons: not set, and the official
+      // portal then shows no date). `createTime` only orders the seasons, never dates them.
+      startedAt: firstEpoch(row, ['t_date', 'start_date', 'startdate', 'date', 'start_time']),
+      createdAt: firstEpoch(row, ['createTime', 'created']),
       listIndex: index,
     };
   });

@@ -9,6 +9,8 @@ import { useMatchesApiFactory } from '../../matches/environment';
 import { useSeasons } from '../../matches/ui/useMatchContext';
 import { KNOWN_LEAGUES } from '../../../integrations/n01/leagueRegistry';
 import { describeN01Error } from '../../../integrations/n01/client';
+import { defaultSeasonId, isBeforeStart, seasonNote, seasonStatusLabel } from '../../../integrations/n01/seasonResolver';
+import type { N01TournamentSummary } from '../../../integrations/n01/types';
 import { LeaguePicker } from '../../matches/ui/LeaguePicker';
 import type { PeriodMode, PeriodRequest } from '../seasons';
 import { projectSeasons } from '../projection';
@@ -280,9 +282,10 @@ function AnalyticsBody({
   );
 }
 
-/** 観戦と同じ規則の既定シーズン: 開催中、なければ最新。 */
-function defaultSeasonOf(list: readonly { tournamentId: string; status: number | null }[]): string | null {
-  return (list.find((entry) => entry.status === 30) ?? list[0])?.tournamentId ?? null;
+/** 観戦と同じ表記: 開催中・作成中など (終了は付けない)。 */
+function seasonSuffix(entry: N01TournamentSummary): string {
+  const note = seasonNote(entry, Date.now());
+  return note ? ` (${note})` : '';
 }
 
 /** 公開リーグのチームを、分析の各画面が読むチーム連携の形にする (保存はしない。名前で結び付ける季は既存の規則)。 */
@@ -338,7 +341,7 @@ export default function AnalyticsPage({
     } else if (seasonsRead.kind !== 'loading') setSeasonsFor(explicit?.leagueId ?? null);
   }, [seasonsRead, explicit?.leagueId]);
   const seasons: typeof seasonsRead = seasonsFor === (explicit?.leagueId ?? null) ? seasonsRead : { kind: 'loading' };
-  const publicSeason = explicit ? (explicit.tournamentId ?? (seasons.kind === 'ready' ? defaultSeasonOf(seasons.value) : null)) : null;
+  const publicSeason = explicit ? (explicit.tournamentId ?? (seasons.kind === 'ready' ? defaultSeasonId(seasons.value) : null)) : null;
   const target: BodyTarget | null = explicit
     ? publicSeason
       ? publicTarget(explicit, publicSeason)
@@ -392,6 +395,7 @@ export default function AnalyticsPage({
       </>
     );
   }
+  const baseListed = explicit && seasons.kind === 'ready' ? seasons.value.find((entry) => entry.tournamentId === publicSeason) : undefined;
   const key = `${target.binding.leagueId}|${target.binding.lastTournamentId}|${target.binding.lastTeamId}|${target.publicRoster ? 'public' : team?.id}`;
   return (
     <>
@@ -399,6 +403,11 @@ export default function AnalyticsPage({
       {target.publicRoster && !target.binding.lastTeamId ? (
         <p className="small-text notice info" data-testid="analytics-pick-team">
           チームを選ぶと、そのチームの選手 (基準の季の登録選手) と、チーム内・ディビジョン内の比較を表示します。リーグ全体の比較はチームなしでも表示します。
+        </p>
+      ) : null}
+      {baseListed && isBeforeStart(baseListed.status) ? (
+        <p className="small-text notice warn" role="status" data-testid="analytics-season-unfixed">
+          このシーズンは{seasonStatusLabel(baseListed.status)}です。n01 で試合が確定していないため、このシーズンの成績はまだありません (前のシーズンは確定した試合から集計します)。
         </p>
       ) : null}
       {picked.candidate && !useCandidate ? (
@@ -489,7 +498,7 @@ function TargetBar({
                     seasons.value.map((entry) => (
                       <option key={entry.tournamentId} value={entry.tournamentId}>
                         {entry.title}
-                        {entry.status === 30 ? ' (開催中)' : ''}
+                        {seasonSuffix(entry)}
                       </option>
                     ))
                   ) : (
