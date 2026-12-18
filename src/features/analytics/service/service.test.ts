@@ -14,6 +14,8 @@ interface FakeSeason {
   id: string;
   title: string;
   status?: number;
+  /** 詳細 (tournament/get) の状態。一覧と食い違う場合だけ。 */
+  detailStatus?: number;
   startedAt: number;
   startScore?: number;
 }
@@ -44,7 +46,7 @@ class FakeN01 implements AnalyticsTransport {
         return {
           result: 0,
           tournament: {
-            tdid, title: season.title, lgid: 'lg1', status: season.status ?? 40,
+            tdid, title: season.title, lgid: 'lg1', status: season.detailStatus ?? season.status ?? 40,
             entry_list: TEAMS.map((t) => ({ tpid: t.tpid, name: t.name })),
             lg_table: [TEAMS.map((t) => t.tpid)], lg_title: ['A'],
             lg_setting: { schedule: [{ schid: 's1', num_part: 1, match_type: '01', startScore: season.startScore ?? 501, limit_leg_count: 2 }] },
@@ -151,6 +153,14 @@ describe('loadPeriod', () => {
     expect(fake.calls.some((c) => c.includes('s3') || c.includes('s1'))).toBe(false);
     expect(load.requestsSent).toBe(1 + 3 * 5);
     expect(load.complete).toBe(true);
+  });
+
+  it('a season listed as running but pre-start in its detail (10/20/25) is not aggregated', async () => {
+    const seasons = SEASONS.map((s) => (s.id === 's5' ? { ...s, detailStatus: 25 } : s));
+    const { api, cache } = setup(seasons);
+    const load = await loadPeriod({ ...base, api, cache, request: { mode: 'last3', currentTournamentId: 's5' } });
+    expect(load.seasons.map((s) => s.tournamentId)).toEqual(['s4', 's2', 's1']);
+    expect(load.skipped.find((s) => s.tournamentId === 's5')?.reason).toContain('開催前');
   });
 
   it('last12: every eligible season up to 12; the second run is served from the cache with no requests', async () => {

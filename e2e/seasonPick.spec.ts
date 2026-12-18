@@ -96,3 +96,35 @@ test('シーズンを指定したリンクは、作成中のシーズンでも�
   await expect(page.getByTestId('season-pre-start')).toBeVisible();
   await expect(page.getByTestId('standings-tab')).toHaveCount(0);
 });
+
+test('大会のリンク (k=) で開いても、開催前のリーグのシーズンは確定扱いしない。一般の大会はそのまま', async ({ page }) => {
+  const log = await serveN01Canned(page, undefined, (operation, q) => {
+    if (operation === 'league/tournament/list') return { result: 0, list: BOTH };
+    if (operation !== 'tournament/get') return null;
+    const doc = tournamentDoc() as { tournament: Record<string, unknown> };
+    if (q.get('tdid') === NEXT) return { ...doc, tournament: { ...doc.tournament, tdid: NEXT, title: 'Test League 2nd', status: 25 } };
+    // 一般の大会 (リーグに属さない) は、受付中でも従来どおり表示する。
+    if (q.get('tdid') === TDID) return { ...doc, tournament: { ...doc.tournament, lgid: undefined, status: 20 } };
+    return null;
+  });
+  await page.goto(`/#/watch?k=${NEXT}`);
+  const hub = page.getByTestId('tournament-hub');
+  await expect(hub.getByTestId('season-unfixed')).toContainText('リーグ表作成中');
+  await expect(hub.getByTestId('hub-league')).toBeVisible();
+  for (const tab of await page.getByRole('tab').all()) {
+    await tab.click();
+    await expect(hub.getByTestId('season-unfixed')).toBeVisible();
+    await expect(hub.getByTestId('competition-live-empty')).toHaveCount(0);
+    await expect(hub.getByTestId('rounds')).toHaveCount(0);
+    await expect(hub.locator('table')).toHaveCount(0);
+  }
+  // 成績 (スタッツ) は読まない。
+  expect(log.filter((entry) => entry.includes(NEXT) && entry.startsWith('tournament/stats'))).toEqual([]);
+
+  await page.evaluate((id) => (window.location.hash = `#/watch?k=${id}`), TDID);
+  await expect(page.getByTestId('tournament-hub').getByTestId('hub-league')).toHaveCount(0);
+  await expect(page.getByTestId('tournament-hub').getByTestId('season-unfixed')).toHaveCount(0);
+  // ライブのタブ: 進行中の試合か、「進行中の試合はありません」の案内 (確定扱いのまま表示)。
+  await page.getByRole('tab').first().click();
+  await expect(page.getByTestId('tournament-hub').locator('.match-list, [data-testid="competition-live-empty"]').first()).toBeVisible();
+});

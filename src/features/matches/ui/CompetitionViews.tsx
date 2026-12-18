@@ -1,6 +1,7 @@
 import { useContext, useEffect, useMemo, useRef, useState } from 'react';
 import { Sheet, onRadioGroupKeyDown, rovingTabIndex } from '../../../components/ui';
 import { describeN01Error } from '../../../integrations/n01/client';
+import { isBeforeStart, seasonStatusLabel } from '../../../integrations/n01/seasonResolver';
 import type { MatchesApi } from '../api';
 import type { CompetitionDoc, CompetitionMatch, StandingGroup } from '../competition';
 import { TTYPE_LABELS, bracketLinks, groupMatches, matchesOfPlayer, stageLabel } from '../competition';
@@ -153,7 +154,9 @@ export function TournamentHub({
   const reportDraw = useRef(onDraw);
   reportDraw.current = onDraw;
   const drawKnown = doc !== null;
-  const drawAvailable = doc !== null && hasDraw(doc.draw);
+  // リーグの季で開催前 (準備中・受付中・リーグ表作成中): リーグ表・試合・順位・成績は n01 で未確定なので出さない。一般の大会には適用しない。
+  const unfixed = doc !== null && doc.leagueId !== null && isBeforeStart(doc.status);
+  const drawAvailable = doc !== null && !unfixed && hasDraw(doc.draw);
   useEffect(() => {
     if (drawKnown) reportDraw.current?.(drawAvailable);
   }, [drawKnown, drawAvailable]);
@@ -261,7 +264,7 @@ export function TournamentHub({
     reportMatches.current?.(matches, labels);
   }, [matches, doc]);
   const source = useMemo<StatsSource | null>(() => (doc ? (doc.teamGames ? { teamGames: true } : { teamGames: false, entries: doc.entries }) : null), [doc]);
-  const stats = usePlayerStats(api, tdid, tab === 'stats', source);
+  const stats = usePlayerStats(api, tdid, tab === 'stats' && !unfixed, source);
 
   if (error && !rows) return <p className="small-text" role="alert">取得エラー: {error}</p>;
   const sheetMatch = sheet ? matches.find((match) => match.key === sheet) ?? null : null;
@@ -304,6 +307,7 @@ export function TournamentHub({
   );
 
 
+  const shownTab = unfixed ? null : tab;
   return (
     <div className="competition" data-testid="tournament-hub">
       <p className="muted small-text">
@@ -326,8 +330,13 @@ export function TournamentHub({
           </>
         ) : null}
       </p>
-      <ListCoverage state={coverage} kind="competition" />
-      {tab === 'live' ? (
+      {unfixed ? (
+        <p className="small-text notice warn" role="status" data-testid="season-unfixed">
+          このシーズンは{seasonStatusLabel(doc.status)}です。リーグ表・日程・順位・成績は n01 でまだ確定していないため表示しません。
+        </p>
+      ) : null}
+      {unfixed ? null : <ListCoverage state={coverage} kind="competition" />}
+      {shownTab === 'live' ? (
         liveMatches.length === 0 ? (
           <p className="small-text" data-testid="competition-live-empty">
             {listIncomplete(coverage) ? '取得できた試合の中に進行中のものはありません (一覧の一部は未取得)。' : 'いま進行中の試合はありません。'}
@@ -337,7 +346,7 @@ export function TournamentHub({
           <ul className="match-list">{liveMatches.map(rowOf)}</ul>
         )
       ) : null}
-      {tab === 'results' && drawAvailable ? (
+      {shownTab === 'results' && drawAvailable ? (
         <div className="chip-row" role="radiogroup" aria-label="試合の表示" onKeyDown={onRadioGroupKeyDown} data-testid="results-view">
           {(
             [
@@ -351,10 +360,10 @@ export function TournamentHub({
           ))}
         </div>
       ) : null}
-      {tab === 'results' && showDraw ? (
+      {shownTab === 'results' && showDraw ? (
         <DrawView doc={doc} matches={matches} section={drawSection ?? defaultSection(doc)} onSection={setDrawSection} query={drawQuery} onQuery={setDrawQuery} onOpen={openDrawMatch} />
       ) : null}
-      {tab === 'results' && doc.draw.skipped.length > 0 ? (
+      {shownTab === 'results' && doc.draw.skipped.length > 0 ? (
         <p className="muted small-text" data-testid="draw-skipped">
           {drawAvailable ? 'この大会の対戦表の一部 (ダブルイリミネーションなど) は表示に対応していません。' : 'この大会の対戦表の形式 (ダブルイリミネーションなど) は表示に対応していません。'}
           {/* 試合一覧に出るのは記録された試合だけ: 結果は n01 の大会ページ (上のリンク) へ。 */}
@@ -362,7 +371,7 @@ export function TournamentHub({
           {matches.length > 0 ? (drawAvailable ? '試合の記録がある対戦は「試合一覧」にも出ます。' : '記録された試合を試合一覧で表示しています。') : ''}
         </p>
       ) : null}
-      {tab === 'results' && !showDraw ? (
+      {shownTab === 'results' && !showDraw ? (
         <div className="rounds" data-testid="rounds">
           <div className="rounds-list">
             <RankingSearch value={matchQuery} onChange={setMatchQuery} label={doc.teamGames ? 'チーム名・選手名で試合を検索' : '選手名で試合を検索'} />
@@ -407,7 +416,7 @@ export function TournamentHub({
           />
         </Sheet>
       ) : null}
-      {tab === 'standings' ? (
+      {shownTab === 'standings' ? (
         standings && standings.length > 0 ? (
           standings.map((group) => (
             <section key={`${group.kind}${group.index}`}>
@@ -450,7 +459,7 @@ export function TournamentHub({
           </p>
         )
       ) : null}
-      {tab === 'stats' ? (
+      {shownTab === 'stats' ? (
         <div className={`stats-split${picked ? ' has-pick' : ''}`}>
           <PlayerRanking state={stats} entries={doc.entries} teamGames={doc.teamGames} query={statsQuery} onQuery={setStatsQuery} picked={picked} onPick={setPicked} />
           {picked ? (
