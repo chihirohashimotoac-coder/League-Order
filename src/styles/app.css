@@ -1868,7 +1868,8 @@ input[type='range'] {
 /* ---- HOME のシグネチャー「オキ・ライン」 ----
    「次の試合」の罫線を、スローライン (オキ) を引くように左から右へ引き、右端に 1 本のダーツが
    刺さる: 点が着地し、輪が 1 回だけ広がって消える。点はその後も罫線の端の印として残る。
-   アプリを開いて最初に HOME を出したときだけ流す (HomePage.tsx の data-signature)。
+   起動して最初に HOME が見える状態になったとき (シートが閉じていて、見出しの登場が済んでから) 1 回だけ流す
+   (HomePage.tsx の data-signature: 流すまでは wait で線と点を隠し、play で流す)。
    transform と opacity だけを動かし、レイアウトは動かさない。操作は完了を待たずにできる。 */
 .home-lead {
   position: relative;
@@ -1900,16 +1901,24 @@ input[type='range'] {
   pointer-events: none;
 }
 
-.home-lead[data-signature] .section-title::after {
+.home-lead[data-signature='wait'] .section-title::after {
+  transform: scaleX(0);
+}
+
+.home-lead[data-signature='wait'] .section-title::before {
+  opacity: 0;
+}
+
+.home-lead[data-signature='play'] .section-title::after {
   transform-origin: left center;
   animation: oche-draw 420ms cubic-bezier(0.22, 0.8, 0.24, 1) both;
 }
 
-.home-lead[data-signature] .section-title::before {
+.home-lead[data-signature='play'] .section-title::before {
   animation: oche-hit 240ms cubic-bezier(0.3, 0.7, 0.4, 1) 340ms both;
 }
 
-.home-lead[data-signature]::after {
+.home-lead[data-signature='play']::after {
   animation: oche-ring 300ms ease-out 380ms both;
 }
 
@@ -1952,6 +1961,14 @@ input[type='range'] {
   .home-lead[data-signature] .section-title::before,
   .home-lead[data-signature]::after {
     animation: none;
+  }
+
+  .home-lead[data-signature='wait'] .section-title::after {
+    transform: none;
+  }
+
+  .home-lead[data-signature='wait'] .section-title::before {
+    opacity: 1;
   }
 }
 
@@ -9391,6 +9408,8 @@ ul.plain {
   --draw-gap: 12px;
   --draw-unit: 64px;
   position: relative;
+  /* touch-action は付けない: pan-x pan-y だと、1 本でも枠の中の指を含むピンチで、ページ全体の拡大
+     (ブラウザのアクセシビリティの拡大) まで止まる。枠の中の 2 本指だけを useBracketZoom が止める。 */
   max-width: 100%;
   max-height: min(78vh, 960px);
   overflow: auto;
@@ -9398,6 +9417,21 @@ ul.plain {
   border: 1px solid var(--color-border);
   border-radius: var(--radius-md);
   background: var(--color-paper);
+}
+.draw-zoom {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px;
+  min-width: 0;
+}
+.draw-zoom .btn {
+  min-width: 44px;
+  min-height: 44px;
+  font-variant-numeric: tabular-nums;
+}
+.draw-zoom-hint {
+  margin-left: 4px;
 }
 .draw-scroll:focus-visible {
   outline: 2px solid var(--color-accent);

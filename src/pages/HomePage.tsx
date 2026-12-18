@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import type { OrderLifecycleState, Player, SavedOrder, Team } from '../domain/types';
 import { totalSlots } from '../domain/games/format';
 import { useAppStore } from '../state/appStore';
@@ -24,7 +24,7 @@ import type { Page } from '../navigation';
 import { latestVersion } from '../domain/orders/lifecycle';
 import { applyHistoryStrength } from '../domain/n01/historyStrength';
 import { formatPpr } from '../domain/players/strength';
-import { formatRating, onRadioGroupKeyDown, rovingTabIndex } from '../components/ui';
+import { formatRating, onRadioGroupKeyDown, rovingTabIndex, useAnySheetOpen } from '../components/ui';
 import { Carousel } from '../components/Carousel';
 import { BarChart, RingGauge, RollingNumber, StackedBar, type BarDatum } from '../components/motion';
 
@@ -37,8 +37,16 @@ export interface WorkingOrderSummary {
   saved: boolean;
 }
 
-/** HOME の「次の試合」の見出しの動き (オキ・ライン) は、アプリを開いて最初に HOME を出したときだけ流す。 */
+/**
+ * HOME の「次の試合」の見出しの動き (オキ・ライン) は、起動して最初に HOME が見える状態になったときに 1 回だけ流す。
+ * 流し始めたときに立てる (見出しが無い・シートの下・画面が非表示の間は流さず、使い切らない)。
+ */
 let signaturePlayed = false;
+
+/** テスト用: 次の HOME で、もう一度流す。 */
+export function resetHomeSignature(): void {
+  signaturePlayed = false;
+}
 
 /**
  * HOME — the face of the app (match sheet).
@@ -75,13 +83,45 @@ export function HomePage({
   const [showChangelog, setShowChangelog] = useState(false);
   const [showStrength, setShowStrength] = useState(false);
   const [confirmOpen, setConfirmOpen] = useState<SavedOrder | null>(null);
-  // 一度流したら、再描画・データ更新・HOME への出入りでは流さない (StrictMode の再実行でも同じ値)。
-  const [signature, setSignature] = useState(() => !signaturePlayed);
+  // 一度流したら、再描画・データ更新・HOME への出入りでは流さない。流すのは、見出しがあり、シート・ダイアログ
+  // (今回のアップデートなど) が開いておらず、画面が表示されていて、描画が 1 回済んでから (起動の待ち時間は足さない)。
+  // 'wait': 流すまで線と点を出さない (先に出ていた線が、流し始めに消えて引き直されるのを防ぐ)。
+  const [signature, setSignature] = useState<'wait' | 'play' | null>(() => (signaturePlayed ? null : 'wait'));
+  const leadRef = useRef<HTMLDivElement>(null);
+  const sheetOpen = useAnySheetOpen();
+  const leadShown = Boolean(store.activeTeam);
   useEffect(() => {
-    signaturePlayed = true;
-  }, []);
+    if (signaturePlayed || !leadShown || sheetOpen) return;
+    let cancelled = false;
+    let frame = 0;
+    const start = (): void => {
+      if (cancelled || signaturePlayed || document.visibilityState !== 'visible') return;
+      cancelAnimationFrame(frame);
+      // 2 フレーム後 (最初の描画が済んでから)、見出しの登場 (section-in、不透明度 0 から) が終わってから。
+      // 登場と同時に引くと、線の大半が透明なうちに終わって見えない (v1.17.1 の利用者報告)。
+      frame = requestAnimationFrame(() => {
+        frame = requestAnimationFrame(() => {
+          const entering = (leadRef.current?.getAnimations?.() ?? []).filter((animation) => (animation as CSSAnimation).animationName === 'section-in');
+          void Promise.all(entering.map((animation) => animation.finished.catch(() => undefined))).then(() => {
+            // 待っている間に隠れたら、まだ流さない (表示に戻ったとき visibilitychange でやり直す)。
+            if (cancelled || signaturePlayed || document.visibilityState !== 'visible') return;
+            signaturePlayed = true;
+            // 動きを減らす設定では流さず、止まった線のまま (animationend が来ないので 'play' を残さない)。
+            setSignature(window.matchMedia?.('(prefers-reduced-motion: reduce)').matches ? null : 'play');
+          });
+        });
+      });
+    };
+    start();
+    document.addEventListener('visibilitychange', start);
+    return () => {
+      cancelled = true;
+      cancelAnimationFrame(frame);
+      document.removeEventListener('visibilitychange', start);
+    };
+  }, [leadShown, sheetOpen]);
   const endSignature = (event: React.AnimationEvent): void => {
-    if (event.animationName === 'oche-ring') setSignature(false);
+    if (event.animationName === 'oche-ring') setSignature(null);
   };
 
   // Opening a saved order replaces the working copy: unsaved work is confirmed first.
@@ -173,7 +213,7 @@ export function HomePage({
         <div>
           {team ? (
             <>
-              <div className="section-head home-lead" data-signature={signature ? 'play' : undefined} onAnimationEnd={endSignature}>
+              <div ref={leadRef} className="section-head home-lead" data-signature={signature ?? undefined} onAnimationEnd={endSignature}>
                 <h2 className="section-title">
                   <span className="section-name">{team.n01 ? '次の試合' : 'オーダー'}</span>
                 </h2>
