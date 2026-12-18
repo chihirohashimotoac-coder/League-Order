@@ -3,11 +3,11 @@ import { act, cleanup, fireEvent, render, screen, within } from '@testing-librar
 import { MatchesApi } from '../api';
 import type { AnalyticsTransport } from '../../analytics/api/readApi';
 import { RequestGovernor } from '../governor';
-import { buildCards, cardWithLive } from '../cards';
+import { buildCards, cardScore, cardWithLive } from '../cards';
 import { parseFixtures, parseGameRows, parseLive, parseSeasonDocument } from '../parse';
 import type { LiveState } from '../parse';
 import { TDID, fixtures, gameRow, list, liveBody, side, tournamentDoc } from '../testFixtures';
-import { boardCards } from './LiveTab';
+import { boardCards, officialScore } from './LiveTab';
 import { LiveSheet, type PlayerLevel } from './LiveSheet';
 import { liveFlip, liveReturnText } from './MatchParts';
 
@@ -398,4 +398,82 @@ describe('AUD-01: チーム ID の照合 (正順・逆順・照合不能)', () =
       expect(board.won).toEqual(expected === null ? [0, 0] : expected ? [1, 0] : [0, 1]);
     });
   }
+});
+
+/**
+ * AUD-01: 対戦全体の獲得ゲーム。情報源は (1) n01 の公式結果 (2) 両チームを照合できるライブの獲得セット数
+ * (3) League Order のゲーム結果の集計 の順。(3) に照合できない終了ゲームがあれば不完全 (集計未確定) とし、
+ * 確定スコアとして出さず、順位予測にも使わない。カードは Arrows – Corks、ゲームは一覧の行。
+ */
+describe('AUD-01: 対戦全体の獲得ゲーム (照合できない終了ゲームを含む集計は未確定)', () => {
+  const season = (results = {}) => parseSeasonDocument(tournamentDoc(results), TDID);
+  type Ids = [string | undefined, string | undefined];
+  /** 終了した行。`ids` は n01 の [左, 右] の tpid、`aWins` は Arrows (AAAA の側) の勝ち。 */
+  const row = (schid: string, ids: Ids, aWins: boolean, finished = true) => {
+    const legs: [number, number] = aWins ? [2, 0] : [0, 2];
+    // n01 の左が Corks の行 (逆順) なら Leg 数も入れ替える。
+    const order = ids[0] === 'AAAA' || (ids[0] === undefined && ids[1] !== 'AAAA') ? legs : ([legs[1], legs[0]] as [number, number]);
+    const sides = [side('XXXX', [['x1', 'X1']], order[0], 0, 0), side('YYYY', [['y1', 'Y1']], order[1], 0, 0)].map((entry, i) => ({ ...(entry as object), tpid: ids[i] })) as [unknown, unknown];
+    return gameRow('c003', 'AAAA', 'CCCC', schid, sides, { finished, start: 1_800_000_000 + Number(schid.slice(-1)) });
+  };
+  const c003 = (rows: unknown[], results = {}) => buildCards(season(results), parseFixtures(fixtures()), parseGameRows(list(rows)).games).find((card) => card.lsid === 'c003')!;
+  const FORWARD: Ids = ['AAAA', 'CCCC'];
+  const REVERSED: Ids = ['CCCC', 'AAAA'];
+  const UNMATCHED: Ids = [undefined, 'AAAA'];
+
+  it('正順・逆順の正常な対戦: League Order の集計をそのまま (従来どおり)', () => {
+    expect(cardScore(c003([row('tm01', FORWARD, true), row('db01', REVERSED, false), row('db02', REVERSED, true)]))).toEqual({ score: [2, 1], source: 'counted' });
+  });
+
+  it('照合できない終了ゲームを含む対戦: 集計未確定 (確定スコアとして出さない)', () => {
+    const card = c003([row('tm01', FORWARD, true), row('db01', UNMATCHED, false), row('db02', REVERSED, true)]);
+    expect(card.counted).toEqual([2, 0]);
+    expect(cardScore(card)).toEqual({ score: null, source: 'incomplete' });
+  });
+
+  it('すべての終了ゲームが照合できない対戦: 集計未確定 (0-0 にしない)', () => {
+    expect(cardScore(c003([row('tm01', UNMATCHED, true), row('db01', ['ZZZZ', 'AAAA'], false)]))).toEqual({ score: null, source: 'incomplete' });
+  });
+
+  it('公式結果があれば、照合できないゲームがあっても公式結果', () => {
+    const card = c003([row('tm01', UNMATCHED, true)], { '0_c003': { AAAA: { CCCC: { r: 3 } }, CCCC: { AAAA: { r: 2 } } } });
+    expect(cardScore(card)).toEqual({ score: [3, 2], source: 'official' });
+  });
+
+  it('照合できるライブの獲得セット数があれば、それを (照合できない終了ゲームがあっても)', () => {
+    const card = c003([row('tm01', FORWARD, true), row('db01', UNMATCHED, false)]);
+    // ライブは逆順 [Corks, Arrows] で照合でき、sets [2, 5] (Arrows 5)。
+    const live = liveOf(true);
+    expect(cardScore(cardWithLive(card, new Map([['sg01', live]]), live))).toEqual({ score: [5, 2], source: 'counted' });
+    // ライブも照合できなければ、集計は未確定のまま。
+    const unmatched = liveOf(true, { players: [{ ...CORKS, tpid: undefined }, ARROWS] });
+    expect(cardScore(cardWithLive(card, new Map([['sg01', unmatched]]), unmatched))).toEqual({ score: null, source: 'incomplete' });
+  });
+
+  it('通常の進行中の 0-0: 終了ゲームがなければ 0-0 のまま (未確定にしない)', () => {
+    const card = c003([row('tm01', UNMATCHED, true, false)]);
+    expect(card.state).toBe('live');
+    expect(cardScore(card)).toEqual({ score: [0, 0], source: 'counted' });
+  });
+
+  it('照合できないデータから正常なデータに更新されたら、集計に戻る', () => {
+    expect(cardScore(c003([row('tm01', UNMATCHED, true)]))?.source).toBe('incomplete');
+    expect(cardScore(c003([row('tm01', FORWARD, true)]))).toEqual({ score: [1, 0], source: 'counted' });
+  });
+
+  it('ライブのボード: 照合できない終了ゲームがあるカードは未確定の印を持つ', () => {
+    const rows = parseGameRows(list([row('tm01', FORWARD, true), row('db01', UNMATCHED, false)])).games;
+    expect(boardCards(season(), rows)[0]).toMatchObject({ won: [1, 0], incomplete: true });
+    expect(boardCards(season(), parseGameRows(list([row('tm01', FORWARD, true), row('db01', REVERSED, false)])).games)[0]).toMatchObject({ won: [1, 1], incomplete: false });
+  });
+
+  it('ライブのボード: 公式結果はボードのチームの順にそろえる (ボードと対戦カードの左右が逆でも)', () => {
+    const results = { '0_c003': { AAAA: { CCCC: { r: 3 } }, CCCC: { AAAA: { r: 2 } } } };
+    const cards = buildCards(season(results), parseFixtures(fixtures()), []);
+    const board = boardCards(season(results), parseGameRows(list([row('tm01', UNMATCHED, true)])).games)[0];
+    const score = (teams: typeof board.teams) => Object.fromEntries(officialScore(cards, { ...board, teams })!.map((value, i) => [teams[i].id, value]));
+    expect(score(board.teams)).toEqual({ AAAA: 3, CCCC: 2 });
+    expect(score([board.teams[1], board.teams[0]])).toEqual({ AAAA: 3, CCCC: 2 });
+    expect(officialScore(buildCards(season(), parseFixtures(fixtures()), []), board)).toBeNull();
+  });
 });

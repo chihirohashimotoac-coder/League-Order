@@ -87,6 +87,8 @@ export interface NightOptions {
    * foreign: カードにない ID、duplicate: 同じ ID が 2 つ。
    */
   unmatchedSingles?: Unmatched;
+  /** AUD-01: 同じディビジョンの別のカード c004 (Bulls – Doubles) の終了したチーム戦の tpid を、両側とも欠けさせる (試合一覧)。 */
+  unmatchedOtherCard?: boolean;
 }
 
 export type Unmatched = 'left' | 'right' | 'both' | 'foreign' | 'duplicate';
@@ -241,6 +243,10 @@ export async function serveNight(page: Page, options: NightOptions = {}): Promis
     if (body === null) return route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ result: -1, error: 'not found' }) });
     if (options.reversedSingles) body = reverseSingles(operation, body);
     if (options.unmatchedSingles) body = unmatchSingles(operation, body, options.unmatchedSingles);
+    if (options.unmatchedOtherCard && operation === 'match/list') {
+      const doc = body as { list: Record<string, unknown>[] };
+      body = { ...doc, list: doc.list.map((row) => (row.mid === 'c004_tm01' ? { ...row, statsData: (row.statsData as Record<string, unknown>[]).map((entry) => ({ ...entry, tpid: undefined })) } : row)) };
+    }
     return route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify(body), headers: { 'access-control-allow-origin': '*' } });
   });
   return log;

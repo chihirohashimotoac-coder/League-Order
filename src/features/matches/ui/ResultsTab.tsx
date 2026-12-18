@@ -12,7 +12,7 @@ import type { WatchLink } from '../watchLink';
 import { closeWatchLink, pushWatchLink, replaceWatchLink, watchLinkUrl } from '../watchLink';
 import type { SeasonData } from './useMatchContext';
 import { formatClock, formatRate, seasonGamesGap } from './useMatchContext';
-import { LiveReturn, MatchBar, MatchHead, UnitChips, UnitHead, UnmatchedSides, liveFlip, liveReturnText, n01Names, useCardLive } from './MatchParts';
+import { LiveReturn, MatchBar, MatchHead, UNSETTLED_SCORE, UnitChips, UnitHead, UnmatchedSides, UnsettledScore, liveFlip, liveReturnText, n01Names, useCardLive } from './MatchParts';
 import { useScreenWake } from './useScreenWake';
 import { LiveSheet } from './LiveSheet';
 import { liveStatusText } from './MatchSheet';
@@ -200,7 +200,7 @@ function CardRow({ card, registered, onOpen }: { card: MatchCard; registered: st
     <button type="button" className={`match-row state-${card.state}`} onClick={onOpen} data-testid="match-card" data-card-key={card.key}>
       <span className="match-teams">
         <span className={registered.includes(card.teams[0].id) ? 'own' : ''}>{card.teams[0].name}</span>
-        <span className="match-score">{score ? `${score.score[0]} - ${score.score[1]}` : 'vs'}</span>
+        <span className="match-score">{score ? (score.score ? `${score.score[0]} - ${score.score[1]}` : UNSETTLED_SCORE) : 'vs'}</span>
         <span className={registered.includes(card.teams[1].id) ? 'own' : ''}>{card.teams[1].name}</span>
       </span>
       {card.state !== 'scheduled' ? (
@@ -212,7 +212,7 @@ function CardRow({ card, registered, onOpen }: { card: MatchCard; registered: st
       ) : null}
       <span className="match-tags">
         <span className={`tag state-${card.state}`}>{CARD_STATE_LABELS[card.state]}</span>
-        {score?.source === 'counted' ? <span className="tag">ゲーム数は League Order の集計</span> : null}
+        {score?.source === 'counted' ? <span className="tag">ゲーム数は League Order の集計</span> : score?.source === 'incomplete' ? <span className="tag">獲得ゲームは集計未確定</span> : null}
         <span className="muted small-text">{card.divisionTitle}</span>
       </span>
     </button>
@@ -371,7 +371,8 @@ function MatchCenter({
             {names[1]}
           </button>,
         ]}
-        score={score ? `${score.score[0]} - ${score.score[1]}` : 'vs'}
+        score={score ? (score.score ? `${score.score[0]} - ${score.score[1]}` : UNSETTLED_SCORE) : 'vs'}
+        scoreLabel={score?.source === 'incomplete' ? '獲得ゲーム 集計未確定' : undefined}
         note={
           <>
             {card.title} ・ {card.divisionTitle} ・ {card.official ? '公式結果 (n01)' : CARD_STATE_LABELS[card.state]}
@@ -387,6 +388,7 @@ function MatchCenter({
           </>
         }
       />
+      {score?.source === 'incomplete' ? <UnsettledScore /> : null}
       <UnitChips
         label="ゲーム"
         names={names}

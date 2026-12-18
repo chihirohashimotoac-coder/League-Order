@@ -21,7 +21,7 @@ import { GameView } from './GameView';
 import { seasonRuleContext } from '../../arrange/matchRules';
 import { CardTrail, shortSlot } from './CardTrail';
 import { LiveSheet } from './LiveSheet';
-import { LiveReturn, UnitChips, UnitHead, UnmatchedSides, liveFlip as liveFlipOf, liveReturnText, n01Names } from './MatchParts';
+import { LiveReturn, UNSETTLED_SCORE, UnitChips, UnitHead, UnmatchedSides, UnsettledScore, liveFlip as liveFlipOf, liveReturnText, n01Names } from './MatchParts';
 import type { MatchUnit } from './MatchParts';
 import { liveStatusText } from './MatchSheet';
 import type { PlayerLevel } from './LiveSheet';
@@ -89,6 +89,8 @@ export interface BoardCard {
   teams: [{ id: string; name: string }, { id: string; name: string }];
   /** Games won, card order. */
   won: [number, number];
+  /** `won` から、チームと照合できない終了ゲームが抜けている (集計未確定)。 */
+  incomplete?: boolean;
   games: GameRow[];
   current: GameRow | null;
   finished: boolean;
@@ -139,6 +141,7 @@ export function boardCards(season: SeasonDocument, games: readonly GameRow[]): B
           { id: parts.teamIds[1], name: teamName(parts.teamIds[1]) },
         ],
         won: [0, 0],
+        incomplete: false,
         games: [],
         current: null,
         finished: false,
@@ -152,6 +155,7 @@ export function boardCards(season: SeasonDocument, games: readonly GameRow[]): B
       // チーム ID で照合できないゲームは、どちらの獲得にも数えない。
       const flip = cardFlip(game.sides, card.teams);
       if (winner !== null && flip !== null) card.won[flip ? 1 - winner : winner] += 1;
+      if (game.finished && flip === null) card.incomplete = true;
       if (!game.finished) card.current = game;
     }
     card.finished = card.current === null && (card.games.some((game) => game.cardFinished) || card.games.length >= slotsFor(season, card.divisionIndex).length);
@@ -160,6 +164,13 @@ export function boardCards(season: SeasonDocument, games: readonly GameRow[]): B
 }
 
 const slotLabel = (season: SeasonDocument, schid: string | null): string => slotOf(season, schid)?.label ?? 'ゲーム';
+
+/** n01 の公式の対戦結果 (ボードのカードのチームの順)。なければ null。 */
+export function officialScore(cards: readonly MatchCard[], board: BoardCard): [number, number] | null {
+  const official = cards.find((c) => c.lsid === board.lsid && c.divisionIndex === board.divisionIndex);
+  if (!official?.official) return null;
+  return official.teams[0].id === board.teams[0].id ? official.official : [official.official[1], official.official[0]];
+}
 
 export function LiveTab({
   data,
@@ -337,7 +348,11 @@ export function LiveTab({
                   </span>
                 ) : null}
                 <span className={`t${registered.includes(card.teams[0].id) ? ' own' : ''}`}>{card.teams[0].name}</span>
-                <strong className="s">{card.pending ? 'vs' : `${card.won[0]}-${card.won[1]}`}</strong>
+                <strong className="s">{(() => {
+                  // 公式結果 → League Order の集計 (照合できない終了ゲームがあれば集計未確定)。
+                  const score = officialScore(data.cards, card) ?? (card.incomplete ? null : card.won);
+                  return card.pending ? 'vs' : score ? `${score[0]}-${score[1]}` : '未確定';
+                })()}</strong>
                 <span className={`t${registered.includes(card.teams[1].id) ? ' own' : ''}`}>{card.teams[1].name}</span>
                 <span className="g">
                   {game && legs ? (
@@ -560,7 +575,11 @@ function FocusCard({
 
   // Card score: n01's live count when there is one (it includes the game just won), else the board's.
   const liveFlip = liveFlipOf(live, card.teams);
-  const won: [number, number] = live?.isSchedule && liveFlip !== null ? (liveFlip ? [live.sets[1], live.sets[0]] : [live.sets[0], live.sets[1]]) : card.won;
+  // 対戦全体の獲得ゲーム: n01 の公式結果 → 両チームを照合できるライブの獲得セット数 → League Order の集計。
+  // 集計にチームと照合できない終了ゲームがあれば null (集計未確定: 確定スコアとしても、順位予測にも使わない)。
+  const incomplete = [...bySchid.values()].some((game) => game.finished && flipOf(game) === null);
+  const won: [number, number] | null =
+    officialScore(data.cards, card) ?? (live?.isSchedule && liveFlip !== null ? (liveFlip ? [live.sets[1], live.sets[0]] : [live.sets[0], live.sets[1]]) : incomplete ? null : card.won);
 
   // Estimate: season win rates per kind (without this card's games), the game in progress by its
   // legs; and the same estimate after each game so far (カード勝率の推移).
@@ -584,24 +603,22 @@ function FocusCard({
   const group = data.standings?.find((entry) => entry.divisionIndex === card.divisionIndex);
   const divisionCards = data.cards.filter((entry) => entry.divisionIndex === card.divisionIndex);
   const reproduction = group ? checkReproduction(data.season.pointRule, group, divisionCards) : null;
-  const projected =
+  const ending =
     group && reproduction?.ok
-      ? projectMany(
-          data.season.pointRule,
-          group,
-          // The card shown counts once it has started (by its live state too, before the board has it).
-          (todayCards.some((entry) => entry.tmid === card.tmid) || (card.games.length === 0 && !live) ? todayCards : [...todayCards, card])
-            .filter((entry) => entry.divisionIndex === card.divisionIndex)
-            .map((entry) => {
-              const official = data.cards.find((c) => c.lsid === entry.lsid && c.divisionIndex === entry.divisionIndex);
-              if (!official || official.official) return null;
-              const score: [number, number] = official.teams[0].id === entry.teams[0].id ? entry.won : [entry.won[1], entry.won[0]];
-              if (entry.tmid === card.tmid) return { card: official, score: official.teams[0].id === card.teams[0].id ? won : ([won[1], won[0]] as [number, number]) };
-              return { card: official, score };
-            })
-            .filter((entry): entry is NonNullable<typeof entry> => entry !== null),
-        )
+      ? // The card shown counts once it has started (by its live state too, before the board has it).
+        (todayCards.some((entry) => entry.tmid === card.tmid) || (card.games.length === 0 && !live) ? todayCards : [...todayCards, card])
+          .filter((entry) => entry.divisionIndex === card.divisionIndex)
+          .flatMap((entry) => {
+            const official = data.cards.find((c) => c.lsid === entry.lsid && c.divisionIndex === entry.divisionIndex);
+            if (!official || official.official) return [];
+            // 集計未確定の対戦は null: そのスコアでは予測しない (引き分けや未実施として扱わない)。
+            const score = entry.tmid === card.tmid ? won : entry.incomplete ? null : entry.won;
+            return [{ card: official, score: score && (official.teams[0].id === entry.teams[0].id ? score : ([score[1], score[0]] as [number, number])) }];
+          })
       : null;
+  // 獲得ゲームが集計未確定の対戦があれば、順位予測を保留する (理由を示す)。
+  const standingsHeld = !!ending && ending.some((entry) => entry.score === null);
+  const projected = group && ending && !standingsHeld ? projectMany(data.season.pointRule, group, ending.map((entry) => ({ card: entry.card, score: entry.score! }))) : null;
 
   const upcoming = schedule.filter((slot) => !bySchid.has(slot.schid) && slot.schid !== (live && !live.gameEnded ? live.schid : null));
   const minutesPerGame = (() => {
@@ -687,12 +704,11 @@ function FocusCard({
         {notStarted ? (
           <strong aria-label="開始前">VS</strong>
         ) : (
-          <strong aria-label={`獲得ゲーム ${won[0]} 対 ${won[1]}`}>
-            {won[0]} - {won[1]}
-          </strong>
+          <strong aria-label={won ? `獲得ゲーム ${won[0]} 対 ${won[1]}` : '獲得ゲーム 集計未確定'}>{won ? `${won[0]} - ${won[1]}` : UNSETTLED_SCORE}</strong>
         )}
         <span className={registered.includes(card.teams[1].id) ? 'own' : ''}>{names[1]}</span>
       </header>
+      {!notStarted && !won ? <UnsettledScore /> : null}
       <UnitChips
         label="ゲームの流れ"
         names={names}
@@ -847,6 +863,10 @@ function FocusCard({
             ))}
           </ol>
         </div>
+      ) : standingsHeld && !notStarted ? (
+        <p className="muted small-text" data-testid="standings-held">
+          順位予測なし: 獲得ゲームが集計未確定の対戦があるため (n01 のデータでチームを照合できない終了ゲームがあります)。
+        </p>
       ) : reproduction && !reproduction.ok ? (
         <p className="muted small-text">順位予測なし: {reproduction.reason}</p>
       ) : null}

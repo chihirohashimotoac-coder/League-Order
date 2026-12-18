@@ -191,6 +191,16 @@ export function n01Names(game: GameRow): [string, string] {
   return [0, 1].map((i) => game.sides[i].members.map((m) => m.name).join(' / ') || game.sides[i].name) as [string, string];
 }
 
+/** 対戦全体の獲得ゲームが集計未確定 (チームと照合できない終了ゲームがある) ときの、スコアの代わりの表示と理由。 */
+export const UNSETTLED_SCORE = '— - —';
+export function UnsettledScore(): React.JSX.Element {
+  return (
+    <p className="muted small-text center match-note" data-testid="score-unsettled">
+      獲得ゲームは集計未確定です (n01 のデータでチームを照合できない終了ゲームがあるため)。
+    </p>
+  );
+}
+
 /** チーム ID でカードの 2 チームと照合できないゲーム: 左右は n01 の順で、どちらのチームかは示さない。 */
 export function UnmatchedSides(): React.JSX.Element {
   return (

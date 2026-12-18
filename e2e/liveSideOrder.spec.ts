@@ -39,6 +39,9 @@ for (const reversedSingles of [false, true]) {
     await expect(page.getByTestId('board-tile').first()).toContainText('S1 ・ Leg 3 (1-1)');
     await expect(page.getByTestId('board-tile').first()).toContainText('青木 一郎 vs 加藤 健');
     await expectLiveSheetInCardOrder(focus);
+    // このまま終わった場合の順位 (予測) は従来どおり出る。
+    await expect(focus.getByTestId('live-standings')).toBeVisible();
+    await expect(focus.getByTestId('score-unsettled')).toHaveCount(0);
 
     // シーズン成績: 左に Arrows の選手。名前からその選手自身のカードが開く。
     const levels = focus.getByTestId('player-levels').locator('ul');
@@ -131,8 +134,9 @@ for (const unmatched of ['left', 'right', 'both', 'foreign', 'duplicate'] as Unm
     await page.goto('/');
     await page.getByRole('group', { name: 'よく使われるリーグ' }).getByRole('button', { name: 'ATDO' }).click();
     const focus = page.getByTestId('focus-card');
-    // 獲得ゲーム: 照合できたゲームだけ (チーム戦 Arrows、ダブルス1 Corks、ダブルス2 Arrows)。
+    // 獲得ゲーム: 終了ゲームはどれも照合できる (シングルス1 は進行中) ので、従来どおり 2-1。予測も出る。
     await expect(focus.locator('.focus-head strong')).toHaveText('2 - 1');
+    await expect(focus.getByTestId('live-standings')).toBeVisible();
     const tile = page.getByTestId('board-tile').first();
     await expect(tile).toContainText('S1 ・ Leg 3');
     await expect(tile).not.toContainText('(1-1)');
@@ -158,7 +162,11 @@ for (const unmatched of ['left', 'right', 'both', 'foreign', 'duplicate'] as Unm
     await expect(events).toContainText('シングルス2 決着');
     await expect(events).not.toContainText(/決着\s*\(/u);
     await expect(events).not.toContainText(/対戦終了\s*\d+-\d+/u);
-    await expect(focus.locator('.focus-head strong')).toHaveText('2 - 1');
+    // 照合できない終了ゲームがあるので、対戦全体の獲得ゲームは集計未確定 (2-1 を確定スコアとして出さない)。順位予測も保留。
+    await expect(focus.locator('.focus-head strong')).toHaveText('— - —');
+    await expect(focus.getByTestId('score-unsettled')).toBeVisible();
+    await expect(focus.getByTestId('live-standings')).toHaveCount(0);
+    await expect(focus.getByTestId('standings-held')).toContainText('順位予測なし');
     // シングルス2 のチップ: Leg 数も勝者も出さない。
     await expect(focus.getByTestId('game-tab').nth(4)).not.toContainText(/\d-\d/u);
   });
@@ -187,6 +195,23 @@ test('日程・結果: チームを照合できないシングルス (left) — 
   await expect(panel.getByTestId('unmatched-sides')).toBeVisible();
   // 終了後のゲーム詳細も n01 の順 (n01 の左 = 木村 守)。
   await expect(panel.locator('table.gv-compare thead th').first()).toHaveText('木村 守');
+  // 対戦全体の獲得ゲームは集計未確定 (ライブタブと同じ)。
+  await expect(detail.locator('.focus-head strong')).toHaveText('— - —');
+  await expect(detail.getByTestId('score-unsettled')).toBeVisible();
+});
+
+test('ライブ: 同じディビジョンの別の対戦に照合できない終了ゲームがあれば、順位予測を保留して理由を示す', async ({ page }) => {
+  await serveNight(page, { unmatchedOtherCard: true });
+  await page.goto('/');
+  await page.getByRole('group', { name: 'よく使われるリーグ' }).getByRole('button', { name: 'ATDO' }).click();
+  const focus = page.getByTestId('focus-card');
+  // 見ている対戦は正常: 獲得ゲームはそのまま。
+  await expect(focus.locator('.focus-head strong')).toHaveText('2 - 1');
+  await expect(focus.getByTestId('score-unsettled')).toHaveCount(0);
+  await expect(focus.getByTestId('live-standings')).toHaveCount(0);
+  await expect(focus.getByTestId('standings-held')).toContainText('順位予測なし');
+  // 別の対戦 (Bulls – Doubles) のボードは集計未確定。
+  await expect(page.getByTestId('board-tile').filter({ hasText: 'Bulls' })).toContainText('未確定');
 });
 
 // フィクスチャ自体の確認: 逆順の夜は本当に n01 の逆の順で返す (そうでなければ上のテストは何も確かめていない)。
