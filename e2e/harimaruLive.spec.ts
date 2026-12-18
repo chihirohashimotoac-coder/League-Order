@@ -46,6 +46,10 @@ interface LiveGame {
   past?: Visit[][];
   /** true なら、`since` が今の updateTime と同じ取得に `changed: 0` を返す (実際の n01 と同じ)。 */
   honorSince?: boolean;
+  /** あれば、ライブの取得 (match/live) への応答をこの約束が解決するまで返さない (`deliverWhenReady`)。 */
+  hold?: Promise<void>;
+  /** 保留した取得の数。 */
+  held?: number;
 }
 
 function legOf(visits: Visit[], index: number, ended: boolean): Record<string, unknown> {
@@ -127,6 +131,10 @@ async function serveNight(page: Page, game: LiveGame): Promise<string[]> {
       return route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify(todayRows(game)), headers });
     }
     if (request.operation === 'match/live') {
+      if (game.hold) {
+        game.held = (game.held ?? 0) + 1;
+        await game.hold;
+      }
       if (game.honorSince && request.params.since === String(updateTimeOf(game))) {
         server.log.push('match/live?unchanged');
         return route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ result: 0, changed: 0, mid: game.mid, updateTime: updateTimeOf(game) }), headers });
@@ -222,6 +230,63 @@ async function waitHarimaru(page: Page): Promise<void> {
     if ((await page.getByTestId('harimaru').getAttribute('data-visible')) === 'true') return;
   }
   throw new Error('ハリマルが観戦の画面に現れない');
+}
+
+/**
+ * 演出できる状態 (controller.ts の waitLive の ready と同じ条件のうち、外から見えるもの): 足場に立って見えていて、
+ * カード裏に沈んでいない・跳んでいない・登場の途中でない。
+ */
+const READY_ACTIONS = ['idle', 'look', 'rest', 'walk', 'groom', 'stretch'];
+const harimaruReady = (page: Page): Promise<boolean> =>
+  page.getByTestId('harimaru').evaluate(
+    (el, actions) => el.dataset.visible === 'true' && el.dataset.fading !== 'true' && el.dataset.sunk === 'false' && actions.includes(el.dataset.action ?? ''),
+    READY_ACTIONS,
+  );
+
+/**
+ * 新しい投てき (visits) を、ハリマルが演出できる状態のときに届く取得で届ける。
+ * 1. ライブの取得を保留する (応答の中身は、保留を解いた時点の `game` から作る)。
+ * 2. 保留している間に時計を止め、仮想時間を少しずつ進めて、演出できる状態になるのを待つ。
+ * 3. なったら、投てきを足して保留を解く。時計は止まったままなので、届いて反応するまで状態は変わらない。
+ *    ならなければ (取得の打ち切り 12 秒より前に)、変化なしの応答を返し、次の取得でやり直す。
+ * カード裏・跳んでいる途中・登場の途中に届いて、3 秒の待ちの上限で捨てる・休止中として捨てる回を作らない
+ * (待ちの上限と捨てる仕様はそのまま)。届けたあとは時計を実時間で進む状態に戻す。
+ */
+async function deliverWhenReady(page: Page, game: LiveGame, visits: Visit[]): Promise<void> {
+  const sprite = page.getByTestId('harimaru');
+  const live = (): Promise<string | undefined> => sprite.evaluate((el) => el.dataset.live);
+  const before = await live();
+  for (let attempt = 0; attempt < 20; attempt += 1) {
+    let release = (): void => undefined;
+    game.hold = new Promise((resolve) => (release = resolve));
+    game.held = 0;
+    for (let i = 0; i < 40 && game.held === 0; i += 1) {
+      await page.clock.runFor(100);
+      await page.waitForTimeout(50);
+    }
+    expect(game.held, '次の取得が来ない').toBeGreaterThan(0);
+    // 止める時刻は、ページの Date.now より先にする (ページの時刻は、時計の時刻より遅れて見えることがある)。
+    await page.clock.pauseAt((await page.evaluate(() => Date.now())) + 5_000);
+    let ready = await harimaruReady(page);
+    for (let i = 0; i < 50 && !ready; i += 1) {
+      await page.clock.runFor(100);
+      ready = await harimaruReady(page);
+    }
+    if (ready) {
+      game.visits.push(...visits);
+      game.rev += 1;
+    }
+    game.hold = undefined;
+    release();
+    if (ready) {
+      // 応答の処理 (時計は止まったまま) で、反応が記録されるのを待つ。
+      await expect.poll(live).not.toBe(before);
+      await page.clock.resume();
+      return;
+    }
+    await page.clock.resume();
+  }
+  throw new Error(`ハリマルが演出できる状態にならない: ${JSON.stringify(await sprite.evaluate((el) => ({ ...el.dataset })))}`);
 }
 
 /** 次の取得まで進めて、結果が出るまで待つ。 */
@@ -347,10 +412,9 @@ test('過去の Leg から戻った直後: 閲覧中の得点には反応せず�
   expect((await result()).live).toEqual([]);
   expect(await page.evaluate(() => window.scrollY)).toBe(0);
   await waitHarimaru(page);
-  // 相手 60・味方 180 の新しいラウンド → 180 を 1 回 (得点表にも載る)。
-  game.visits.push({ p: 1, r: 2, score: 60 }, { p: 0, r: 3, score: 180 });
-  await poll(page, game);
-  // ジャンプの途中など: 重要な出来事は最大 3 秒待ってから演出する (controller.ts の waitLive)。
+  // 相手 60・味方 180 の新しいラウンド → 180 を 1 回 (得点表にも載る)。ハリマルが演出できる状態のときに届ける。
+  await deliverWhenReady(page, game, [{ p: 1, r: 2, score: 60 }, { p: 0, r: 3, score: 180 }]);
+  // 演出が終わるまで進める。
   await page.clock.runFor(4_500);
   // 同じ応答の再取得 (`changed: 0` と、同じ内容の `changed: 1`) では増えない。
   await page.clock.runFor(1_700);
