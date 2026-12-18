@@ -81,7 +81,24 @@ export interface NightOptions {
    * ゲームも結果も同じなので、画面はこのオプションがないときと同じになるはず。
    */
   reversedSingles?: boolean;
+  /**
+   * AUD-01: `reversedSingles` の n01 の応答 ([Corks, Arrows] の順) の tpid を、カードの 2 チームと
+   * 照合できない形にする (試合一覧と `match/live`)。left: 左だけ欠損、right: 右だけ欠損、both: 両側欠損、
+   * foreign: カードにない ID、duplicate: 同じ ID が 2 つ。
+   */
+  unmatchedSingles?: Unmatched;
 }
+
+export type Unmatched = 'left' | 'right' | 'both' | 'foreign' | 'duplicate';
+const UNMATCHED: Record<Unmatched, [string | undefined, string | undefined]> = {
+  left: [undefined, 'AAAA'],
+  right: ['CCCC', undefined],
+  both: [undefined, undefined],
+  foreign: ['ZZZZ', 'AAAA'],
+  duplicate: ['CCCC', 'CCCC'],
+};
+
+const singles = (mid: unknown): boolean => typeof mid === 'string' && /^c003_sg0[12]/u.test(mid);
 
 /** 同じ Leg を、n01 の左右を入れ替えて (side 0 ↔ 1)。 */
 function swapLeg(entry: Record<string, unknown>): Record<string, unknown> {
@@ -94,13 +111,21 @@ function swapLeg(entry: Record<string, unknown>): Record<string, unknown> {
 
 /** c003 のシングルスについての n01 の応答を左右逆に (`reversedSingles`)。それ以外はそのまま。 */
 function reverseSingles(operation: string, body: unknown): unknown {
-  const singles = (mid: unknown): boolean => typeof mid === 'string' && /^c003_sg0[12]/u.test(mid);
   const swap = <T>(pair: unknown): T => [...(pair as unknown[])].reverse() as T;
   const doc = body as Record<string, unknown>;
   if (operation === 'match/list') return { ...doc, list: (doc.list as Record<string, unknown>[]).map((row) => (singles(row.mid) ? { ...row, statsData: swap(row.statsData) } : row)) };
   if (operation === 'match/throws' && singles(doc.mid)) return { ...doc, leg_data: (doc.leg_data as Record<string, unknown>[]).map(swapLeg) };
   if (operation === 'match/live' && singles(doc.mid))
     return { ...doc, players: swap(doc.players), sets: swap(doc.sets), legs: swap(doc.legs), stats: swap(doc.stats), leg: doc.leg ? swapLeg(doc.leg as Record<string, unknown>) : doc.leg };
+  return body;
+}
+
+/** c003 のシングルスの両側の tpid を差し替える (`unmatchedSingles`)。それ以外はそのまま。 */
+function unmatchSingles(operation: string, body: unknown, kind: Unmatched): unknown {
+  const retag = (pair: unknown): unknown => (pair as Record<string, unknown>[]).map((entry, i) => ({ ...entry, tpid: UNMATCHED[kind][i] }));
+  const doc = body as Record<string, unknown>;
+  if (operation === 'match/list') return { ...doc, list: (doc.list as Record<string, unknown>[]).map((row) => (singles(row.mid) ? { ...row, statsData: retag(row.statsData) } : row)) };
+  if (operation === 'match/live' && singles(doc.mid)) return { ...doc, players: retag(doc.players) };
   return body;
 }
 
@@ -215,6 +240,7 @@ export async function serveNight(page: Page, options: NightOptions = {}): Promis
       body = { result: 0, list: [{ tpid: 'AAAA', oid: 'a1', oname: '青木 一郎' }, { tpid: 'AAAA', oid: 'a2', oname: '井上 次郎' }, { tpid: 'CCCC', oid: 'c1', oname: '加藤 健' }, { tpid: 'CCCC', oid: 'c2', oname: '木村 守' }] };
     if (body === null) return route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ result: -1, error: 'not found' }) });
     if (options.reversedSingles) body = reverseSingles(operation, body);
+    if (options.unmatchedSingles) body = unmatchSingles(operation, body, options.unmatchedSingles);
     return route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify(body), headers: { 'access-control-allow-origin': '*' } });
   });
   return log;

@@ -12,7 +12,7 @@ import type { WatchLink } from '../watchLink';
 import { closeWatchLink, pushWatchLink, replaceWatchLink, watchLinkUrl } from '../watchLink';
 import type { SeasonData } from './useMatchContext';
 import { formatClock, formatRate, seasonGamesGap } from './useMatchContext';
-import { LiveReturn, MatchBar, MatchHead, UnitChips, UnitHead, liveFlip, liveReturnText, useCardLive } from './MatchParts';
+import { LiveReturn, MatchBar, MatchHead, UnitChips, UnitHead, UnmatchedSides, liveFlip, liveReturnText, n01Names, useCardLive } from './MatchParts';
 import { useScreenWake } from './useScreenWake';
 import { LiveSheet } from './LiveSheet';
 import { liveStatusText } from './MatchSheet';
@@ -429,19 +429,21 @@ function MatchCenter({
       ) : null}
       {showsLive && live ? (
         <section className="game-panel" aria-label={`${slotLabelOf(card, live.schid)} の詳細`} data-testid="game-panel">
-          <LiveSheet key={live.mid} api={api} live={live} flip={liveFlip(live, card.teams)} harimaruSource={harimaruSource} title={slotLabelOf(card, live.schid)} status={{ ...liveStatusText(status, card.state !== 'live'), updated: new Date(live.updateTime).toLocaleTimeString('ja-JP') }} />
+          {liveFlip(live, card.teams) === null ? <UnmatchedSides /> : null}
+          <LiveSheet key={live.mid} api={api} live={live} flip={liveFlip(live, card.teams) === true} harimaruSource={harimaruSource} title={slotLabelOf(card, live.schid)} status={{ ...liveStatusText(status, card.state !== 'live'), updated: new Date(live.updateTime).toLocaleTimeString('ja-JP') }} />
         </section>
       ) : chosen ? (
         <section className="game-panel" id={`game-${chosen.slot.schid}`} aria-label={`${chosen.slot.label} の詳細`} data-testid="game-panel">
           <UnitHead label={chosen.slot.label} kind={slotKindLabel(chosen.slot)} state={chosen.state === 'live' ? 'live' : 'finished'} sides={[side(chosen, 0), side(chosen, 1)]} legs={chosen.legs} winner={chosen.winner} />
+          {chosen.flip === null ? <UnmatchedSides /> : null}
           <GameView
             key={`${chosen.slot.schid}:${focus?.schid === chosen.slot.schid ? `${focus.leg}:${focus.n01Side}:${focus.round}` : 'game'}`}
             api={api}
             mid={chosen.game!.mid}
             cricket={chosen.slot.matchType === 'cricket'}
             finished={chosen.game!.finished}
-            names={[chosen.members[0].join(' / ') || names[0], chosen.members[1].join(' / ') || names[1]]}
-            flip={chosen.flip}
+            names={chosen.flip === null ? n01Names(chosen.game!) : [chosen.members[0].join(' / ') || names[0], chosen.members[1].join(' / ') || names[1]]}
+            flip={chosen.flip === true}
             focus={focus?.schid === chosen.slot.schid ? focus : null}
             openPlayedLeg
             rules={seasonRuleContext(data.season, chosen.slot.schid, card.divisionIndex)}

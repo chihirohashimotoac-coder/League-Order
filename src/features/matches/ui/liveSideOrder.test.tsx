@@ -3,9 +3,10 @@ import { act, cleanup, fireEvent, render, screen, within } from '@testing-librar
 import { MatchesApi } from '../api';
 import type { AnalyticsTransport } from '../../analytics/api/readApi';
 import { RequestGovernor } from '../governor';
-import { parseGameRows, parseLive, parseSeasonDocument } from '../parse';
+import { buildCards, cardWithLive } from '../cards';
+import { parseFixtures, parseGameRows, parseLive, parseSeasonDocument } from '../parse';
 import type { LiveState } from '../parse';
-import { TDID, gameRow, list, liveBody, side, tournamentDoc } from '../testFixtures';
+import { TDID, fixtures, gameRow, list, liveBody, side, tournamentDoc } from '../testFixtures';
 import { boardCards } from './LiveTab';
 import { LiveSheet, type PlayerLevel } from './LiveSheet';
 import { liveFlip, liveReturnText } from './MatchParts';
@@ -285,9 +286,10 @@ describe('AUD-01: ライブに戻る (LiveReturn) in the card’s order', () => 
     const nameless = liveOf(true, { players: [{ ...CORKS, tpid: undefined }, { ...ARROWS, tpid: undefined }] });
     expect(nameless.sides[0].teamId).toBeNull();
     expect(nameless.sides[0].name).toBe('Corks');
-    expect(liveFlip(nameless, teams)).toBe(false);
+    // 照合不能 (null): 名前 (Corks) からチームを推測せず、Leg 数・残り点数も出さない。
+    expect(liveFlip(nameless, teams)).toBeNull();
     expect(liveFlip(null, teams)).toBe(false);
-    expect(liveReturnText('シングルス1', nameless, liveFlip(nameless, teams))).toBe('シングルス1 ・ Leg 3 ・ 0-2 ・ 残り 120 / 40');
+    expect(liveReturnText('シングルス1', nameless, liveFlip(nameless, teams))).toBe('シングルス1 ・ Leg 3');
   });
 
   it('ボードのカード見出し: シーズンにチーム名がなければ、同じチーム ID の側の名前を使う (位置では取らない)', () => {
@@ -298,4 +300,102 @@ describe('AUD-01: ライブに戻る (LiveReturn) in the card’s order', () => 
     rows[0].sides[1].name = 'Arrows';
     expect(boardCards(season, rows)[0].teams).toEqual([{ id: 'AAAA', name: 'Arrows' }, { id: 'CCCC', name: 'Corks' }]);
   });
+});
+
+/**
+ * AUD-01 (Codex 監査の高): 左右のチーム ID の照合は、両側の ID で「正順・逆順・照合不能」の 3 つ。
+ * 照合不能 (片側・両側の欠損、カードにない ID、重複) では、片側の ID からもう片側を推測せず、
+ * スコア・成績をどちらのチームにも結び付けない (Leg 数・勝者・獲得ゲーム・出場者を出さない)。
+ * n01 のデータは逆順 ([Corks 側, Arrows 側]) で、tpid だけを差し替える。カードは Arrows – Corks。
+ */
+describe('AUD-01: チーム ID の照合 (正順・逆順・照合不能)', () => {
+  const teams = [{ id: 'AAAA' }, { id: 'CCCC' }] as const;
+  // [条件, n01 の [左, 右] の tpid, 期待する判定 (false = 正順、true = 逆順、null = 照合不能)]
+  const CASES: [string, [string | undefined, string | undefined], boolean | null][] = [
+    ['正順', ['AAAA', 'CCCC'], false],
+    ['逆順', ['CCCC', 'AAAA'], true],
+    ['左側のみ ID 欠損', [undefined, 'AAAA'], null],
+    ['右側のみ ID 欠損', ['CCCC', undefined], null],
+    ['両側 ID 欠損', [undefined, undefined], null],
+    ['対戦カードに属さない ID', ['ZZZZ', 'AAAA'], null],
+    ['重複した ID', ['CCCC', 'CCCC'], null],
+  ];
+  const liveWith = ([left, right]: [string | undefined, string | undefined]): LiveState => liveOf(true, { players: [{ ...CORKS, tpid: left }, { ...ARROWS, tpid: right }] });
+  const season = () => parseSeasonDocument(tournamentDoc(), TDID);
+  /** シングルス1 の終了した行: n01 の左 (C1) が 1 Leg、右 (A1) が 3 Leg。 */
+  const rowWith = ([left, right]: [string | undefined, string | undefined]) => {
+    const sides = [side('CCCC', [['c1', 'C1']], 1, 400, 30), side('AAAA', [['a1', 'A1']], 3, 501, 27)].map((entry, i) => ({ ...(entry as object), tpid: [left, right][i] })) as [unknown, unknown];
+    return parseGameRows(list([gameRow('c003', 'AAAA', 'CCCC', 'sg01', sides)])).games;
+  };
+  const sg01 = (card: ReturnType<typeof buildCards>[number]) => card.games.find((entry) => entry.slot.schid === 'sg01')!;
+  const c003 = (rows: ReturnType<typeof rowWith>) => buildCards(season(), parseFixtures(fixtures()), rows).find((card) => card.lsid === 'c003')!;
+
+  it('同じゲームの一覧の行とライブ: Leg 数はチーム ID で重ね、ライブが照合不能ならライブ自身の行 (n01 の順と名前) で見せる', () => {
+    // 一覧はカードの順 [Arrows, Corks]、ライブは n01 の逆順 [Corks, Arrows] (Arrows が 2 Leg)。
+    const rows = parseGameRows(list([gameRow('c003', 'AAAA', 'CCCC', 'sg01', [side('AAAA', [['a1', 'A1']], 0, 0, 0), side('CCCC', [['c1', 'C1']], 0, 0, 0)], { finished: false, mid: 'm_sg01' })])).games;
+    const matched = liveOf(true);
+    const overlaid = sg01(cardWithLive(c003(rows), new Map([['sg01', matched]]), matched)).game!;
+    expect(overlaid.sides.map((entry) => [entry.teamId, entry.legsWon])).toEqual([['AAAA', 2], ['CCCC', 0]]);
+    // ライブの右の ID が欠けた: 一覧の名前 (カードの順) に n01 の順の数値を重ねない。
+    const unmatched = liveWith(['CCCC', undefined]);
+    const game = sg01(cardWithLive(c003(rows), new Map([['sg01', unmatched]]), unmatched));
+    expect(game.flip).toBeNull();
+    expect(game.game!.sides.map((entry) => [entry.name, entry.legsWon])).toEqual([['Corks', 0], ['Arrows', 2]]);
+  });
+
+  it('ボードのカード見出し: 照合できない行 (ID の重複) の名前でチーム名を補わない', () => {
+    const named = { ...season(), teams: new Map<string, string>() };
+    const rows = rowWith(['CCCC', 'CCCC']);
+    rows[0].sides[0].name = 'Corks';
+    rows[0].sides[1].name = 'Arrows';
+    expect(boardCards(named, rows)[0].teams).toEqual([{ id: 'AAAA', name: 'AAAA' }, { id: 'CCCC', name: 'CCCC' }]);
+  });
+
+  for (const [label, ids, expected] of CASES) {
+    it(`${label}: ライブの判定と「ライブに戻る」`, () => {
+      const live = liveWith(ids);
+      expect(liveFlip(live, teams)).toBe(expected);
+      // ライブの n01 の値: Leg [0, 2]、残り [120, 40]。
+      const text = { false: 'シングルス1 ・ Leg 3 ・ 0-2 ・ 残り 120 / 40', true: 'シングルス1 ・ Leg 3 ・ 2-0 ・ 残り 40 / 120', null: 'シングルス1 ・ Leg 3' }[String(expected)];
+      expect(liveReturnText('シングルス1', live, liveFlip(live, teams))).toBe(text);
+    });
+
+    it(`${label}: 日程・結果のカード (試合一覧の行)`, () => {
+      const card = c003(rowWith(ids));
+      const game = sg01(card);
+      expect(game.state).toBe('finished');
+      expect(game.flip).toBe(expected);
+      if (expected === null) {
+        expect([game.winner, game.legs, game.rate, game.members]).toEqual([null, [null, null], [null, null], [[], []]]);
+        expect(card.counted).toEqual([0, 0]);
+      } else {
+        // 勝者は A1 (Arrows = カードの 0)。
+        expect(game.winner).toBe(expected ? 0 : 1);
+        expect(game.legs).toEqual(expected ? [3, 1] : [1, 3]);
+        expect(game.members).toEqual(expected ? [['A1'], ['C1']] : [['C1'], ['A1']]);
+      }
+    });
+
+    it(`${label}: 日程・結果のカード (ライブの状態を重ねる)`, () => {
+      const live = liveWith(ids);
+      const card = cardWithLive(c003([]), new Map([['sg01', live]]), live);
+      const game = sg01(card);
+      expect(game.flip).toBe(expected);
+      if (expected === null) {
+        expect([game.winner, game.legs, game.members]).toEqual([null, [null, null], [[], []]]);
+        // カードの獲得ゲームも、照合できない n01 の sets からは取らない。
+        expect(card.counted).toEqual([0, 0]);
+      } else {
+        expect(game.legs).toEqual(expected ? [2, 0] : [0, 2]);
+        expect(game.members).toEqual(expected ? [['A1'], ['C1']] : [['C1'], ['A1']]);
+        expect(card.counted).toEqual(expected ? [5, 2] : [2, 5]);
+      }
+    });
+
+    it(`${label}: ライブのボード (獲得ゲーム)`, () => {
+      const board = boardCards(season(), rowWith(ids))[0];
+      expect(board.teams.map((team) => team.id)).toEqual(['AAAA', 'CCCC']);
+      expect(board.won).toEqual(expected === null ? [0, 0] : expected ? [1, 0] : [0, 1]);
+    });
+  }
 });

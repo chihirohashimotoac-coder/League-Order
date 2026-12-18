@@ -4,7 +4,7 @@ import type { MatchesApi } from '../api';
 import type { GameRow, LiveState, SeasonDocument } from '../parse';
 import { gameRowOfLive, parseLeagueTmid, slotOf, slotsFor } from '../parse';
 import type { MatchCard } from '../cards';
-import { gameWinner, slotKindLabel } from '../cards';
+import { cardFlip, gameWinner, slotKindLabel } from '../cards';
 import { PLAN_TEXT, isFixtureToday, leagueCardTmid, planCard } from '../plannedOrders';
 import { competitionOf, isFollowedMember } from '../followedNow';
 import type { PlayerRef as SavedPlayerRef } from '../../../domain/types';
@@ -21,7 +21,7 @@ import { GameView } from './GameView';
 import { seasonRuleContext } from '../../arrange/matchRules';
 import { CardTrail, shortSlot } from './CardTrail';
 import { LiveSheet } from './LiveSheet';
-import { LiveReturn, UnitChips, UnitHead, liveFlip as liveFlipOf, liveReturnText } from './MatchParts';
+import { LiveReturn, UnitChips, UnitHead, UnmatchedSides, liveFlip as liveFlipOf, liveReturnText, n01Names } from './MatchParts';
 import type { MatchUnit } from './MatchParts';
 import { liveStatusText } from './MatchSheet';
 import type { PlayerLevel } from './LiveSheet';
@@ -125,14 +125,15 @@ export function boardCards(season: SeasonDocument, games: readonly GameRow[]): B
   for (const game of [...games].sort((x, y) => (x.startTime ?? 0) - (y.startTime ?? 0))) {
     const parts = parseLeagueTmid(game.tmid, season.tournamentId);
     if (!parts || !game.tmid) continue;
-    const teamName = (id: string): string => season.teams.get(id) ?? game.sides.find((side) => side.teamId === id)?.name ?? id;
+    // シーズンに名前がないチームは、両側のチーム ID がカードと照合できる行の、同じ ID の側の名前で (照合できなければ ID のまま)。
+    const matched = cardFlip(game.sides, [{ id: parts.teamIds[0] }, { id: parts.teamIds[1] }]) !== null;
+    const teamName = (id: string): string => season.teams.get(id) ?? (matched ? game.sides.find((side) => side.teamId === id)?.name : undefined) ?? id;
     const card =
       byTmid.get(game.tmid) ??
       ({
         tmid: game.tmid,
         divisionIndex: parts.divisionIndex,
         lsid: parts.lsid,
-        // シーズンに名前がないチームは、同じチーム ID の側の名前で (位置で取ると n01 の順が逆のとき左右が入れ替わる)。
         teams: [
           { id: parts.teamIds[0], name: teamName(parts.teamIds[0]) },
           { id: parts.teamIds[1], name: teamName(parts.teamIds[1]) },
@@ -148,7 +149,9 @@ export function boardCards(season: SeasonDocument, games: readonly GameRow[]): B
   for (const card of byTmid.values()) {
     for (const game of card.games) {
       const winner = gameWinner(game);
-      if (winner !== null) card.won[game.sides[winner].teamId === card.teams[0].id ? 0 : 1] += 1;
+      // チーム ID で照合できないゲームは、どちらの獲得にも数えない。
+      const flip = cardFlip(game.sides, card.teams);
+      if (winner !== null && flip !== null) card.won[flip ? 1 - winner : winner] += 1;
       if (!game.finished) card.current = game;
     }
     card.finished = card.current === null && (card.games.some((game) => game.cardFinished) || card.games.length >= slotsFor(season, card.divisionIndex).length);
@@ -316,8 +319,8 @@ export function LiveTab({
         {sorted.map((card) => {
           const game = card.current;
           const legs = game ? ([game.sides[0].legsWon ?? 0, game.sides[1].legsWon ?? 0] as const) : null;
-          const flip = game ? game.sides[0].teamId === card.teams[1].id : false;
-          const people = game && game.sides.every((side) => side.members.length > 0 && side.members.length <= 2) ? (flip ? [game.sides[1], game.sides[0]] : [...game.sides]).map((side) => side.members.map((m) => m.name).join('/')) : null;
+          const flip = game ? cardFlip(game.sides, card.teams) : false;
+          const people = game && flip !== null && game.sides.every((side) => side.members.length > 0 && side.members.length <= 2) ? (flip ? [game.sides[1], game.sides[0]] : [...game.sides]).map((side) => side.members.map((m) => m.name).join('/')) : null;
           return (
             <li key={card.tmid}>
               <button
@@ -339,7 +342,8 @@ export function LiveTab({
                 <span className="g">
                   {game && legs ? (
                     <>
-                      <span className="live-tag">LIVE</span> {shortSlot(slotLabel(data.season, game.schid))} ・ Leg {legs[0] + legs[1] + 1} ({flip ? `${legs[1]}-${legs[0]}` : `${legs[0]}-${legs[1]}`})
+                      <span className="live-tag">LIVE</span> {shortSlot(slotLabel(data.season, game.schid))} ・ Leg {legs[0] + legs[1] + 1}
+                      {flip === null ? null : ` (${flip ? `${legs[1]}-${legs[0]}` : `${legs[0]}-${legs[1]}`})`}
                     </>
                   ) : (
                     <span className="muted">{card.pending ? '開始前' : card.finished ? '終了' : '休憩中 (次のゲーム待ち)'}</span>
@@ -444,7 +448,7 @@ function FocusCard({
   const following = !card.pending || started;
 
   // The card in progress is followed by `match/live` (tmid): 1.5 s, paused when hidden.
-  const secondTeam = card.teams[1].id;
+  const [firstTeam, secondTeam] = [card.teams[0].id, card.teams[1].id];
   useEffect(() => {
     if (card.finished || !following) return;
     const poller = new LivePoller(liveApi, { tmid: card.tmid }, {
@@ -454,8 +458,9 @@ function FocusCard({
         const add: LiveEvent[] = [];
         const at = Date.now();
         const sideNames: [string, string] = [state.sides[0].name, state.sides[1].name];
-        // スコアはカードの見出しと同じ順で (選手名は n01 の side のまま)。
-        const inCardOrder = <T,>([a, b]: readonly [T, T]): string => (state.sides[0].teamId === secondTeam ? `${b}-${a}` : `${a}-${b}`);
+        // スコアはカードの見出しと同じ順で (選手名は n01 の side のまま)。チームと照合できなければ出さない。
+        const flip = cardFlip(state.sides, [{ id: firstTeam }, { id: secondTeam }]);
+        const inCardOrder = <T,>([a, b]: readonly [T, T]): string | null => (flip === null ? null : flip ? `${b}-${a}` : `${a}-${b}`);
         if (state.leg) {
           const sameLeg = before && before.mid === state.mid && before.leg?.index === state.leg.index;
           add.push(...throwEvents(sameLeg ? before!.leg!.throws : [], state.leg.throws, sideNames, `${state.mid}:${state.leg.index}`, at));
@@ -464,9 +469,9 @@ function FocusCard({
           }
         }
         if (state.gameEnded && !(before && before.mid === state.mid && before.gameEnded)) {
-          add.push({ id: `${state.mid}:game`, kind: 'game', at, text: `${state.title.split(' ').slice(-1)[0]} 決着 (${inCardOrder(state.legs)})` });
+          add.push({ id: `${state.mid}:game`, kind: 'game', at, text: `${state.title.split(' ').slice(-1)[0]} 決着${flip === null ? '' : ` (${inCardOrder(state.legs)})`}` });
         }
-        if (state.cardEnded && !before?.cardEnded) add.push({ id: `${state.tmid}:card`, kind: 'card', at, text: `対戦終了 ${inCardOrder(state.sets)}` });
+        if (state.cardEnded && !before?.cardEnded) add.push({ id: `${state.tmid}:card`, kind: 'card', at, text: `対戦終了${flip === null ? '' : ` ${inCardOrder(state.sets)}`}` });
         // First reply: what already happened is not news.
         if (before) setEvents((held) => [...add.filter((event) => !held.some((h) => h.id === event.id)).reverse(), ...held].slice(0, 40));
         previous.current = state;
@@ -486,7 +491,7 @@ function FocusCard({
       document.removeEventListener('visibilitychange', onVisibility);
       poller.stop();
     };
-  }, [card.tmid, card.finished, following, liveApi, secondTeam]);
+  }, [card.tmid, card.finished, following, liveApi, firstTeam, secondTeam]);
   // 対戦が進行中の間、画面の自動スリープを防ぐ (終了はポーラーの判定: `end_schedule`、または
   // 1 ゲームの対戦の終了)。ゲームの合間も保持し、再試行中は最後に確認した状態に従う。
   // ポーラーが取得上限 (`budget`) で止まったら解除する。
@@ -504,7 +509,8 @@ function FocusCard({
     // The schedule is the season's (stable) list for the division: the season and division stand for it.
     [orders.rows, card.tmid, card.teams[0].id, card.teams[1].id, data.season, card.divisionIndex],
   );
-  const flipOf = (game: GameRow): boolean => game.sides[0].teamId === card.teams[1].id;
+  // null: チーム ID で照合できないゲーム (Leg 数・勝者・出場者をどちらのチームにも結び付けない)。
+  const flipOf = (game: GameRow): boolean | null => cardFlip(game.sides, card.teams);
   // The last live state seen of each game (by slot): a game the list does not hold yet — it lags
   // a few seconds behind, or a game ended and the next one started meanwhile — is shown from what
   // `match/live` said of it (its record), never from its plan. The list's own row wins once it has one.
@@ -550,11 +556,11 @@ function FocusCard({
   const selectedGame = selected ? bySchid.get(selected) ?? null : null;
   // Legs won per card side; `null` for a game whose result is not known (left before its end was seen).
   const legsOf = (game: GameRow | undefined): [number, number] | null =>
-    !game ? null : game.sides.every((sideRow) => sideRow.legsWon === null) && game.finished ? null : flipOf(game) ? [game.sides[1].legsWon ?? 0, game.sides[0].legsWon ?? 0] : [game.sides[0].legsWon ?? 0, game.sides[1].legsWon ?? 0];
+    !game || flipOf(game) === null ? null : game.sides.every((sideRow) => sideRow.legsWon === null) && game.finished ? null : flipOf(game) ? [game.sides[1].legsWon ?? 0, game.sides[0].legsWon ?? 0] : [game.sides[0].legsWon ?? 0, game.sides[1].legsWon ?? 0];
 
   // Card score: n01's live count when there is one (it includes the game just won), else the board's.
   const liveFlip = liveFlipOf(live, card.teams);
-  const won: [number, number] = live?.isSchedule ? (liveFlip ? [live.sets[1], live.sets[0]] : [live.sets[0], live.sets[1]]) : card.won;
+  const won: [number, number] = live?.isSchedule && liveFlip !== null ? (liveFlip ? [live.sets[1], live.sets[0]] : [live.sets[0], live.sets[1]]) : card.won;
 
   // Estimate: season win rates per kind (without this card's games), the game in progress by its
   // legs; and the same estimate after each game so far (カード勝率の推移).
@@ -562,10 +568,11 @@ function FocusCard({
   // The games' results as shown (the list, with what the live states have said of their ends).
   const results = [...bySchid.values()].flatMap((game) => {
     const winner = game.finished ? gameWinner(game) : null;
-    return winner === null || !game.schid ? [] : [{ schid: game.schid, winner: (flipOf(game) ? 1 - winner : winner) as 0 | 1, endedAt: game.updateTime }];
+    const flip = flipOf(game);
+    return winner === null || flip === null || !game.schid ? [] : [{ schid: game.schid, winner: (flip ? 1 - winner : winner) as 0 | 1, endedAt: game.updateTime }];
   });
   const liveGame =
-    live && live.schid && !live.gameEnded && live.limitLeg
+    live && live.schid && !live.gameEnded && live.limitLeg && liveFlip !== null
       ? { schid: live.schid, legs: (liveFlip ? [live.legs[1], live.legs[0]] : [live.legs[0], live.legs[1]]) as [number, number], need: live.limitLeg }
       : null;
   const trail = outlookTrail(schedule, chance, results, liveGame);
@@ -614,8 +621,9 @@ function FocusCard({
     const line = hit?.line ?? null;
     return { oid: hit?.oid ?? null, name, teamId, average: line ? n01Avg3(line) : null, legs: line?.leg ?? null, legsWon: line?.winLeg ?? null };
   };
+  // チームと照合できないゲームでは出さない (n01 の side の ID がどのチームか確かめられず、同姓同名で別の選手の成績になりうる)。
   const levels: [PlayerLevel[], PlayerLevel[]] | undefined =
-    live && stats.kind === 'ready' ? [live.sides[0].members.map((name) => levelOf(live.sides[0].teamId, name)), live.sides[1].members.map((name) => levelOf(live.sides[1].teamId, name))] : undefined;
+    live && liveFlip !== null && stats.kind === 'ready' ? [live.sides[0].members.map((name) => levelOf(live.sides[0].teamId, name)), live.sides[1].members.map((name) => levelOf(live.sides[1].teamId, name))] : undefined;
   const withAverage = (teamId: string, name: string): string => {
     const average = levelOf(teamId, name).average;
     return average === null ? name : `${name} (${average.toFixed(1)})`;
@@ -633,10 +641,11 @@ function FocusCard({
   // Who plays each game, actual first: the live state, then the board's row, then the plan.
   const sideNames = (schid: string): [string[], string[]] | null => {
     if (live && live.schid === schid && (!bySchid.get(schid) || bySchid.get(schid)!.mid === live.mid || !live.gameEnded)) {
-      return liveFlip ? [live.sides[1].members, live.sides[0].members] : [live.sides[0].members, live.sides[1].members];
+      return liveFlip === null ? [[], []] : liveFlip ? [live.sides[1].members, live.sides[0].members] : [live.sides[0].members, live.sides[1].members];
     }
     const game = bySchid.get(schid);
     if (!game) return null;
+    if (flipOf(game) === null) return [[], []];
     const sides = flipOf(game) ? [game.sides[1], game.sides[0]] : [game.sides[0], game.sides[1]];
     return [sides[0].members.map((m) => m.name), sides[1].members.map((m) => m.name)];
   };
@@ -650,7 +659,7 @@ function FocusCard({
         schid: slot.schid,
         label: slot.label,
         sides: [<NameLines key="a" names={actual[0]} />, <NameLines key="b" names={actual[1]} />],
-        state: isLive ? <span className="live-tag">LIVE</span> : game?.finished ? (legs ? `${legs[0]} - ${legs[1]}／終了` : '終了 (結果を確認中)') : '進行中',
+        state: isLive ? <span className="live-tag">LIVE</span> : game?.finished ? (legs ? `${legs[0]} - ${legs[1]}／終了` : flipOf(game) === null ? '終了' : '終了 (結果を確認中)') : '進行中',
         live: isLive,
       };
     }
@@ -692,7 +701,8 @@ function FocusCard({
         units={schedule.map((slot): MatchUnit => {
           const game = bySchid.get(slot.schid);
           const winner = game ? gameWinner(game) : null;
-          const cardWinner = game && winner !== null ? ((flipOf(game) ? 1 - winner : winner) as 0 | 1) : null;
+          const flip = game ? flipOf(game) : null;
+          const cardWinner = winner !== null && flip !== null ? ((flip ? 1 - winner : winner) as 0 | 1) : null;
           // Which game is live is the poller's word (1.5 s) once it has one: the board's rows are a
           // few seconds older, and right after a game ends they still call the previous game
           // unfinished and do not hold the next one yet.
@@ -711,6 +721,7 @@ function FocusCard({
 
       {live && !live.gameEnded ? (
         <div hidden={!showsLive}>
+          {liveFlip === null ? <UnmatchedSides /> : null}
           <LiveSheet
             key={live.mid}
             api={api}
@@ -719,7 +730,7 @@ function FocusCard({
             harimaruSource={harimaruSource}
             levels={levels}
             onPlayer={onPlayer}
-            flip={liveFlip}
+            flip={liveFlip === true}
             status={{ ...liveStatusText(status, card.finished), updated: new Date(live.updateTime).toLocaleTimeString('ja-JP') }}
           />
         </div>
@@ -740,27 +751,30 @@ function FocusCard({
 
       {selectedGame && !showsLive ? (
         <section className="game-block" aria-label={slotLabel(data.season, selectedGame.schid)} data-testid="game-block">
-          <UnitHead
-            label={slotLabel(data.season, selectedGame.schid)}
-            state={selectedGame.finished ? 'finished' : 'live'}
-            sides={[
-              (flipOf(selectedGame) ? selectedGame.sides[1] : selectedGame.sides[0]).members.map((m) => m.name).join(' / ') || names[0],
-              (flipOf(selectedGame) ? selectedGame.sides[0] : selectedGame.sides[1]).members.map((m) => m.name).join(' / ') || names[1],
-            ]}
-            legs={flipOf(selectedGame) ? [selectedGame.sides[1].legsWon, selectedGame.sides[0].legsWon] : [selectedGame.sides[0].legsWon, selectedGame.sides[1].legsWon]}
-            winner={(() => {
-              const w = gameWinner(selectedGame);
-              return w === null ? null : ((flipOf(selectedGame) ? 1 - w : w) as 0 | 1);
-            })()}
-          />
+          {(() => {
+            // チームと照合できないゲーム: 見出しはチーム名だけ (Leg 数・勝者なし)、詳細は n01 の順と n01 の名前で。
+            const flip = flipOf(selectedGame);
+            const at = (side: 0 | 1): 0 | 1 => (flip ? ((1 - side) as 0 | 1) : side);
+            const w = gameWinner(selectedGame);
+            return (
+              <UnitHead
+                label={slotLabel(data.season, selectedGame.schid)}
+                state={selectedGame.finished ? 'finished' : 'live'}
+                sides={flip === null ? names : [selectedGame.sides[at(0)].members.map((m) => m.name).join(' / ') || names[0], selectedGame.sides[at(1)].members.map((m) => m.name).join(' / ') || names[1]]}
+                legs={flip === null ? [null, null] : [selectedGame.sides[at(0)].legsWon, selectedGame.sides[at(1)].legsWon]}
+                winner={flip === null || w === null ? null : at(w)}
+              />
+            );
+          })()}
+          {flipOf(selectedGame) === null ? <UnmatchedSides /> : null}
           <GameView
             key={selectedGame.mid}
             api={api}
             mid={selectedGame.mid}
             cricket={selectedGame.matchType === 'cricket'}
             finished={selectedGame.finished && !(live && live.mid === selectedGame.mid && !live.gameEnded)}
-            names={names}
-            flip={flipOf(selectedGame)}
+            names={flipOf(selectedGame) === null ? n01Names(selectedGame) : names}
+            flip={flipOf(selectedGame) === true}
             liveLeg={live && live.mid === selectedGame.mid && !live.gameEnded ? live.leg : null}
             openPlayedLeg
             rules={seasonRuleContext(data.season, selectedGame.schid, card.divisionIndex)}

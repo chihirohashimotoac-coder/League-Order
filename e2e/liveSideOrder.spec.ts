@@ -1,6 +1,6 @@
 import { expect, test, type Locator } from '@playwright/test';
 import { N01_API_BASE_URL } from '../src/integrations/n01/endpoints';
-import { serveNight } from './liveNight';
+import { serveNight, type Unmatched } from './liveNight';
 
 /**
  * AUD-01 (Critical): ライブ観戦の左右。対戦カード Arrows – Corks のシングルスを、n01 が逆の順
@@ -118,6 +118,77 @@ for (const reversedSingles of [false, true]) {
   });
 }
 
+/**
+ * 両側のチーム ID でカードの 2 チームと照合できないシングルス (n01 は [Corks, Arrows] の順で、tpid が
+ * 欠ける・カードにない・重複する)。片側の ID からもう片側を推測せず、スコアをどちらのチームにも結び付けない:
+ * カードの獲得ゲーム・ボードの Leg 数・「ライブに戻る」の Leg 数と残り点数・イベントログのスコアを出さず、
+ * スコアボードは n01 の順のまま、照合できないことを示す。照合できたゲーム (チーム戦・ダブルス) はそのまま。
+ */
+for (const unmatched of ['left', 'right', 'both', 'foreign', 'duplicate'] as Unmatched[]) {
+  test(`ライブ: チームを照合できないシングルス (${unmatched}) — スコアをどちらのチームにも結び付けない`, async ({ page }) => {
+    let phase = 0;
+    await serveNight(page, { reversedSingles: true, unmatchedSingles: unmatched, nextGameStarted: () => phase >= 1, cardEnded: () => phase >= 2 });
+    await page.goto('/');
+    await page.getByRole('group', { name: 'よく使われるリーグ' }).getByRole('button', { name: 'ATDO' }).click();
+    const focus = page.getByTestId('focus-card');
+    // 獲得ゲーム: 照合できたゲームだけ (チーム戦 Arrows、ダブルス1 Corks、ダブルス2 Arrows)。
+    await expect(focus.locator('.focus-head strong')).toHaveText('2 - 1');
+    const tile = page.getByTestId('board-tile').first();
+    await expect(tile).toContainText('S1 ・ Leg 3');
+    await expect(tile).not.toContainText('(1-1)');
+    await expect(tile).not.toContainText('vs');
+    // スコアボード: n01 の順 (選手名と値の対応は n01 のまま) で、照合できないことを示す。
+    const board = focus.getByTestId('live-board');
+    await expect(focus.getByTestId('unmatched-sides')).toBeVisible();
+    await expect(board.getByTestId('ns-name')).toHaveText(['加藤 健', '* 青木 一郎']);
+    await expect(board.locator('.ns-big')).toHaveText(['256加藤 健', '120']);
+    // シーズン成績 (チーム ID と選手名で引く) は、どのチームか確かめられないので出さない。
+    await expect(focus.getByTestId('player-levels')).toHaveCount(0);
+
+    await focus.getByTestId('game-tab').nth(1).click();
+    await expect(focus.getByTestId('back-to-live')).toHaveText(/シングルス1 ・ Leg 3\s*ライブに戻る/u);
+    await focus.getByTestId('back-to-live').click();
+    await expect(focus.getByTestId('unmatched-sides')).toBeVisible();
+
+    phase = 1;
+    await expect(board.getByTestId('ns-name')).toHaveText(['木村 守', '* 井上 次郎']);
+    phase = 2;
+    const events = focus.getByTestId('events');
+    await expect(events).toContainText('対戦終了');
+    await expect(events).toContainText('シングルス2 決着');
+    await expect(events).not.toContainText(/決着\s*\(/u);
+    await expect(events).not.toContainText(/対戦終了\s*\d+-\d+/u);
+    await expect(focus.locator('.focus-head strong')).toHaveText('2 - 1');
+    // シングルス2 のチップ: Leg 数も勝者も出さない。
+    await expect(focus.getByTestId('game-tab').nth(4)).not.toContainText(/\d-\d/u);
+  });
+}
+
+test('日程・結果: チームを照合できないシングルス (left) — ライブも終了後のゲーム詳細も n01 の順で、照合できないことを示す', async ({ page }) => {
+  let phase = 0;
+  await serveNight(page, { reversedSingles: true, unmatchedSingles: 'left', nextGameStarted: () => phase >= 1, cardEnded: () => phase >= 2 });
+  await page.goto('/');
+  await page.getByRole('group', { name: 'よく使われるリーグ' }).getByRole('button', { name: 'ATDO' }).click();
+  await page.getByRole('tab', { name: '日程・結果' }).click();
+  await page.getByTestId('match-card').filter({ hasText: 'Corks' }).filter({ hasText: '進行中' }).first().click();
+  const detail = page.getByTestId('match-detail');
+  await expect(detail.getByTestId('unmatched-sides')).toBeVisible();
+  await expect(detail.getByTestId('live-board').getByTestId('ns-name')).toHaveText(['加藤 健', '* 青木 一郎']);
+  await detail.getByTestId('game-tab').nth(1).click();
+  await expect(detail.getByTestId('back-to-live')).toHaveText(/シングルス1 ・ Leg 3\s*ライブに戻る/u);
+  await detail.getByTestId('back-to-live').click();
+
+  phase = 1;
+  await expect(detail.getByTestId('live-board').getByTestId('ns-name')).toHaveText(['木村 守', '* 井上 次郎']);
+  phase = 2;
+  await expect(detail.getByTestId('game-tab').nth(4)).not.toContainText(/\d-\d/u);
+  const panel = detail.getByTestId('game-panel');
+  await expect(panel).toContainText('シングルス2');
+  await expect(panel.getByTestId('unmatched-sides')).toBeVisible();
+  // 終了後のゲーム詳細も n01 の順 (n01 の左 = 木村 守)。
+  await expect(panel.locator('table.gv-compare thead th').first()).toHaveText('木村 守');
+});
+
 // フィクスチャ自体の確認: 逆順の夜は本当に n01 の逆の順で返す (そうでなければ上のテストは何も確かめていない)。
 test('the reversed night answers Corks first, as n01 may', async ({ page }) => {
   await serveNight(page, { reversedSingles: true });
@@ -125,4 +196,11 @@ test('the reversed night answers Corks first, as n01 may', async ({ page }) => {
   const live = await page.evaluate(async (base) => (await fetch(`${base}/match/live?tmid=t_Test_0001_lg_0_c003_AAAA_CCCC`)).json(), N01_API_BASE_URL);
   expect(live.players.map((p: { tpid: string }) => p.tpid)).toEqual(['CCCC', 'AAAA']);
   expect(live.leg.left).toEqual([256, 120]);
+});
+
+test('the unmatched night answers the singles with the team ids replaced', async ({ page }) => {
+  await serveNight(page, { reversedSingles: true, unmatchedSingles: 'foreign' });
+  await page.goto('/');
+  const live = await page.evaluate(async (base) => (await fetch(`${base}/match/live?tmid=t_Test_0001_lg_0_c003_AAAA_CCCC`)).json(), N01_API_BASE_URL);
+  expect(live.players.map((p: { tpid: string; name: string }) => [p.tpid, p.name])).toEqual([['ZZZZ', 'Corks'], ['AAAA', 'Arrows']]);
 });

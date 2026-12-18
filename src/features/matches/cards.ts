@@ -28,8 +28,24 @@ export interface CardGame {
   /** 01: 3-dart average; Cricket: MPR. Per card side, `null` when n01 gives none. */
   rate: [number | null, number | null];
   members: [string[], string[]];
-  /** True when the game row lists the card's second team first. */
-  flip: boolean;
+  /**
+   * True when the game row lists the card's second team first; `null` when its sides cannot be
+   * matched to the card's teams by id (`cardFlip`) — then no winner, legs, rate or members per team.
+   */
+  flip: boolean | null;
+}
+
+/**
+ * n01 の 2 つの side とカードの 2 チームの対応を、両側のチーム ID だけで照合する。false = 同じ順、
+ * true = 逆順、null = 照合できない (片側・両側の ID がない、カードにない ID、同じ ID が 2 つ)。
+ * 片側の ID からもう片側を推測しない (n01 のデータに、両側の tpid がそろう保証は見当たらない)。
+ */
+export function cardFlip(sides: readonly [{ teamId: string | null }, { teamId: string | null }], teams: readonly [{ id: string }, { id: string }]): boolean | null {
+  const [left, right] = [sides[0].teamId, sides[1].teamId];
+  if (!left || !right || teams[0].id === teams[1].id) return null;
+  if (left === teams[0].id && right === teams[1].id) return false;
+  if (left === teams[1].id && right === teams[0].id) return true;
+  return null;
 }
 
 export interface MatchCard {
@@ -101,7 +117,8 @@ export function buildCards(season: SeasonDocument, fixtures: readonly Fixture[],
       const game = bySlot.get(slot.schid) ?? null;
       if (!game) return { slot, state: 'notPlayed', game: null, winner: null, legs: [null, null], rate: [null, null], members: [[], []], flip: false };
       // Card order may differ from the row's side order.
-      const flip = game.sides[0].teamId === teams[1].id;
+      const flip = cardFlip(game.sides, teams);
+      if (flip === null) return { slot, state: game.finished ? 'finished' : 'live', game, winner: null, legs: [null, null], rate: [null, null], members: [[], []], flip };
       const idx = (cardSide: 0 | 1): 0 | 1 => (flip ? ((1 - cardSide) as 0 | 1) : cardSide);
       const rowWinner = gameWinner(game);
       const winner = rowWinner === null ? null : ((flip ? 1 - rowWinner : rowWinner) as 0 | 1);
@@ -173,28 +190,33 @@ export function cardWithLive(card: MatchCard, states: ReadonlyMap<string, LiveSt
     if (!ahead || !state) {
       return entry.state === 'live' && row && over(row.mid) ? { ...entry, state: 'finished', game: { ...row, finished: true } } : entry;
     }
-    const flip = state.sides[0].teamId === card.teams[1].id;
+    const flip = cardFlip(state.sides, card.teams);
     const pick = <T>(pair: readonly [T, T]): [T, T] => (flip ? [pair[1], pair[0]] : [pair[0], pair[1]]);
     const ended = state.gameEnded || over(state.mid);
-    const legs = pick(state.legs);
-    const winner = state.gameEnded && legs[0] !== legs[1] ? (legs[0] > legs[1] ? 0 : 1) : null;
+    const legs = flip === null ? null : pick(state.legs);
+    const winner = state.gameEnded && legs && legs[0] !== legs[1] ? (legs[0] > legs[1] ? 0 : 1) : null;
     const same = row?.mid === state.mid;
+    const fromLive = gameRowOfLive(state);
+    // 同じゲームの一覧の行には、ライブの Leg 数をチーム ID で重ねる (位置では重ねない)。チームと照合できない
+    // ライブは、ライブ自身の行 (n01 の順と名前: 投擲記録と同じ順) で見せる。
+    const game: GameRow =
+      same && row && flip !== null ? { ...row, sides: row.sides.map((side) => ({ ...side, legsWon: fromLive.sides.find((other) => other.teamId === side.teamId)?.legsWon ?? null })) as GameRow['sides'] } : fromLive;
     return {
       ...entry,
       state: ended ? 'finished' : 'live',
-      game: { ...(same && row ? { ...row, sides: gameRowOfLive(state).sides.map((side, i) => ({ ...row.sides[i], legsWon: side.legsWon })) as GameRow['sides'] } : gameRowOfLive(state)), finished: ended },
+      game: { ...game, finished: ended },
       winner,
-      legs,
-      rate: same ? entry.rate : [null, null],
-      members: pick([state.sides[0].members, state.sides[1].members]),
+      legs: legs ?? [null, null],
+      rate: same && flip !== null ? entry.rate : [null, null],
+      members: flip === null ? [[], []] : pick([state.sides[0].members, state.sides[1].members]),
       flip,
     };
   });
   const counted: [number, number] = [0, 0];
   for (const game of games) if (game.winner !== null) counted[game.winner] += 1;
   if (!current) return { ...card, games, counted };
-  const latestFlip = current.sides[0].teamId === card.teams[1].id;
-  const won: [number, number] = current.isSchedule ? (latestFlip ? [current.sets[1], current.sets[0]] : [current.sets[0], current.sets[1]]) : counted;
+  const latestFlip = cardFlip(current.sides, card.teams);
+  const won: [number, number] = current.isSchedule && latestFlip !== null ? (latestFlip ? [current.sets[1], current.sets[0]] : [current.sets[0], current.sets[1]]) : counted;
   const state: CardState = current.cardEnded ? 'unrecorded' : 'live';
   return { ...card, games, counted: won, state, updatedAt: Math.max(card.updatedAt ?? 0, current.updateTime) };
 }
