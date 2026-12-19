@@ -254,7 +254,7 @@ test.describe('独立検証 (2026-11-30) の回帰', () => {
     await expect(page.getByTestId('player-season-stats')).toContainText('75.15');
     // 試合一覧のエラーは、それを使う箇所 (日程・結果のタブ) に出す。
     await page.getByTestId('player-page-back').click();
-    await page.getByRole('tab', { name: '日程・結果' }).click();
+    await page.getByRole('tab', { name: '試合・結果' }).click();
     await expect(page.getByRole('alert')).toContainText('試合一覧');
   });
 

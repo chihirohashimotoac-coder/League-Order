@@ -98,7 +98,7 @@ for (const reversedSingles of [false, true]) {
     await serveNight(page, { reversedSingles, nextGameStarted: () => phase >= 1, cardEnded: () => phase >= 2 });
     await page.goto('/');
     await page.getByRole('group', { name: 'よく使われるリーグ' }).getByRole('button', { name: 'ATDO' }).click();
-    await page.getByRole('tab', { name: '日程・結果' }).click();
+    await page.getByRole('tab', { name: '試合・結果' }).click();
     await page.getByTestId('match-card').filter({ hasText: 'Corks' }).filter({ hasText: '進行中' }).first().click();
     const detail = page.getByTestId('match-detail');
     await expect(detail.locator('.focus-head strong')).toHaveText('2 - 1');
@@ -177,7 +177,7 @@ test('日程・結果: チームを照合できないシングルス (left) — 
   await serveNight(page, { reversedSingles: true, unmatchedSingles: 'left', nextGameStarted: () => phase >= 1, cardEnded: () => phase >= 2 });
   await page.goto('/');
   await page.getByRole('group', { name: 'よく使われるリーグ' }).getByRole('button', { name: 'ATDO' }).click();
-  await page.getByRole('tab', { name: '日程・結果' }).click();
+  await page.getByRole('tab', { name: '試合・結果' }).click();
   await page.getByTestId('match-card').filter({ hasText: 'Corks' }).filter({ hasText: '進行中' }).first().click();
   const detail = page.getByTestId('match-detail');
   await expect(detail.getByTestId('unmatched-sides')).toBeVisible();

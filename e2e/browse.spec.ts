@@ -33,8 +33,8 @@ const keys = (page: Page) => page.getByTestId('browse-list').locator('[data-brow
 
 test('観戦の初期画面: 3 つの一覧が公式メニューと同じ順に並び、既存のリーグ・団体・検索も使える', async ({ page }) => {
   await start(page);
-  const buttons = entries(page).getByRole('button');
-  await expect(buttons).toHaveText(['n01オンライン', 'n01トーナメント', 'n01リーグ']);
+  const buttons = entries(page).locator('.picker-row-title');
+  await expect(buttons).toHaveText(['n01オンライン', 'n01トーナメント', 'n01リーグ', '注目選手の試合']);
   await expect(page.getByText('いま n01 で進行中', { exact: true })).toHaveCount(0);
   await expect(page.getByRole('group', { name: 'よく使われるリーグ' }).getByRole('button')).toHaveText(['ATDO', 'TDO', 'TDA']);
   await expect(page.getByRole('button', { name: 'JDO の大会・リーグを探す' })).toBeVisible();
@@ -42,7 +42,8 @@ test('観戦の初期画面: 3 つの一覧が公式メニューと同じ順に�
   // 見るものを変更 (シート) にも同じ 3 つ。
   await page.getByRole('group', { name: 'よく使われるリーグ' }).getByRole('button', { name: 'ATDO' }).click();
   await page.getByRole('button', { name: /見るものを変更/ }).click();
-  await expect(page.getByRole('dialog').getByRole('group', { name: 'n01 の一覧から探す' }).getByRole('button')).toHaveText(['n01オンライン', 'n01トーナメント', 'n01リーグ']);
+  // 選択画面では一覧への行 (公式メニューの順) の後に、注目選手の試合 (0 人でも出す。U-21)。
+  await expect(page.getByRole('dialog').getByRole('group', { name: 'n01 の一覧から探す' }).locator('.picker-row-title')).toHaveText(['n01オンライン', 'n01トーナメント', 'n01リーグ', '注目選手の試合']);
   await page.getByRole('button', { name: '閉じる' }).click();
   // リーグの観戦画面の下にも、同じ順で。
   await expect(page.getByRole('navigation', { name: 'n01 の一覧から探す' }).getByRole('button')).toHaveText(['n01オンライン', 'n01トーナメント', 'n01リーグ']);
@@ -156,7 +157,7 @@ test('n01リーグ: 公式と同じ団体単位で並び、選んだリーグの
   await expect(page.getByTestId('live-board')).toBeVisible();
   await expect(page.getByLabel('シーズン')).toBeVisible();
   // 「日程・結果」で対戦カードを開いた (履歴が 1 つ増えた) 状態からでも、一覧へ戻る。
-  await page.getByRole('tab', { name: '日程・結果' }).click();
+  await page.getByRole('tab', { name: '試合・結果' }).click();
   await page.getByTestId('match-card').first().click();
   await expect.poll(() => page.url()).toContain('c=');
   await page.getByTestId('back-to-browse').click();
@@ -372,7 +373,8 @@ test('注目選手の試合: 3 入口の直後から開き、大会・リーグ�
   // 見るものを変更 (シート) にも。
   await page.getByRole('button', { name: /見るものを変更/ }).click();
   const sheet = page.getByRole('dialog');
-  await expect(sheet.getByRole('group', { name: 'n01 の一覧から探す' }).getByRole('button')).toHaveText(['n01オンライン', 'n01トーナメント', 'n01リーグ', '★ 注目選手の試合 (1 人)']);
+  await expect(sheet.getByRole('group', { name: 'n01 の一覧から探す' }).locator('.picker-row-title')).toHaveText(['n01オンライン', 'n01トーナメント', 'n01リーグ', '注目選手の試合']);
+  await expect(sheet.getByTestId('picker-followed')).toContainText('登録 1 人');
   await page.getByRole('button', { name: '閉じる' }).click();
   // 開く前は読まない。
   expect(control.log).toEqual([]);

@@ -102,7 +102,7 @@ for (const theme of [{ id: 'sheet' }, ...THEMES]) {
     await page.getByRole('group', { name: 'よく使われるリーグ' }).getByRole('button', { name: 'ATDO' }).click();
     await expect(page.getByTestId('live-board')).toBeVisible();
     await auditWatch(page, info, 'LIVE');
-    await page.getByRole('tab', { name: '日程・結果' }).click();
+    await page.getByRole('tab', { name: '試合・結果' }).click();
     await expect(page.getByTestId('results-tab')).toBeVisible();
     await auditWatch(page, info, 'SCHEDULE');
     await page.getByRole('tab', { name: '順位' }).click();

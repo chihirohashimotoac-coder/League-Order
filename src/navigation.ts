@@ -133,7 +133,7 @@ export const MENU_GROUPS: { title: string; entries: MenuEntry[] }[] = [
     title: '観戦・分析',
     entries: [
       { page: 'live', label: 'ライブ', icon: 'target', note: '進行中の全カードを観戦' },
-      { page: 'matches', label: '日程・結果', icon: 'trophy', note: '結果・順位・スタッツ' },
+      { page: 'matches', label: '試合・結果', icon: 'trophy', note: '結果・順位・スタッツ' },
       { page: 'analytics', label: '分析', icon: 'chart', note: '選手・チームの成績分析' },
     ],
   },

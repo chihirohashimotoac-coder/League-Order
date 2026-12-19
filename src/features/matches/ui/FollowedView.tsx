@@ -68,7 +68,7 @@ export function FollowedView({ factory, backLabel, onBack, onGame }: { factory: 
       </div>
       {registered.length === 0 ? (
         <p className="small-text browse-empty" data-testid="followed-none">
-          注目選手が登録されていません。観戦のスタッツや選手のカードから「注目選手に追加」で登録できます。
+          注目選手が登録されていません。スタッツ → 選手 → ☆ (注目選手に追加) で登録できます。
         </p>
       ) : (
         <>

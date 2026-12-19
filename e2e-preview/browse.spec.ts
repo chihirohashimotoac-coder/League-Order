@@ -31,7 +31,8 @@ test('preview: 観戦の 3 つの一覧を公式メニューの順に開き、�
   await tab(page, '観戦').click();
   // サンプルチームは観戦するリーグを持たない: 選択画面の 3 入口から。
   const links = page.getByRole('group', { name: 'n01 の一覧から探す' });
-  await expect(links.getByRole('button')).toHaveText(['n01オンライン', 'n01トーナメント', 'n01リーグ']);
+  // 一覧への行 (公式メニューの順) の後に、注目選手の試合 (0 人でも出す。U-21)。
+  await expect(links.locator('.picker-row-title')).toHaveText(['n01オンライン', 'n01トーナメント', 'n01リーグ', '注目選手の試合']);
 
   await links.getByRole('button', { name: 'n01トーナメント' }).click();
   await expect(page.getByTestId('browse-tournament')).toHaveCount(30);

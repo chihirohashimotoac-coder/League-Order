@@ -57,7 +57,7 @@ async function expectPreStartOnly(page: Page, log: readonly string[]): Promise<v
   const panel = page.getByTestId('season-pre-start');
   await expect(panel).toBeVisible();
   await expect(panel.getByTestId('season-unfixed')).toContainText('リーグ表作成中');
-  for (const name of ['ライブ', '日程・結果', '順位', 'スタッツ']) {
+  for (const name of ['ライブ', '試合・結果', '順位', 'スタッツ']) {
     await page.getByRole('tab', { name, exact: true }).click();
     await expect(panel).toBeVisible();
     await expect(page.getByTestId('standings-tab')).toHaveCount(0);
