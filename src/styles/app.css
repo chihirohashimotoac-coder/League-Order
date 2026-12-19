@@ -8941,16 +8941,22 @@ ul.plain {
    =========================================================================== */
 
 /* --- 観戦: the head — what is watched (in words), 変更, refresh; the season under it (U-06) --- */
+/* 入る幅なら 1 行 (ライブの最初の画面を狭めない)。長い名前・狭い画面ではシーズンが次の行へ回る。 */
 .watch-head {
   display: flex;
-  flex-direction: column;
+  flex-wrap: wrap;
+  align-items: center;
   gap: 8px;
 }
 .watch-current {
+  flex: 1 1 auto;
   display: flex;
   align-items: center;
   gap: 8px;
   min-width: 0;
+}
+.watch-head > .season-pick {
+  flex: 1 1 180px;
 }
 /* 「変更」は名前のすぐ右 (名前と結び付けて読める)、更新は右端。 */
 .watch-current-text {
@@ -9000,6 +9006,12 @@ ul.plain {
   border-right: 1px solid var(--color-border);
   font-size: 12px;
   color: var(--color-text-muted);
+}
+/* スマホでは見出しを省いて、シーズン名と状態 (開催中など) を残す (選択欄の名前は「シーズン」のまま)。 */
+@media (max-width: 599px) {
+  .season-pick-caption {
+    display: none;
+  }
 }
 .season-pick-label {
   flex: 1;

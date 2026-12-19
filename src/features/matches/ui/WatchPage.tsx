@@ -150,6 +150,13 @@ export default function WatchPage({ initialTab, onNavigate }: { initialTab: Watc
     if (wasPicking.current && !picking && (document.activeElement === document.body || document.activeElement === null)) changeButton.current?.focus({ preventScroll: true });
     wasPicking.current = picking;
   }, [picking]);
+  // ブラウザの戻る・進むで画面が変わったら閉じる (一覧などの上に残さない)。アドレスの置き換え (ライブの追従) では閉じない。
+  useEffect(() => {
+    if (!picking) return;
+    const close = (): void => setPicking(false);
+    window.addEventListener('popstate', close);
+    return () => window.removeEventListener('popstate', close);
+  }, [picking]);
   // 「いま n01 で進行中」: also in the address while a game opened from it is shown (`now`).
   const [now, setNow] = useState(link?.now === '1');
   useEffect(() => {
@@ -468,7 +475,10 @@ export default function WatchPage({ initialTab, onNavigate }: { initialTab: Watc
   };
   const seasonTitles = seasons.kind === 'ready' ? shortTitles(seasons.value.map((entry) => entry.title)) : null;
   const chosenSeason = seasons.kind === 'ready' ? (seasons.value.find((entry) => entry.tournamentId === tdid) ?? null) : null;
-  const changeLabel = `見るものを変更 (現在 ${target.title})`;
+  // ID で選んだ対象は、保存されたタイトルが ID のまま: 表示だけ n01 の名前にする (保存は変えない)。
+  const n01Title = league ? (seasons.kind === 'ready' ? seasons.title : '') : hubTitle?.id === target.id ? hubTitle.title : '';
+  const targetTitle = target.title === target.id && n01Title ? n01Title : target.title;
+  const changeLabel = `見るものを変更 (現在 ${targetTitle})`;
   // What is watched, in words, and the control that changes it — apart from the season (U-06).
   const bar = (
     <div className="watch-head" data-testid="watch-head">
@@ -476,7 +486,7 @@ export default function WatchPage({ initialTab, onNavigate }: { initialTab: Watc
         <div className="watch-current-text">
           <span className="watch-kind">{league ? 'リーグ' : '大会'}</span>
           <h2 className="watch-target-name" data-testid="watch-target-name">
-            {target.title}
+            {targetTitle}
           </h2>
         </div>
         <button type="button" className="btn small watch-change" ref={changeButton} onClick={() => setPicking(true)} aria-label={changeLabel}>

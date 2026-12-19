@@ -112,3 +112,20 @@ describe('LeaguePicker: 保存・連携中の入口', () => {
     expect(screen.queryByRole('region', { name: '保存・連携中' })).toBeNull();
   });
 });
+
+describe('LeaguePicker: 同じ画面に 2 つあっても', () => {
+  it('ID が重ならず、見出し・検索欄の名前はそれぞれの選択画面のもの (ようこそ画面は 2 か所に置く)', async () => {
+    await open(
+      <>
+        <LeaguePicker onPick={() => undefined} onBrowse={() => undefined} />
+        <LeaguePicker onPick={() => undefined} onBrowse={() => undefined} />
+      </>,
+    );
+    const ids = [...document.querySelectorAll('[id]')].map((element) => element.id);
+    expect(ids.length).toBeGreaterThan(0);
+    expect(new Set(ids).size).toBe(ids.length);
+    expect(screen.getAllByRole('region', { name: '名前・ID・URL で検索' })).toHaveLength(2);
+    expect(screen.getAllByRole('group', { name: '主要大会' })).toHaveLength(2);
+    expect(screen.getAllByRole('textbox', { name: 'リーグ・大会を検索' })).toHaveLength(2);
+  });
+});

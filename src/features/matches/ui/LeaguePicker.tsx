@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useId, useState } from 'react';
 import { KNOWN_LEAGUES } from '../../../integrations/n01/leagueRegistry';
 import { describeN01Error } from '../../../integrations/n01/client';
 import type { WatchSettings } from '../../../domain/types';
@@ -73,6 +73,8 @@ export function LeaguePicker({
   saved?: readonly SavedTarget[];
 }): React.JSX.Element {
   const followedCount = useFollowed().names.size;
+  // ようこそ画面は選択画面を 2 か所に置く: ID は選択画面ごとに分ける。
+  const uid = useId();
   const factory = useMatchesApiFactory();
   const [query, setQuery] = useState('');
   const [state, setState] = useState<{ kind: 'idle' } | { kind: 'busy' } | { kind: 'error'; message: string } | { kind: 'hits'; keyword: string; groups: HitGroup[] }>({ kind: 'idle' });
@@ -131,8 +133,8 @@ export function LeaguePicker({
   return (
     <div className="league-picker">
       {saved && saved.length > 0 ? (
-        <section className="picker-section" aria-labelledby="picker-saved">
-          <h3 id="picker-saved" className="picker-section-title">
+        <section className="picker-section" aria-labelledby={`${uid}picker-saved`}>
+          <h3 id={`${uid}picker-saved`} className="picker-section-title">
             保存・連携中
           </h3>
           <ul className="picker-list">
@@ -155,8 +157,8 @@ export function LeaguePicker({
           </ul>
         </section>
       ) : null}
-      <section className="picker-section" aria-labelledby="picker-known">
-        <h3 id="picker-known" className="picker-section-title">
+      <section className="picker-section" aria-labelledby={`${uid}picker-known`}>
+        <h3 id={`${uid}picker-known`} className="picker-section-title">
           よく使われるリーグ
         </h3>
         <div className="chip-row" role="group" aria-label="よく使われるリーグ">
@@ -175,8 +177,8 @@ export function LeaguePicker({
       </section>
       {onBrowse ? (
         // 公式メニューと同じ順。押すと一覧の画面へ移る (行の右の「›」と「…の一覧」で、その場で選ぶ操作と分ける)。
-        <section className="picker-section" aria-labelledby="picker-lists">
-          <h3 id="picker-lists" className="picker-section-title">
+        <section className="picker-section" aria-labelledby={`${uid}picker-lists`}>
+          <h3 id={`${uid}picker-lists`} className="picker-section-title">
             一覧から探す
           </h3>
           <div role="group" aria-label="n01 の一覧から探す" data-testid="browse-entries">
@@ -209,8 +211,8 @@ export function LeaguePicker({
           </div>
         </section>
       ) : null}
-      <section className="picker-section" aria-labelledby="picker-search">
-        <h3 id="picker-search" className="picker-section-title">
+      <section className="picker-section" aria-labelledby={`${uid}picker-search`}>
+        <h3 id={`${uid}picker-search`} className="picker-section-title">
           名前・ID・URL で検索
         </h3>
         <form
@@ -222,7 +224,7 @@ export function LeaguePicker({
           }}
         >
           <input
-            id="league-search"
+            id={`${uid}league-search`}
             className="grow"
             value={query}
             onChange={(event) => setQuery(event.target.value)}
@@ -234,8 +236,8 @@ export function LeaguePicker({
             検索
           </button>
         </form>
-        <div className="browse-entries" role="group" aria-labelledby="major-events-label" data-testid="major-events">
-          <span id="major-events-label" className="browse-entries-title">
+        <div className="browse-entries" role="group" aria-labelledby={`${uid}major-events-label`} data-testid="major-events">
+          <span id={`${uid}major-events-label`} className="browse-entries-title">
             主要大会
           </span>
           <span className="muted small-text">名前で n01 を検索します。大会グループを開くと部門を選べます。</span>
@@ -272,8 +274,8 @@ export function LeaguePicker({
                   {browseLabel(group.category)}の検索: {group.failed}
                 </p>
               ) : group.hits.length === 0 ? null : (
-                <section key={group.category} className="league-hit-group" aria-labelledby={`league-hits-${group.category}`} data-testid={`league-hits-${group.category}`}>
-                  <h4 id={`league-hits-${group.category}`} className="browse-entries-title">
+                <section key={group.category} className="league-hit-group" aria-labelledby={`${uid}league-hits-${group.category}`} data-testid={`league-hits-${group.category}`}>
+                  <h4 id={`${uid}league-hits-${group.category}`} className="browse-entries-title">
                     {browseLabel(group.category)}
                     <span className="muted small-text"> ・ 公式と同じ並び ({group.category === 'league' ? '更新順' : 'アクティブ順'})</span>
                   </h4>

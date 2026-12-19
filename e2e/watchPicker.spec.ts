@@ -44,7 +44,7 @@ test('ヘッダー: 対象を文字で出し、「変更」とシーズンを分
   // シーズンは別のドロップダウン。
   const season = page.getByRole('combobox', { name: 'シーズン' });
   await expect(season).toBeVisible();
-  await expect(head.locator('.season-pick')).toContainText('シーズン');
+  await expect(head.getByTestId('season-label')).toContainText('Test League 1st');
   expect(await change(page).evaluate((button, select) => button.contains(select as Node), await season.elementHandle())).toBe(false);
   await expect(page.getByRole('tab')).toHaveText(['ライブ', '試合・結果', '順位', 'スタッツ']);
 });
@@ -133,6 +133,49 @@ test('選択画面: 直接選ぶ・一覧へ移る・検索するを分け、キ
   await expect(dialog).toHaveCount(0);
   await expect(page.getByTestId('watch-head').getByRole('heading', { level: 2 })).toHaveText('TDO');
   await expect(change(page)).toBeFocused();
+});
+
+test('リーグから大会へ選び替えても (「変更」が作り直されても)、フォーカスは新しい「変更」へ', async ({ page }) => {
+  await serveN01Canned(page);
+  await page.goto('/#/watch');
+  await page.getByRole('group', { name: 'よく使われるリーグ' }).getByRole('button', { name: 'ATDO' }).click();
+  await expect(page.getByTestId('watch-head')).toBeVisible();
+  await change(page).click();
+  await picker(page).getByRole('textbox', { name: 'リーグ・大会を検索' }).fill('t_Tour_0001');
+  await page.keyboard.press('Enter');
+  await expect(picker(page)).toHaveCount(0);
+  await expect(page.getByTestId('watch-head')).toContainText('大会');
+  await expect(change(page)).toBeFocused();
+});
+
+test('ID で選んでも、ヘッダーは ID ではなく n01 の名前 (大会・リーグ)', async ({ page }) => {
+  // n01 の league/tournament/list はリーグ名を最上位の title に入れる (parseLeagueTournaments)。
+  await serveN01Canned(page, undefined, (operation, q) =>
+    operation === 'league/tournament/list' && q.get('lgid') === 'lg_Zeta_1234' ? { result: 0, title: 'Zeta League', list: [{ tdid: 't_Zeta_0001', title: 'Zeta 1st', status: 40, t_date: 1_800_000_000, createTime: 1_790_000_000 }] } : null,
+  );
+  await page.goto('/#/watch');
+  await page.getByRole('textbox', { name: 'リーグ・大会を検索' }).fill('t_Tour_0001');
+  await page.keyboard.press('Enter');
+  await expect(page.getByTestId('watch-target-name')).toHaveText('Autumn Open');
+  await expect(change(page)).toHaveAccessibleName('見るものを変更 (現在 Autumn Open)');
+  await change(page).click();
+  await picker(page).getByRole('textbox', { name: 'リーグ・大会を検索' }).fill('lg_Zeta_1234');
+  await page.keyboard.press('Enter');
+  await expect(page.getByTestId('watch-target-name')).toHaveText('Zeta League');
+});
+
+test('ブラウザの戻る・進むで画面が変わったら、選択画面は閉じる (後ろのスクロールも戻る)', async ({ page }) => {
+  await openAtdo(page);
+  await change(page).click();
+  await picker(page).getByTestId('browse-entries').getByRole('button', { name: /n01オンライン/ }).click();
+  await expect(picker(page)).toHaveCount(0);
+  await page.goBack();
+  await expect(page.getByTestId('watch-head')).toBeVisible();
+  await change(page).click();
+  await expect(picker(page)).toBeVisible();
+  await page.goForward();
+  await expect(picker(page)).toHaveCount(0);
+  expect(await page.evaluate(() => getComputedStyle(document.documentElement).overflow)).not.toBe('hidden');
 });
 
 test('注目選手が 0 人: 入口と登録方法「スタッツ → 選手 → ☆」が出て、開ける', async ({ page }) => {
