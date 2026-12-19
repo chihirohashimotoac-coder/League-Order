@@ -14,7 +14,7 @@ import { FOLLOWED_LEAGUE_MID, FOLLOWED_NAME, FOLLOWED_SINGLE_MID, FOLLOWED_TOURN
 
 /**
  * 注目選手の試合: 大会・リーグ・個別の試合を横断して、登録した選手 (メンバー名を含む) が出場中の試合だけ。
- * 入口は観戦の選択画面で 3 入口の直後 (注目選手がいるときだけ)。
+ * 入口は観戦の選択画面で 3 入口の直後 (0 人でも出し、登録方法を添える)。
  */
 
 afterEach(() => cleanup());
@@ -121,7 +121,7 @@ describe('FollowedView (StrictMode)', () => {
 });
 
 describe('LeaguePicker (観戦の初期画面・見るものを変更)', () => {
-  it('注目選手がいるときだけ、3 入口の直後に「注目選手の試合」', async () => {
+  it('3 入口の直後に「注目選手の試合」: 0 人でも出して登録方法を添え、いれば人数 (U-21)', async () => {
     const onFollowed = vi.fn();
     const { unmount } = render(
       <AppStoreProvider>
@@ -132,7 +132,7 @@ describe('LeaguePicker (観戦の初期画面・見るものを変更)', () => {
     );
     await flush();
     await flush();
-    expect(screen.queryByTestId('followed-entry')).toBeNull();
+    expect(screen.getByTestId('picker-followed').textContent).toContain('スタッツ → 選手 → ☆');
     unmount();
     render(
       <AppStoreProvider>
@@ -144,8 +144,9 @@ describe('LeaguePicker (観戦の初期画面・見るものを変更)', () => {
     await flush();
     await flush();
     const group = screen.getByRole('group', { name: 'n01 の一覧から探す' });
-    expect([...group.querySelectorAll('button')].map((button) => button.textContent)).toEqual(['n01オンライン', 'n01トーナメント', 'n01リーグ', '★ 注目選手の試合 (2 人)']);
-    fireEvent.click(screen.getByTestId('followed-entry'));
+    expect([...group.querySelectorAll('.picker-row-title')].map((title) => title.textContent)).toEqual(['n01オンライン', 'n01トーナメント', 'n01リーグ', '注目選手の試合']);
+    expect(screen.getByTestId('picker-followed').textContent).toContain('登録 2 人');
+    fireEvent.click(screen.getByTestId('picker-followed'));
     expect(onFollowed).toHaveBeenCalledTimes(1);
   });
 

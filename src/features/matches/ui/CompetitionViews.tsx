@@ -140,7 +140,7 @@ export function TournamentHub({
   const [stage, setStage] = useState<string>('all');
   const [statsQuery, setStatsQuery] = useState('');
   const [picked, setPicked] = useState<PickedPlayer | null>(null);
-  // 「試合」タブの表示: 対戦表 (表示できる大会では既定) か、従来の試合一覧か。
+  // 「試合・結果」タブの表示: 対戦表 (表示できる大会では既定) か、従来の試合一覧か。
   const [view, setView] = useState<'draw' | 'list'>('draw');
   const [drawSection, setDrawSection] = useState<DrawSection | null>(null);
   const [drawQuery, setDrawQuery] = useState('');
@@ -340,7 +340,7 @@ export function TournamentHub({
         liveMatches.length === 0 ? (
           <p className="small-text" data-testid="competition-live-empty">
             {listIncomplete(coverage) ? '取得できた試合の中に進行中のものはありません (一覧の一部は未取得)。' : 'いま進行中の試合はありません。'}
-            {doc.status === FINISHED ? 'この大会は終了しています。' : '始まると自動で表示します。'}「試合」タブで結果を見られます。
+            {doc.status === FINISHED ? 'この大会は終了しています。' : '始まると自動で表示します。'}「試合・結果」タブで結果を見られます。
           </p>
         ) : (
           <ul className="match-list">{liveMatches.map(rowOf)}</ul>
@@ -455,7 +455,7 @@ export function TournamentHub({
           ))
         ) : (
           <p className="small-text muted">
-            この大会には順位表がありません (トーナメント形式)。大会の最終順位は「試合」タブの勝ち上がりで確認できます。「スタッツ」の 01 平均順位は成績の並びで、大会の順位ではありません。
+            この大会には順位表がありません (トーナメント形式)。大会の最終順位は「試合・結果」タブの勝ち上がりで確認できます。「スタッツ」の 01 平均順位は成績の並びで、大会の順位ではありません。
           </p>
         )
       ) : null}
@@ -489,7 +489,7 @@ export function TournamentHub({
                 </>
               ) : (
                 <p className="small-text" data-testid="picked-unmatched">
-                  この{picked.unit === 'entry' ? 'エントリー' : '選手'}の試合を、公開データの ID では特定できませんでした。同じ名前の別人を取り違えないよう、名前だけでは照合しません。「試合」タブの検索で名前から探せます。
+                  この{picked.unit === 'entry' ? 'エントリー' : '選手'}の試合を、公開データの ID では特定できませんでした。同じ名前の別人を取り違えないよう、名前だけでは照合しません。「試合・結果」タブの検索で名前から探せます。
                 </p>
               )}
             </section>

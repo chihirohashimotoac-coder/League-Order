@@ -208,7 +208,7 @@ export function takeRequestedWatchTab(): 'live' | 'results' | 'standings' | 'sta
   return tab;
 }
 
-/** ほかの画面 (ウェルカム画面) の一覧・検索で選んだ観戦対象: 対戦表があれば「試合」タブで開く。次の観戦画面が 1 回だけ読む。 */
+/** ほかの画面 (ウェルカム画面) の一覧・検索で選んだ観戦対象: 対戦表があれば「試合・結果」タブで開く。次の観戦画面が 1 回だけ読む。 */
 let requestedDraw: string | null = null;
 export function requestWatchDraw(id: string): void {
   requestedDraw = id;

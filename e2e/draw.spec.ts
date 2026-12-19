@@ -54,7 +54,7 @@ async function open(page: Page, theme?: string): Promise<void> {
     return null;
   });
   await page.goto(`/#/watch?k=${T}`);
-  await page.getByRole('tab', { name: '試合' }).click();
+  await page.getByRole('tab', { name: '試合・結果' }).click();
   await expect(page.getByTestId('draw-view')).toBeVisible();
 }
 
@@ -308,7 +308,7 @@ test('主要大会から探して選んだ大会は、対戦表 (「試合」タ
   await page.getByTestId('major-events').getByRole('button', { name: 'D-TOUR の大会・リーグを探す' }).click();
   await page.getByRole('button', { name: /D-TOUR season5GRAND SLAM/u }).click();
   await expect(page.getByTestId('draw-view')).toBeVisible();
-  await expect(page.getByRole('tab', { name: '試合' })).toHaveAttribute('aria-selected', 'true');
+  await expect(page.getByRole('tab', { name: '試合・結果' })).toHaveAttribute('aria-selected', 'true');
   expect(log.some((entry) => entry.startsWith('tournament/list') && entry.includes('keyword=D-TOUR'))).toBe(true);
   // 直接のリンク: 最初のタブ (ライブ) のまま。
   await page.goto(`/#/watch?k=${T}`);

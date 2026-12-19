@@ -199,7 +199,7 @@ test.describe('watching without a team (リーグ・大会を見る)', () => {
   test('results → match center → a game’s Details and score sheet; standings with the round robin; stats', async ({ page }) => {
     const log = await serveN01Canned(page);
     await watchWithoutTeam(page);
-    await page.getByRole('tab', { name: '日程・結果' }).click();
+    await page.getByRole('tab', { name: '試合・結果' }).click();
     const cards = page.getByTestId('match-card');
     await expect(cards).toHaveCount(4);
     await expect(page.getByTestId('results-tab')).toContainText('第1戦');
@@ -251,7 +251,7 @@ test.describe('watching without a team (リーグ・大会を見る)', () => {
     const hub = page.getByTestId('tournament-hub');
     await expect(hub).toContainText('Autumn Open');
     await expect(hub.getByTestId('competition-match')).toHaveCount(1);
-    await page.getByRole('tab', { name: '試合' }).click();
+    await page.getByRole('tab', { name: '試合・結果' }).click();
     await expect(hub).toContainText('ラウンドロビン Group A');
     await expect(hub.getByTestId('competition-match')).toHaveCount(2);
     await hub.getByTestId('competition-match').filter({ hasText: '終了' }).click();
@@ -307,7 +307,7 @@ test.describe('watching without a team (リーグ・大会を見る)', () => {
     await expect(focus.getByTestId('estimate-note')).toContainText('シーズンの全試合を取得できていない');
     await expect(focus.getByTestId('estimate')).toHaveCount(0);
     // 日程・結果: 公式の結果・直接対戦と個々の試合は見られる。種別勝率・平均・勝率の推移は「—」と理由。
-    await page.getByRole('tab', { name: '日程・結果' }).click();
+    await page.getByRole('tab', { name: '試合・結果' }).click();
     await page.getByTestId('match-card').filter({ hasText: '結果確定' }).first().click();
     const detail = page.getByTestId('match-detail');
     await expect(detail).toContainText('公式結果 (n01)');
@@ -351,7 +351,7 @@ test.describe('watching without a team (リーグ・大会を見る)', () => {
       operation === 'match/list' && q.get('tdid') === TDID && q.get('tmid__regex') === '_lg_' && !q.get('startTime__gte') ? { result: -1, error: 'not found' } : null,
     );
     await watchWithoutTeam(page);
-    await page.getByRole('tab', { name: '日程・結果' }).click();
+    await page.getByRole('tab', { name: '試合・結果' }).click();
     await page.getByTestId('match-card').filter({ hasText: '結果確定' }).first().click();
     const detail = page.getByTestId('match-detail');
     await expect(detail.getByTestId('intel-games-note')).toContainText('試合一覧を取得できませんでした');

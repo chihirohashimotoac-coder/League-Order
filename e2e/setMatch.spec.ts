@@ -262,7 +262,7 @@ test('日程・結果: a card in progress is followed live, as on the live tab, 
   await serveNight(page);
   await page.goto('/');
   await page.getByRole('group', { name: 'よく使われるリーグ' }).getByRole('button', { name: 'ATDO' }).click();
-  await page.getByRole('tab', { name: '日程・結果' }).click();
+  await page.getByRole('tab', { name: '試合・結果' }).click();
   await page.getByTestId('match-card').filter({ hasText: 'Corks' }).filter({ hasText: '進行中' }).first().click();
   const detail = page.getByTestId('match-detail');
   // The game being played: the live scoreboard, the same as on the live tab.
@@ -280,7 +280,7 @@ test('日程・結果: the card followed to its end while the season list stays 
   const log = await serveNight(page, { nextGameStarted: () => phase >= 1, cardEnded: () => phase >= 2 });
   await page.goto('/');
   await page.getByRole('group', { name: 'よく使われるリーグ' }).getByRole('button', { name: 'ATDO' }).click();
-  await page.getByRole('tab', { name: '日程・結果' }).click();
+  await page.getByRole('tab', { name: '試合・結果' }).click();
   await page.getByTestId('match-card').filter({ hasText: 'Corks' }).filter({ hasText: '進行中' }).first().click();
   const detail = page.getByTestId('match-detail');
   const chips = detail.getByTestId('game-tab');
@@ -318,7 +318,7 @@ test('日程・結果: an earlier game chosen stays chosen through the next game
   await serveNight(page, { nextGameStarted: () => phase >= 1, cardEnded: () => phase >= 2 });
   await page.goto('/');
   await page.getByRole('group', { name: 'よく使われるリーグ' }).getByRole('button', { name: 'ATDO' }).click();
-  await page.getByRole('tab', { name: '日程・結果' }).click();
+  await page.getByRole('tab', { name: '試合・結果' }).click();
   await page.getByTestId('match-card').filter({ hasText: 'Corks' }).filter({ hasText: '進行中' }).first().click();
   const detail = page.getByTestId('match-detail');
   const chips = detail.getByTestId('game-tab');
@@ -344,7 +344,7 @@ test('日程・結果: a slot replayed — a late end of the old game neither en
   const reads = (): number => log.filter((entry) => entry.startsWith('match/live') && entry.includes('c003')).length;
   await page.goto('/');
   await page.getByRole('group', { name: 'よく使われるリーグ' }).getByRole('button', { name: 'ATDO' }).click();
-  await page.getByRole('tab', { name: '日程・結果' }).click();
+  await page.getByRole('tab', { name: '試合・結果' }).click();
   await page.getByTestId('match-card').filter({ hasText: 'Corks' }).filter({ hasText: '進行中' }).first().click();
   const detail = page.getByTestId('match-detail');
   const chips = detail.getByTestId('game-tab');
@@ -520,7 +520,7 @@ test('wake lock: 日程・結果 — a card in progress keeps the screen on, als
   await serveNight(page, { nextGameStarted: () => phase >= 1, cardEnded: () => phase >= 2 });
   await page.goto('/');
   await page.getByRole('group', { name: 'よく使われるリーグ' }).getByRole('button', { name: 'ATDO' }).click();
-  await page.getByRole('tab', { name: '日程・結果' }).click();
+  await page.getByRole('tab', { name: '試合・結果' }).click();
   await expect(page.getByTestId('results-tab')).toBeVisible();
   await expect.poll(() => wakeHeld(page)).toBe(0); // 対戦カードの一覧はライブ観戦ではない
   await page.getByTestId('match-card').filter({ hasText: 'Corks' }).filter({ hasText: '進行中' }).first().click();

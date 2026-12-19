@@ -6884,17 +6884,6 @@ select:not([multiple]) {
   min-width: 0;
 }
 
-.watch-bar {
-  display: flex;
-  gap: 8px;
-  align-items: center;
-}
-
-.watch-bar select {
-  flex: 1;
-  min-width: 0;
-}
-
 .league-picker {
   display: flex;
   flex-direction: column;
@@ -8951,29 +8940,48 @@ ul.plain {
    v1.10.0: UI/UX audit 2026-11-12 (three rounds)
    =========================================================================== */
 
-/* --- 観戦: the bar — what is watched, the season, refresh ------------------- */
-.watch-bar {
-  flex-wrap: wrap;
+/* --- 観戦: the head — what is watched (in words), 変更, refresh; the season under it (U-06) --- */
+.watch-head {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
 }
-.watch-bar .watch-target {
+.watch-current {
+  display: flex;
+  align-items: center;
+  gap: 8px;
   min-width: 0;
-  max-width: 100%;
 }
-.watch-bar.has-season .watch-target {
+/* 「変更」は名前のすぐ右 (名前と結び付けて読める)、更新は右端。 */
+.watch-current-text {
   flex: 0 1 auto;
-  max-width: 46%;
-}
-.watch-target-name {
   min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
+  display: flex;
+  flex-direction: column;
+}
+.watch-kind {
+  font-size: 12px;
+  font-weight: 700;
+  color: var(--color-text-muted);
+}
+/* A long name wraps (never cut, never wider than the screen). */
+.watch-target-name {
+  margin: 0;
+  font-size: 17px;
+  font-weight: 800;
+  line-height: 1.35;
+  overflow-wrap: anywhere;
+}
+.watch-current > .btn {
+  flex: 0 0 auto;
+}
+.watch-current > .watch-refresh {
+  margin-left: auto;
 }
 /* A native select under a readable label: the closed control shows the short name, the list it
    opens shows every full title. */
 .season-pick {
   position: relative;
-  flex: 1 1 140px;
   min-width: 0;
   display: flex;
   align-items: center;
@@ -8985,6 +8993,13 @@ ul.plain {
   background: var(--color-input);
   font-size: 14px;
   font-weight: 700;
+}
+.season-pick-caption {
+  flex: 0 0 auto;
+  padding-right: 8px;
+  border-right: 1px solid var(--color-border);
+  font-size: 12px;
+  color: var(--color-text-muted);
 }
 .season-pick-label {
   flex: 1;
@@ -9992,26 +10007,10 @@ ul.plain {
   margin-top: var(--space-5, 28px);
   border-color: color-mix(in srgb, var(--color-danger) 45%, var(--color-border));
 }
-/* The bar stays one line on a phone: the season takes what the two buttons leave. */
-.watch-bar.has-season {
-  flex-wrap: nowrap;
-}
-.watch-bar.has-season .watch-target {
-  max-width: 40%;
-}
-.watch-bar.has-season .season-pick {
-  flex: 1 1 0;
-}
 @media (min-width: 900px) {
-  /* Controls as wide as their content needs, not the width of the page. */
-  .watch-bar.has-season .watch-target {
-    max-width: 380px;
-  }
-  .watch-bar.has-season .season-pick {
-    flex: 0 1 440px;
-  }
-  .watch-bar .watch-refresh {
-    margin-left: auto;
+  /* The season as wide as its content needs, not the width of the page. */
+  .watch-head .season-pick {
+    max-width: 440px;
   }
   .watch > .segmented[role='tablist'] {
     max-width: 640px;
@@ -11141,3 +11140,141 @@ html:has(.arrange-page:not([hidden])) body {
   min-height: 44px;
 }
 
+
+/* ===========================================================================
+   観戦対象の選択画面 (U-07・U-14・U-21)。1023px 以下は全画面、1024px 以上は中央のダイアログ
+   (Sheet の modal)。ほかのシート・ダイアログには効かない (.watch-picker だけ)。
+   =========================================================================== */
+
+/* 開いている間は、後ろの画面をスクロールさせない (選択画面の中の一覧はスクロールする)。 */
+html:has(.sheet.watch-picker),
+html:has(.sheet.watch-picker) body {
+  overflow: hidden;
+}
+
+/* 全画面: 端末の切り欠き・ホームバーの分を空ける。引き手 (下からのシートの印) は出さない。 */
+.sheet-backdrop:has(> .sheet.watch-picker:not(.modal)) {
+  align-items: stretch;
+}
+.sheet.watch-picker:not(.modal) {
+  max-width: none;
+  max-height: none;
+  height: 100%;
+  border: 0;
+  border-radius: 0;
+  box-shadow: none;
+  padding: var(--safe-top) env(safe-area-inset-right, 0px) 0 env(safe-area-inset-left, 0px);
+}
+.sheet.watch-picker:not(.modal) .sheet-grabber {
+  display: none;
+}
+.sheet.watch-picker:not(.modal) .sheet-head {
+  padding-top: 10px;
+}
+.sheet.watch-picker .sheet-body {
+  padding-bottom: calc(18px + var(--safe-bottom));
+}
+.sheet.watch-picker.modal {
+  max-width: 720px;
+  max-height: min(86dvh, 880px);
+}
+.sheet.watch-picker.modal .sheet-body {
+  padding-bottom: 18px;
+}
+
+/* 区切り: 見出しと罫線。 */
+.league-picker {
+  gap: 0;
+}
+.picker-section {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  min-width: 0;
+  padding: 14px 0;
+  border-top: 1px solid var(--color-border);
+}
+.picker-section:first-child {
+  padding-top: 0;
+  border-top: 0;
+}
+.picker-section > .browse-entries {
+  margin-top: 6px;
+}
+.picker-section-title {
+  margin: 0;
+  font-size: 14px;
+  font-weight: 800;
+}
+
+/* 行: 押すと選ぶ (保存・連携中) か、一覧へ移る (右に ›)。 */
+.picker-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-sm);
+  background: var(--color-surface-1);
+}
+.picker-list > li + li {
+  border-top: 1px solid var(--color-border);
+}
+.picker-row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  width: 100%;
+  min-height: var(--tap-target);
+  padding: 10px 12px;
+  border: 0;
+  background: transparent;
+  color: var(--color-text);
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+  touch-action: manipulation;
+}
+.picker-list > li:first-child > .picker-row {
+  border-radius: var(--radius-sm) var(--radius-sm) 0 0;
+}
+.picker-list > li:last-child > .picker-row {
+  border-radius: 0 0 var(--radius-sm) var(--radius-sm);
+}
+.picker-list > li:only-child > .picker-row {
+  border-radius: var(--radius-sm);
+}
+.picker-row:hover {
+  background: var(--color-surface-3);
+}
+.picker-row:focus-visible {
+  outline: 2px solid var(--color-accent);
+  outline-offset: -2px;
+}
+.picker-row > svg {
+  flex: 0 0 auto;
+  color: var(--color-text-muted);
+}
+.picker-row-main {
+  flex: 1 1 auto;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+}
+.picker-row-title {
+  font-size: 15px;
+  font-weight: 700;
+  overflow-wrap: anywhere;
+}
+.picker-row-note {
+  font-size: 12px;
+  color: var(--color-text-muted);
+  overflow-wrap: anywhere;
+}
+.picker-row[aria-current='true'] .picker-row-title {
+  color: var(--color-accent-text);
+}
+.tag.picker-row-tag {
+  flex: 0 0 auto;
+  font-size: 12px;
+  letter-spacing: 0.04em;
+}
