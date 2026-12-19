@@ -8941,7 +8941,7 @@ ul.plain {
    =========================================================================== */
 
 /* --- 観戦: the head — what is watched (in words), 変更, refresh; the season under it (U-06) --- */
-/* 入る幅なら 1 行 (ライブの最初の画面を狭めない)。長い名前・狭い画面ではシーズンが次の行へ回る。 */
+/* 1 行に並べる (ライブの最初の画面を押し下げない)。600px 以上で入らないときだけ、シーズンが次の行へ回る。 */
 .watch-head {
   display: flex;
   flex-wrap: wrap;
@@ -8959,6 +8959,23 @@ ul.plain {
 /* 320px でも名前の欄と 1 行に入る幅から伸びる (狭い幅でライブを押し下げない)。 */
 .watch-head > .season-pick {
   flex: 1 1 120px;
+}
+/* スマホでは、名前の欄は名前に要る幅だけ取り、シーズンは行の 3 分の 1 ほど (選択欄が 100px 以上) を下回らない。
+   長い名前はシーズンの残りまで使い、短い名前で余った幅はシーズンへ回す。 */
+@media (max-width: 599px) {
+  .watch-head {
+    flex-wrap: nowrap;
+  }
+  .watch-current {
+    flex: 0 1 auto;
+  }
+  .watch-head > .season-pick {
+    flex: 1 0 max(104px, 32%);
+  }
+  /* ID は印のすぐ後ろから折り返す (印だけで 1 行を使わない)。 */
+  .watch-target-name:has(.watch-id-mark) {
+    word-break: break-all;
+  }
 }
 /* 正式名を確認できず ID を出すときの印 (名前に見せない)。 */
 .watch-id-mark {

@@ -258,6 +258,16 @@ test('名前を確認できないリーグ (ID で開いた) は、ID と分か�
   await expect(change(page)).toHaveAccessibleName('見るものを変更 (現在 ID lg_Zeta_1234)');
 });
 
+test('スマホ幅 (390px) では、確認できない ID もヘッダーの 2 行に省略せず収まる (シーズン欄が余白を取りすぎない)', async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 760 });
+  await serveN01Canned(page);
+  await page.goto('/#/watch?l=lg_Zeta_1234');
+  const name = page.getByTestId('watch-target-name');
+  await expect(name).toHaveText('ID lg_Zeta_1234');
+  expect(await name.evaluate((element) => element.scrollHeight <= element.clientHeight + 1 && element.scrollWidth <= element.clientWidth + 1), 'ID が省略されていない').toBe(true);
+  expect((await page.getByRole('combobox', { name: 'シーズン' }).boundingBox())!.width).toBeGreaterThanOrEqual(100);
+});
+
 test('大会の試合一覧が読めなくても、読めた大会文書の名前をヘッダーに出す', async ({ page }) => {
   await serveN01Canned(page, undefined, (operation, q) => (operation === 'match/list' && q.get('tdid') === 't_Tour_0001' ? { result: -1, error: 'down' } : null));
   await page.goto('/#/watch?k=t_Tour_0001');
