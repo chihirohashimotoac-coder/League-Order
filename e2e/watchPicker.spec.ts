@@ -268,6 +268,18 @@ test('スマホ幅 (390px) では、確認できない ID もヘッダーの 2 �
   expect((await page.getByRole('combobox', { name: 'シーズン' }).boundingBox())!.width).toBeGreaterThanOrEqual(100);
 });
 
+test('320px で文字を大きくしても (基準 20px)、ヘッダーは横にはみ出さない (入らなければシーズンが次の行へ)', async ({ page }) => {
+  await page.setViewportSize({ width: 320, height: 700 });
+  await page.addInitScript(() => document.addEventListener('DOMContentLoaded', () => { document.documentElement.style.fontSize = '20px'; }));
+  await serveNight(page);
+  await page.goto('/#/watch');
+  await page.getByRole('group', { name: 'よく使われるリーグ' }).getByRole('button', { name: 'ATDO' }).click();
+  await expect(page.getByTestId('live-board')).toBeVisible();
+  await noSidewaysScroll(page, '320px 文字 20px');
+  await expect(change(page)).toBeInViewport({ ratio: 1 });
+  await expect(page.getByRole('combobox', { name: 'シーズン' })).toBeInViewport({ ratio: 1 });
+});
+
 test('大会の試合一覧が読めなくても、読めた大会文書の名前をヘッダーに出す', async ({ page }) => {
   await serveN01Canned(page, undefined, (operation, q) => (operation === 'match/list' && q.get('tdid') === 't_Tour_0001' ? { result: -1, error: 'down' } : null));
   await page.goto('/#/watch?k=t_Tour_0001');
