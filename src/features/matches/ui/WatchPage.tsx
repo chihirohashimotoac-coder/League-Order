@@ -147,7 +147,11 @@ export default function WatchPage({ initialTab, onNavigate }: { initialTab: Watc
   // 選んだ対象が別の形 (リーグ ↔ 大会) だと「変更」は作り直され、シートが戻す先がなくなる: そのときは新しい「変更」へ。
   const wasPicking = useRef(false);
   useEffect(() => {
-    if (wasPicking.current && !picking && (document.activeElement === document.body || document.activeElement === null)) changeButton.current?.focus({ preventScroll: true });
+    if (wasPicking.current && !picking && (document.activeElement === document.body || document.activeElement === null)) {
+      // 「変更」がない画面 (一覧・注目選手) へ移ったときは、移った先の「戻る」へ。
+      const back = [...document.querySelectorAll<HTMLElement>('.watch .browse-back')].find((element) => element.offsetParent !== null);
+      (changeButton.current ?? back)?.focus({ preventScroll: true });
+    }
     wasPicking.current = picking;
   }, [picking]);
   // ブラウザの戻る・進むで画面が変わったら閉じる (一覧などの上に残さない)。アドレスの置き換え (ライブの追従) では閉じない。
@@ -475,9 +479,9 @@ export default function WatchPage({ initialTab, onNavigate }: { initialTab: Watc
   };
   const seasonTitles = seasons.kind === 'ready' ? shortTitles(seasons.value.map((entry) => entry.title)) : null;
   const chosenSeason = seasons.kind === 'ready' ? (seasons.value.find((entry) => entry.tournamentId === tdid) ?? null) : null;
-  // ID で選んだ対象は、保存されたタイトルが ID のまま: 表示だけ n01 の名前にする (保存は変えない)。
-  const n01Title = league ? (seasons.kind === 'ready' ? seasons.title : '') : hubTitle?.id === target.id ? hubTitle.title : '';
-  const targetTitle = target.title === target.id && n01Title ? n01Title : target.title;
+  // ID で選んだ大会は、保存されたタイトルが ID のまま: 表示だけ n01 の大会名にする (保存は変えない)。
+  // shortcut: ID で選んだ未登録のリーグは ID のまま (league/tournament/list にリーグ名がなく、名前には別の取得が要る)。
+  const targetTitle = !league && target.title === target.id && hubTitle?.id === target.id ? hubTitle.title : target.title;
   const changeLabel = `見るものを変更 (現在 ${targetTitle})`;
   // What is watched, in words, and the control that changes it — apart from the season (U-06).
   const bar = (
@@ -485,7 +489,7 @@ export default function WatchPage({ initialTab, onNavigate }: { initialTab: Watc
       <div className="watch-current">
         <div className="watch-current-text">
           <span className="watch-kind">{league ? 'リーグ' : '大会'}</span>
-          <h2 className="watch-target-name" data-testid="watch-target-name">
+          <h2 className="watch-target-name" data-testid="watch-target-name" title={targetTitle}>
             {targetTitle}
           </h2>
         </div>

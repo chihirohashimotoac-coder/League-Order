@@ -8949,14 +8949,15 @@ ul.plain {
   gap: 8px;
 }
 .watch-current {
-  flex: 1 1 auto;
+  /* 名前の長さで行を占めない: 名前は 2 行までに収め、シーズンと 1 行に並べる。 */
+  flex: 1 1 0;
+  min-width: min(100%, 11rem);
   display: flex;
   align-items: center;
   gap: 8px;
-  min-width: 0;
 }
 .watch-head > .season-pick {
-  flex: 1 1 180px;
+  flex: 1 1 160px;
 }
 /* 「変更」は名前のすぐ右 (名前と結び付けて読める)、更新は右端。 */
 .watch-current-text {
@@ -8977,6 +8978,12 @@ ul.plain {
   font-weight: 800;
   line-height: 1.35;
   overflow-wrap: anywhere;
+  /* 長い名前は 2 行で省略 (全文は見出しの文字・ツールチップ・選択画面の「保存・連携中」にある)。ライブの最初の画面を押し下げない。 */
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  line-clamp: 2;
+  overflow: hidden;
 }
 .watch-current > .btn {
   flex: 0 0 auto;

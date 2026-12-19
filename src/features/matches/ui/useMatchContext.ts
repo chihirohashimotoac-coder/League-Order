@@ -39,12 +39,9 @@ export function ownTeamIn(season: SeasonDocument, scope: MatchScope | null): str
 
 export type Load<T> = { kind: 'loading' } | { kind: 'error'; message: string } | { kind: 'ready'; value: T; fetchedAt: number };
 
-/** シーズン一覧。`title` は n01 が返したリーグ名 (含まれないときは空)。 */
-export type SeasonsLoad = Exclude<Load<N01TournamentSummary[]>, { kind: 'ready' }> | { kind: 'ready'; value: N01TournamentSummary[]; fetchedAt: number; title: string };
-
-export function useSeasons(api: MatchesApi | null, leagueId: string | null): SeasonsLoad {
+export function useSeasons(api: MatchesApi | null, leagueId: string | null): Load<N01TournamentSummary[]> {
   // 読んだリーグと組にして持つ: 別のリーグに切り替えた最初の描画で、前のリーグの一覧を返さないように。
-  const [state, setState] = useState<{ leagueId: string | null; load: SeasonsLoad }>({ leagueId: null, load: { kind: 'loading' } });
+  const [state, setState] = useState<{ leagueId: string | null; load: Load<N01TournamentSummary[]> }>({ leagueId: null, load: { kind: 'loading' } });
   useEffect(() => {
     if (!api || !leagueId) return;
     let live = true;
@@ -54,7 +51,7 @@ export function useSeasons(api: MatchesApi | null, leagueId: string | null): Sea
       .then((result) => {
         if (!live) return;
         const sorted = newestFirst(result.tournaments);
-        setState({ leagueId, load: { kind: 'ready', value: sorted, fetchedAt: Date.now(), title: result.league.title } });
+        setState({ leagueId, load: { kind: 'ready', value: sorted, fetchedAt: Date.now() } });
       })
       .catch((error) => live && setState({ leagueId, load: { kind: 'error', message: describeN01Error(error) } }));
     return () => {

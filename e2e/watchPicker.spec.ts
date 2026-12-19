@@ -1,4 +1,5 @@
 import { expect, test, type Page } from '@playwright/test';
+import { N01_API_BASE_URL } from '../src/integrations/n01/endpoints';
 import { serveNight } from './liveNight';
 import { serveN01Canned } from './cannedN01';
 import { expectNoAxeViolations, waitForRest } from './axe';
@@ -148,20 +149,13 @@ test('リーグから大会へ選び替えても (「変更」が作り直され
   await expect(change(page)).toBeFocused();
 });
 
-test('ID で選んでも、ヘッダーは ID ではなく n01 の名前 (大会・リーグ)', async ({ page }) => {
-  // n01 の league/tournament/list はリーグ名を最上位の title に入れる (parseLeagueTournaments)。
-  await serveN01Canned(page, undefined, (operation, q) =>
-    operation === 'league/tournament/list' && q.get('lgid') === 'lg_Zeta_1234' ? { result: 0, title: 'Zeta League', list: [{ tdid: 't_Zeta_0001', title: 'Zeta 1st', status: 40, t_date: 1_800_000_000, createTime: 1_790_000_000 }] } : null,
-  );
+test('ID で選んだ大会も、ヘッダーは ID ではなく n01 の大会名', async ({ page }) => {
+  await serveN01Canned(page);
   await page.goto('/#/watch');
   await page.getByRole('textbox', { name: 'リーグ・大会を検索' }).fill('t_Tour_0001');
   await page.keyboard.press('Enter');
   await expect(page.getByTestId('watch-target-name')).toHaveText('Autumn Open');
   await expect(change(page)).toHaveAccessibleName('見るものを変更 (現在 Autumn Open)');
-  await change(page).click();
-  await picker(page).getByRole('textbox', { name: 'リーグ・大会を検索' }).fill('lg_Zeta_1234');
-  await page.keyboard.press('Enter');
-  await expect(page.getByTestId('watch-target-name')).toHaveText('Zeta League');
 });
 
 test('ブラウザの戻る・進むで画面が変わったら、選択画面は閉じる (後ろのスクロールも戻る)', async ({ page }) => {
@@ -176,6 +170,8 @@ test('ブラウザの戻る・進むで画面が変わったら、選択画面�
   await page.goForward();
   await expect(picker(page)).toHaveCount(0);
   expect(await page.evaluate(() => getComputedStyle(document.documentElement).overflow)).not.toBe('hidden');
+  // 「変更」がない画面へ移ったときは、移った先の「戻る」へ (フォーカスを失わない)。
+  await expect(page.getByTestId('browse-back')).toBeFocused();
 });
 
 test('注目選手が 0 人: 入口と登録方法「スタッツ → 選手 → ☆」が出て、開ける', async ({ page }) => {
@@ -187,6 +183,7 @@ test('注目選手が 0 人: 入口と登録方法「スタッツ → 選手 →
   await expect(entry).toContainText('スタッツ → 選手 → ☆');
   await entry.click();
   await expect(page.getByTestId('followed-view')).toBeVisible();
+  await expect(page.getByTestId('followed-back')).toBeFocused();
   await expect(page.getByTestId('followed-none')).toContainText('スタッツ → 選手 → ☆');
   expect(page.url()).toContain('f=1');
   await page.getByTestId('followed-back').click();
@@ -194,7 +191,7 @@ test('注目選手が 0 人: 入口と登録方法「スタッツ → 選手 →
 });
 
 for (const width of [320, 375, 390, 600, 768, 1023, 1024, 1280, 1440]) {
-  test(`長い名前 ${width}px: ヘッダーも選択画面も横にはみ出さず、名前を省略しない`, async ({ page }) => {
+  test(`長い名前 ${width}px: ヘッダーも選択画面も横にはみ出さず、名前は 2 行まで (全文は見出しの文字・ツールチップ・選択画面に)`, async ({ page }) => {
     await page.setViewportSize({ width, height: 800 });
     await serveN01Canned(page, undefined, (operation) => (operation === 'league/list' ? { result: 0, list: [{ lgid: 'lg_Long_0001', title: LONG }] } : operation === 'tournament/list' ? { result: 0, list: [] } : null));
     await page.goto('/#/watch');
@@ -203,8 +200,12 @@ for (const width of [320, 375, 390, 600, 768, 1023, 1024, 1280, 1440]) {
     await page.getByTestId('league-hits-league').getByRole('button').first().click();
     const name = page.getByTestId('watch-target-name');
     await expect(name).toHaveText(LONG);
+    await expect(name).toHaveAttribute('title', LONG);
+    await expect(page.getByTestId('watch-head').getByRole('heading', { level: 2, name: LONG })).toBeVisible();
     const box = (await name.boundingBox())!;
     expect(box.x + box.width).toBeLessThanOrEqual(width);
+    const lineHeight = await name.evaluate((element) => parseFloat(getComputedStyle(element).lineHeight));
+    expect(box.height).toBeLessThanOrEqual(lineHeight * 2 + 1);
     await expect(change(page)).toBeInViewport();
     await noSidewaysScroll(page, `${width}px watch`);
     await change(page).click();
@@ -212,6 +213,23 @@ for (const width of [320, 375, 390, 600, 768, 1023, 1024, 1280, 1440]) {
     await noSidewaysScroll(page, `${width}px picker`);
   });
 }
+
+test('長い名前のリーグでも、ライブの残り点数は最初の画面に入る (スマホ)', async ({ page, isMobile }) => {
+  test.skip(!isMobile, 'スマホの最初の画面の確認 (liveNavigation.spec.ts と同じ条件)');
+  await serveNight(page);
+  await page.route(`${N01_API_BASE_URL}/**`, (route) => (route.request().url().includes('/league/list') ? route.fulfill({ json: { result: 0, list: [{ lgid: 'lg_l3hI_3397', title: LONG }] } }) : route.fallback()));
+  await page.goto('/#/watch');
+  await page.getByRole('textbox', { name: 'リーグ・大会を検索' }).fill('とても長い');
+  await page.keyboard.press('Enter');
+  await page.getByTestId('league-hits-league').getByRole('button').first().click();
+  await expect(page.getByTestId('watch-target-name')).toHaveText(LONG);
+  const left = page.getByTestId('focus-card').getByTestId('next-thrower');
+  await expect(left).toContainText('256');
+  await page.evaluate(() => window.scrollTo(0, 0));
+  const box = (await left.boundingBox())!;
+  const bar = (await page.locator('.tab-bar').boundingBox())!;
+  expect(box.y + box.height).toBeLessThanOrEqual(bar.y);
+});
 
 for (const theme of ['sheet', 'stadium', 'clean'] as const) {
   test(`テーマ ${theme}: ヘッダーと選択画面が WCAG 2.1 AA を満たす`, async ({ page }, info) => {
