@@ -187,7 +187,11 @@ export function TournamentHub({
       let delay = HUB_LIVE_MS;
       if (document.visibilityState !== 'hidden') {
         try {
-          const [first, games] = await Promise.all([api.competition(tdid), api.competitionGames(tdid, { signal: controller.signal })]);
+          const read = api.competition(tdid);
+          // 大会名は文書が読めた時点で知らせる (試合一覧の遅れ・失敗を待たない)。同じ要求の結果を使い、要求は増やさない。
+          // 別の大会へ移った後の遅れた応答は知らせない (alive)。
+          void read.then((competition) => alive && reportTitle.current?.(competition.title), () => undefined);
+          const [first, games] = await Promise.all([read, api.competitionGames(tdid, { signal: controller.signal })]);
           if (!alive) return;
           // Nothing in progress: read the status again (the event may have finished since the page opened).
           // A game on and the draw on screen: read it again too (other matches move the bracket on), at most every 30 s.

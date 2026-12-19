@@ -84,17 +84,20 @@ describe('LeaguePicker: 注目選手の試合 (U-21)', () => {
   });
 });
 
-describe('LeaguePicker: 保存・連携中の入口', () => {
+describe('LeaguePicker: 表示中・保存・連携の入口', () => {
   it('保存中の対象とチームの連携リーグを直接選べ、表示中のものを文字で示す', async () => {
     const onPick = vi.fn();
     const saved = [
-      { target: { kind: 'league' as const, id: 'lg_a', title: 'Alpha League' }, note: 'この端末に保存中' },
-      { target: { kind: 'league' as const, id: 'lg_b', title: 'Beta League' }, note: 'チーム「Arrows」の連携リーグ' },
+      { target: { kind: 'league' as const, id: 'lg_a', title: 'Alpha League' }, name: { name: 'Alpha League', idOnly: false }, note: 'この端末に保存中' },
+      { target: { kind: 'league' as const, id: 'lg_b', title: 'Beta League' }, name: { name: 'Beta League', idOnly: false }, note: 'チーム「Arrows」の連携リーグ' },
+      { target: { kind: 'league' as const, id: 'lg_Zeta_1', title: 'lg_Zeta_1' }, name: { name: 'lg_Zeta_1', idOnly: true }, note: 'この端末には保存していません' },
     ];
     await open(<LeaguePicker onPick={onPick} onBrowse={vi.fn()} current="lg_a" saved={saved} />);
-    const section = screen.getByRole('region', { name: '保存・連携中' });
+    const section = screen.getByRole('region', { name: '表示中・保存・連携' });
     const rows = within(section).getAllByRole('button');
-    expect(rows).toHaveLength(2);
+    expect(rows).toHaveLength(3);
+    // 正式名を確認できない対象は ID と分かる形 (正式名に見せない)。
+    expect(rows[2].querySelector('.picker-row-title')?.textContent).toBe('ID lg_Zeta_1');
     expect(rows[0].textContent).toContain('Alpha League');
     expect(rows[0].textContent).toContain('表示中');
     expect(rows[0].getAttribute('aria-current')).toBe('true');
@@ -107,9 +110,9 @@ describe('LeaguePicker: 保存・連携中の入口', () => {
     expect(document.body.textContent).not.toMatch(/いつも|一時/u);
   });
 
-  it('保存・連携中が無ければ、その見出しを出さない', async () => {
+  it('表示中・保存・連携が無ければ、その見出しを出さない', async () => {
     await open(<LeaguePicker onPick={vi.fn()} onBrowse={vi.fn()} />);
-    expect(screen.queryByRole('region', { name: '保存・連携中' })).toBeNull();
+    expect(screen.queryByRole('region', { name: '表示中・保存・連携' })).toBeNull();
   });
 });
 

@@ -2,6 +2,7 @@ import { useId, useState } from 'react';
 import { KNOWN_LEAGUES } from '../../../integrations/n01/leagueRegistry';
 import { describeN01Error } from '../../../integrations/n01/client';
 import type { WatchSettings } from '../../../domain/types';
+import type { WatchName } from '../watchName';
 import { useMatchesApiFactory } from '../environment';
 import { parseCompetitionReference } from '../competition';
 import type { BrowseCategory } from '../browse';
@@ -48,6 +49,8 @@ const BROWSE_NOTES: Record<BrowseCategory, string> = {
 /** 選択画面の先頭に出す、保存中の観戦対象・チームの連携リーグ (その場で選ぶ)。 */
 export interface SavedTarget {
   target: WatchSettings;
+  /** 表示名 (正式名を確認できないときは ID と分かる形で出す)。 */
+  name: WatchName;
   /** どういう入口か (「この端末に保存中」など)。 */
   note: string;
 }
@@ -135,7 +138,7 @@ export function LeaguePicker({
       {saved && saved.length > 0 ? (
         <section className="picker-section" aria-labelledby={`${uid}picker-saved`}>
           <h3 id={`${uid}picker-saved`} className="picker-section-title">
-            保存・連携中
+            表示中・保存・連携
           </h3>
           <ul className="picker-list">
             {saved.map((entry) => {
@@ -144,7 +147,15 @@ export function LeaguePicker({
                 <li key={`${entry.target.kind}:${entry.target.id}`}>
                   <button type="button" className="picker-row" aria-current={shown ? 'true' : undefined} onClick={() => onPick(entry.target, true)}>
                     <span className="picker-row-main">
-                      <span className="picker-row-title">{entry.target.title}</span>
+                      <span className="picker-row-title">
+                        {entry.name.idOnly ? (
+                          <>
+                            <span className="watch-id-mark">ID</span> {entry.name.name}
+                          </>
+                        ) : (
+                          entry.name.name
+                        )}
+                      </span>
                       <span className="picker-row-note">
                         {entry.target.kind === 'league' ? 'リーグ' : '大会'} ・ {entry.note}
                       </span>

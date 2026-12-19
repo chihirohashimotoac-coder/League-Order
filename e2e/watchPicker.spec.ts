@@ -120,9 +120,9 @@ test('選択画面: 直接選ぶ・一覧へ移る・検索するを分け、キ
   const log = await openAtdo(page);
   await change(page).click();
   const dialog = picker(page);
-  await expect(dialog.getByRole('heading', { level: 3 })).toHaveText(['保存・連携中', 'よく使われるリーグ', '一覧から探す', '名前・ID・URL で検索']);
-  await expect(dialog.getByRole('region', { name: '保存・連携中' }).getByRole('button')).toContainText(['ATDO']);
-  await expect(dialog.getByRole('region', { name: '保存・連携中' }).getByRole('button')).toContainText(['表示中']);
+  await expect(dialog.getByRole('heading', { level: 3 })).toHaveText(['表示中・保存・連携', 'よく使われるリーグ', '一覧から探す', '名前・ID・URL で検索']);
+  await expect(dialog.getByRole('region', { name: '表示中・保存・連携' }).getByRole('button')).toContainText(['ATDO']);
+  await expect(dialog.getByRole('region', { name: '表示中・保存・連携' }).getByRole('button')).toContainText(['表示中']);
   await expect(dialog.getByRole('group', { name: 'n01 の一覧から探す' }).locator('.picker-row-title')).toHaveText(['n01オンライン', 'n01トーナメント', 'n01リーグ', '注目選手の試合']);
   // 開いただけでは何も読まない。
   const before = log.length;
@@ -209,7 +209,7 @@ for (const width of [320, 375, 390, 600, 768, 1023, 1024, 1280, 1440]) {
     await expect(change(page)).toBeInViewport();
     await noSidewaysScroll(page, `${width}px watch`);
     await change(page).click();
-    await expect(picker(page).getByRole('region', { name: '保存・連携中' })).toContainText(LONG);
+    await expect(picker(page).getByRole('region', { name: '表示中・保存・連携' })).toContainText(LONG);
     await noSidewaysScroll(page, `${width}px picker`);
   });
 }
@@ -247,4 +247,100 @@ for (const theme of ['sheet', 'stadium', 'clean'] as const) {
     await expect(picker(page)).toBeVisible();
     await expectNoAxeViolations(page, info);
   });
+}
+
+// ── 最終修正 (Codex 3 回目の指摘): 表示名・表示中の区別・狭い幅 ──
+
+test('名前を確認できないリーグ (ID で開いた) は、ID と分かる形で出す (正式名に見せない)', async ({ page }) => {
+  await serveN01Canned(page);
+  await page.goto('/#/watch?l=lg_Zeta_1234');
+  await expect(page.getByTestId('watch-target-name')).toHaveText('ID lg_Zeta_1234');
+  await expect(change(page)).toHaveAccessibleName('見るものを変更 (現在 ID lg_Zeta_1234)');
+});
+
+test('大会の試合一覧が読めなくても、読めた大会文書の名前をヘッダーに出す', async ({ page }) => {
+  await serveN01Canned(page, undefined, (operation, q) => (operation === 'match/list' && q.get('tdid') === 't_Tour_0001' ? { result: -1, error: 'down' } : null));
+  await page.goto('/#/watch?k=t_Tour_0001');
+  await expect(page.getByTestId('watch-target-name')).toHaveText('Autumn Open');
+});
+
+test('大会を続けて切り替えても、前の大会の遅れた応答で名前が変わらない', async ({ page }) => {
+  let release!: () => void;
+  const gate = new Promise<void>((resolve) => (release = resolve));
+  await serveN01Canned(page);
+  await page.route(`${N01_API_BASE_URL}/**`, async (route) => {
+    const url = new URL(route.request().url());
+    if (url.pathname.endsWith('/tournament/get') && url.searchParams.get('tdid') === 't_Slow_0001') {
+      await gate;
+      return route.fulfill({ json: { result: 0, tournament: { tdid: 't_Slow_0001', title: 'Slow Cup', status: 30, entry_list: [] } } });
+    }
+    return route.fallback();
+  });
+  await page.goto('/#/watch?k=t_Slow_0001');
+  await expect(page.getByTestId('watch-target-name')).toHaveText('ID t_Slow_0001');
+  await change(page).click();
+  await picker(page).getByRole('textbox', { name: 'リーグ・大会を検索' }).fill('t_Tour_0001');
+  await page.keyboard.press('Enter');
+  await expect(page.getByTestId('watch-target-name')).toHaveText('Autumn Open');
+  release();
+  await page.waitForTimeout(1000);
+  await expect(page.getByTestId('watch-target-name')).toHaveText('Autumn Open');
+});
+
+test('リンクで開いた対象は「表示中」に出し、保存していないことを示す (保存済み・連携中とは書かない)', async ({ page }) => {
+  await serveN01Canned(page);
+  await page.goto('/#/watch');
+  await page.getByRole('group', { name: 'よく使われるリーグ' }).getByRole('button', { name: 'ATDO' }).click(); // ATDO をこの端末に保存
+  await expect(page.getByTestId('watch-target-name')).toHaveText('ATDO');
+  await page.goto('/#/watch?k=t_Tour_0001');
+  await expect(page.getByTestId('watch-target-name')).toHaveText('Autumn Open');
+  await change(page).click();
+  const section = picker(page).getByRole('region', { name: '表示中・保存・連携' });
+  const shown = section.getByRole('button', { name: /Autumn Open/ });
+  await expect(shown).toHaveAttribute('aria-current', 'true');
+  await expect(shown).toContainText('この端末には保存していません');
+  const kept = section.getByRole('button', { name: /ATDO/ });
+  await expect(kept).toContainText('この端末に保存中');
+  await expect(kept).not.toHaveAttribute('aria-current', 'true');
+});
+
+test('ID で選んだ大会: 保存の行も ID ではなく大会名', async ({ page }) => {
+  await serveN01Canned(page);
+  await page.goto('/#/watch');
+  await page.getByRole('textbox', { name: 'リーグ・大会を検索' }).fill('t_Tour_0001');
+  await page.keyboard.press('Enter');
+  await expect(page.getByTestId('watch-target-name')).toHaveText('Autumn Open');
+  await change(page).click();
+  const row = picker(page).getByRole('region', { name: '表示中・保存・連携' }).getByRole('button', { name: /Autumn Open/ });
+  await expect(row).toContainText('この端末に保存中');
+  await expect(row).not.toContainText('t_Tour_0001');
+});
+
+for (const width of [320, 360]) {
+  for (const long of [false, true]) {
+    test(`${width}px ${long ? '長い名前' : '短い名前'}: ヘッダーは 1 行 (ライブを押し下げない)。名前・変更・シーズンを操作でき、全文は選択画面で読める`, async ({ page }) => {
+      await page.setViewportSize({ width, height: 700 });
+      await serveNight(page);
+      if (long) await page.route(`${N01_API_BASE_URL}/**`, (route) => (route.request().url().includes('/league/list') ? route.fulfill({ json: { result: 0, list: [{ lgid: 'lg_l3hI_3397', title: LONG }] } }) : route.fallback()));
+      await page.goto('/#/watch');
+      if (long) {
+        await page.getByRole('textbox', { name: 'リーグ・大会を検索' }).fill('とても長い');
+        await page.keyboard.press('Enter');
+        await page.getByTestId('league-hits-league').getByRole('button').first().click();
+      } else await page.getByRole('group', { name: 'よく使われるリーグ' }).getByRole('button', { name: 'ATDO' }).click();
+      await expect(page.getByTestId('live-board')).toBeVisible();
+      await page.evaluate(() => window.scrollTo(0, 0));
+      const head = (await page.getByTestId('watch-head').boundingBox())!;
+      expect(head.height, 'ヘッダーの高さ').toBeLessThanOrEqual(66);
+      await noSidewaysScroll(page, `${width}px`);
+      const season = page.getByRole('combobox', { name: 'シーズン' });
+      await expect(season).toBeEnabled();
+      expect((await season.boundingBox())!.width).toBeGreaterThanOrEqual(100);
+      await expect(change(page)).toBeInViewport({ ratio: 1 });
+      await change(page).click();
+      const title = picker(page).getByRole('region', { name: '表示中・保存・連携' }).locator('[aria-current="true"] .picker-row-title');
+      await expect(title).toHaveText(long ? LONG : 'ATDO');
+      expect(await title.evaluate((element) => element.scrollHeight <= element.clientHeight + 1 && element.scrollWidth <= element.clientWidth + 1)).toBe(true);
+    });
+  }
 }
