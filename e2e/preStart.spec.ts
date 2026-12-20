@@ -269,7 +269,7 @@ test('orders: one read per card every 30 s (never per game); none while the page
 test('日程・結果: a card before its first game opens with its planned games; its link opens a planned game directly, survives a reload and back / forward', async ({ page }) => {
   await servePreStart(page);
   await openLive(page);
-  await page.getByRole('tab', { name: '日程・結果' }).click();
+  await page.getByRole('tab', { name: '試合・結果' }).click();
   await page.locator('[data-card-key="0_c004"]').click();
   const detail = page.getByTestId('match-detail');
   await expect(detail.locator('.focus-head')).toContainText('vs');
@@ -299,7 +299,7 @@ test('日程・結果: a card before its first game opens with its planned games
 test('日程・結果: the card in progress — finished, live and planned games; a planned game opens, ライブに戻る returns', async ({ page }) => {
   await servePreStart(page);
   await openLive(page);
-  await page.getByRole('tab', { name: '日程・結果' }).click();
+  await page.getByRole('tab', { name: '試合・結果' }).click();
   await page.getByTestId('match-card').filter({ hasText: 'Arrows' }).filter({ hasText: 'Corks' }).click();
   const detail = page.getByTestId('match-detail');
   await expect(chip(detail, 'S1')).toContainText('LIVE');
@@ -314,7 +314,7 @@ test('日程・結果: a card of next week is read once (no polling) and never w
   await page.clock.install();
   const log = await servePreStart(page);
   await openLive(page);
-  await page.getByRole('tab', { name: '日程・結果' }).click();
+  await page.getByRole('tab', { name: '試合・結果' }).click();
   await page.getByTestId('match-card').filter({ hasText: 'Doubles' }).filter({ hasText: 'Arrows' }).click();
   const detail = page.getByTestId('match-detail');
   await expect(detail.getByTestId('planned-game').locator('.planned-name').first()).toHaveText('青木 一郎');
@@ -329,7 +329,7 @@ test('日程・結果: the card starts while a planned game of it is open — it
   await page.clock.install();
   await servePreStart(page, { c004Started: () => started });
   await openLive(page);
-  await page.getByRole('tab', { name: '日程・結果' }).click();
+  await page.getByRole('tab', { name: '試合・結果' }).click();
   await page.locator('[data-card-key="0_c004"]').click();
   const detail = page.getByTestId('match-detail');
   await expect(detail.getByTestId('planned-game')).toContainText('ガロン');
@@ -433,7 +433,7 @@ for (const width of [320, 360, 375, 390, 414]) {
     await tile(page, 'Bulls').click();
     await expect(page.getByTestId('focus-card').getByTestId('planned-game')).toBeVisible();
     await measureRow(page, page.getByTestId('focus-card'));
-    await page.getByRole('tab', { name: '日程・結果' }).click();
+    await page.getByRole('tab', { name: '試合・結果' }).click();
     await page.getByTestId('match-card').filter({ hasText: 'Arrows' }).filter({ hasText: 'Corks' }).click();
     await expect(chip(page.getByTestId('match-detail'), 'S1')).toContainText('LIVE');
     await measureRow(page, page.getByTestId('match-detail'));

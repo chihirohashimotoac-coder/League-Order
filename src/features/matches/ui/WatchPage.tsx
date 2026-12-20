@@ -23,6 +23,8 @@ import { RankingFooter, RankingSearch, matchesQuery, rankThenSearch } from './ra
 import { ColumnLabel, SORTS, allColumns, defaultColumns, knownSort, sortAscending, sortLabel as labelOfSort, sortValue } from './statsColumns';
 import type { SortId } from './statsColumns';
 import { LeaguePicker } from './LeaguePicker';
+import type { SavedTarget } from './LeaguePicker';
+import { watchName, watchNameText, type WatchName } from '../watchName';
 import { LiveTab } from './LiveTab';
 import type { PlayerRef } from './LiveTab';
 import { ResultsTab } from './ResultsTab';
@@ -41,7 +43,7 @@ import { browseLabel } from '../browse';
 
 /**
  * 観戦 (WATCH): one page for any n01 league, with or without a team. Four tabs —
- * ライブ / 日程・結果 / 順位 / スタッツ — over one season's data, read once per visit.
+ * ライブ / 試合・結果 / 順位 / スタッツ — over one season's data, read once per visit.
  * Registered teams (登録チーム) are highlighted, sorted first and one chip away.
  *
  * What is open — a card, a game — is also in the address (`watchLink`): a copied link opens the
@@ -57,9 +59,12 @@ export function lastWatchTab(): WatchTab {
   return rememberedTab;
 }
 
+/** 観戦対象の選択画面を中央のダイアログにする幅 (これ未満は全画面)。 */
+const PICKER_DIALOG_QUERY = '(min-width: 1024px)';
+
 const TABS: [WatchTab, string][] = [
   ['live', 'ライブ'],
-  ['results', '日程・結果'],
+  ['results', '試合・結果'],
   ['standings', '順位'],
   ['stats', 'スタッツ'],
 ];
@@ -94,6 +99,12 @@ export default function WatchPage({ initialTab, onNavigate }: { initialTab: Watc
     return { kind: 'tournament', id: linkedId, title: hubTitle?.id === linkedId ? hubTitle.title : '大会' };
   }, [linkedId, link?.league, stored, hubTitle]);
   const league = target?.kind === 'league' ? target : null;
+  // 表示名: ID が一致する正式名 (大会文書・保存・チーム連携・よく使われるリーグ) だけを使い、なければ ID と分かる形 (U-06)。
+  // 新しい取得はしない。保存は変えない。
+  const teamLeagues = store.teams.flatMap((team) => (team.n01 ? [{ leagueId: team.n01.leagueId, leagueTitle: team.n01.leagueTitle }] : []));
+  const nameOf = (entry: WatchSettings): WatchName => watchName(entry, { hub: hubTitle, saved: store.settings.watch, teamLeagues });
+  const shownName = target ? nameOf(target) : null;
+  const shownText = shownName ? watchNameText(shownName) : '';
   const [refresh, setRefresh] = useState(0);
   const api = useMemo(() => factory(), [factory, refresh]);
   const seasons = useSeasons(league ? api : null, league?.id ?? null);
@@ -138,6 +149,25 @@ export default function WatchPage({ initialTab, onNavigate }: { initialTab: Watc
     if (link?.card) setTabState('results');
   }, [link?.card]);
   const [picking, setPicking] = useState(false);
+  const wideDialog = useMediaQuery(PICKER_DIALOG_QUERY);
+  const changeButton = useRef<HTMLButtonElement>(null);
+  // 選んだ対象が別の形 (リーグ ↔ 大会) だと「変更」は作り直され、シートが戻す先がなくなる: そのときは新しい「変更」へ。
+  const wasPicking = useRef(false);
+  useEffect(() => {
+    if (wasPicking.current && !picking && (document.activeElement === document.body || document.activeElement === null)) {
+      // 「変更」がない画面 (一覧・注目選手) へ移ったときは、移った先の「戻る」へ。
+      const back = [...document.querySelectorAll<HTMLElement>('.watch .browse-back')].find((element) => element.offsetParent !== null);
+      (changeButton.current ?? back)?.focus({ preventScroll: true });
+    }
+    wasPicking.current = picking;
+  }, [picking]);
+  // ブラウザの戻る・進むで画面が変わったら閉じる (一覧などの上に残さない)。アドレスの置き換え (ライブの追従) では閉じない。
+  useEffect(() => {
+    if (!picking) return;
+    const close = (): void => setPicking(false);
+    window.addEventListener('popstate', close);
+    return () => window.removeEventListener('popstate', close);
+  }, [picking]);
   // 「いま n01 で進行中」: also in the address while a game opened from it is shown (`now`).
   const [now, setNow] = useState(link?.now === '1');
   useEffect(() => {
@@ -152,7 +182,7 @@ export default function WatchPage({ initialTab, onNavigate }: { initialTab: Watc
   const [fromBrowse, setFromBrowse] = useState<{ category: BrowseCategory; id: string; depth: number } | null>(null);
   const [team, setTeam] = useState<string | null>(null);
   const [statsView, setStatsView] = useState<StatsView>(STATS_VIEW);
-  // 一覧・検索から選んだ大会 (リーグ配下の大会を含む): 対戦表を表示できれば「試合」タブ (対戦表) で開く。
+  // 一覧・検索から選んだ大会 (リーグ配下の大会を含む): 対戦表を表示できれば「試合・結果」タブ (対戦表) で開く。
   // リンクから開いたとき・通常のリーグ・利用者がタブを選んだあとは、これまでどおり。
   const [drawRequest] = useState(takeRequestedWatchDraw);
   const wantDraw = useRef<string | null>(drawRequest);
@@ -305,7 +335,7 @@ export default function WatchPage({ initialTab, onNavigate }: { initialTab: Watc
       factory={factory}
       onBack={closeGame}
       onShown={(mid) => replaceWatchLink({ ...base, mid })}
-      backLabel={target ? `${target.title} に戻る` : '観戦に戻る'}
+      backLabel={target ? `${shownText} に戻る` : '観戦に戻る'}
       shareUrl={(mid) => watchLinkUrl({ ...base, mid })}
       extra={bracket}
     />
@@ -335,11 +365,25 @@ export default function WatchPage({ initialTab, onNavigate }: { initialTab: Watc
         }}
       />
     ) : null;
+  // 表示中・この端末に保存中・チームの連携リーグを区別して並べる (リンクで開いただけの対象を保存済みと書かない)。保存の仕様は変えない。
+  const savedWatch = store.settings.watch ?? null;
+  const saved: SavedTarget[] = [];
+  for (const entry of [target, savedWatch, fallback]) {
+    if (!entry || saved.some((held) => held.target.kind === entry.kind && held.target.id === entry.id)) continue;
+    const isSaved = savedWatch?.kind === entry.kind && savedWatch.id === entry.id;
+    const isLinked = fallback?.kind === entry.kind && fallback.id === entry.id;
+    const notes = [isSaved ? 'この端末に保存中' : null, isLinked ? `チーム「${store.activeTeam?.name ?? ''}」の連携リーグ` : null].filter((note): note is string => note !== null);
+    const name = nameOf(entry);
+    // 選んだら保存される: 仮の名前 (「大会」) ではなく、確認できた正式名か ID を渡す。
+    saved.push({ target: { ...entry, title: name.name }, name, note: notes.length ? notes.join(' ・ ') : 'この端末には保存していません' });
+  }
+  // A phone or tablet: the whole screen; a large screen: a dialog in the middle (U-07・U-14).
   const pickerSheet = picking ? (
-    <Sheet title="見るリーグ・大会" onClose={() => setPicking(false)}>
+    <Sheet title="観戦するリーグ・大会を選ぶ" onClose={() => setPicking(false)} variant={wideDialog ? 'modal' : 'sheet'} className="watch-picker">
       <LeaguePicker
         onPick={pick}
         current={target?.id}
+        saved={saved}
         onMatch={(mid) => {
           setPicking(false);
           openGame(mid);
@@ -365,7 +409,7 @@ export default function WatchPage({ initialTab, onNavigate }: { initialTab: Watc
         ) : null}
         <div className="watch-keep" hidden={pageOpen}>
           <WatchShown shown={!pageOpen}>
-            <FollowedView factory={factory} backLabel={target ? `${target.title} に戻る` : '戻る'} onBack={() => closeWatchLink(null)} onGame={openFollowedGame} />
+            <FollowedView factory={factory} backLabel={target ? `${shownText} に戻る` : '戻る'} onBack={() => closeWatchLink(null)} onGame={openFollowedGame} />
           </WatchShown>
         </div>
       </div>
@@ -391,7 +435,7 @@ export default function WatchPage({ initialTab, onNavigate }: { initialTab: Watc
               category={browse}
               factory={factory}
               current={target?.id ?? null}
-              backLabel={target ? `${target.title} に戻る` : '戻る'}
+              backLabel={target ? `${shownText} に戻る` : '戻る'}
               onBack={() => closeWatchLink(null)}
               onCategory={(next) => replaceWatchLink({ browse: next })}
               onTournament={(item) => pickFromBrowse({ kind: 'tournament', id: item.tdid, title: item.title || item.tdid }, 'tournament')}
@@ -424,7 +468,7 @@ export default function WatchPage({ initialTab, onNavigate }: { initialTab: Watc
               setNow(false);
             }}
           >
-            <Icon name="chevronLeft" size={16} /> {target.title} に戻る
+            <Icon name="chevronLeft" size={16} /> {shownText} に戻る
           </button>
         ) : null}
         {now ? (
@@ -449,15 +493,37 @@ export default function WatchPage({ initialTab, onNavigate }: { initialTab: Watc
   };
   const seasonTitles = seasons.kind === 'ready' ? shortTitles(seasons.value.map((entry) => entry.title)) : null;
   const chosenSeason = seasons.kind === 'ready' ? (seasons.value.find((entry) => entry.tournamentId === tdid) ?? null) : null;
+  const changeLabel = `見るものを変更 (現在 ${shownText})`;
+  // What is watched, in words, and the control that changes it — apart from the season (U-06).
   const bar = (
-    <div className={`watch-bar${league ? ' has-season' : ''}`}>
-      <button type="button" className="btn small watch-target" onClick={() => setPicking(true)} aria-label={`見るものを変更 (現在 ${target.title})`}>
-        <span className="watch-target-name">{target.title}</span> <Icon name="chevronDown" size={14} />
-      </button>
+    <div className="watch-head" data-testid="watch-head">
+      <div className="watch-current">
+        <div className="watch-current-text">
+          <span className="watch-kind">{league ? 'リーグ' : '大会'}</span>
+          <h2 className="watch-target-name" data-testid="watch-target-name" title={shownText}>
+            {shownName?.idOnly ? (
+              <>
+                <span className="watch-id-mark">ID</span> {shownName.name}
+              </>
+            ) : (
+              shownName?.name
+            )}
+          </h2>
+        </div>
+        <button type="button" className="btn small watch-change" ref={changeButton} onClick={() => setPicking(true)} aria-label={changeLabel}>
+          変更
+        </button>
+        <button type="button" className="btn small icon watch-refresh" onClick={() => setRefresh((n) => n + 1)} aria-label="最新の情報を取得">
+          <Icon name="refresh" size={16} />
+        </button>
+      </div>
       {league ? (
         // The closed selector shows a short name (the part that tells the seasons apart); the
         // list it opens keeps every full title.
         <label className="season-pick">
+          <span className="season-pick-caption" aria-hidden="true">
+            シーズン
+          </span>
           <span className="season-pick-label" aria-hidden="true" data-testid="season-label">
             {chosenSeason ? `${seasonTitles?.get(chosenSeason.title) ?? chosenSeason.title}${noteOf(chosenSeason)}` : seasons.kind === 'error' ? '取得エラー' : seasons.kind === 'ready' ? (tdid ?? '—') : '読み込み中…'}
           </span>
@@ -479,9 +545,6 @@ export default function WatchPage({ initialTab, onNavigate }: { initialTab: Watc
           </select>
         </label>
       ) : null}
-      <button type="button" className="btn small icon watch-refresh" onClick={() => setRefresh((n) => n + 1)} aria-label="最新の情報を取得">
-        <Icon name="refresh" size={16} />
-      </button>
     </div>
   );
   const tabs = (
@@ -497,7 +560,7 @@ export default function WatchPage({ initialTab, onNavigate }: { initialTab: Watc
           tabIndex={tab === key ? 0 : -1}
           onClick={() => setTab(key)}
         >
-          {key === 'results' && (!league || bracketEvent) ? '試合' : label}
+          {label}
         </button>
       ))}
     </div>

@@ -145,7 +145,7 @@ export function HomePage({
 
   const watchRows: { testId: string; page: Page; icon: IconName; title: string; meta: string }[] = [
     { testId: 'home-live', page: 'live', icon: 'target', title: 'ライブ', meta: team?.n01 ? `${team.n01.leagueTitle} の試合` : 'n01 の試合を観戦' },
-    { testId: 'home-results', page: 'matches', icon: 'trophy', title: '日程・結果', meta: '結果・順位・スタッツ' },
+    { testId: 'home-results', page: 'matches', icon: 'trophy', title: '試合・結果', meta: '結果・順位・スタッツ' },
     { testId: 'home-analytics', page: 'analytics', icon: 'chart', title: '分析', meta: '選手・チームの成績' },
   ];
 

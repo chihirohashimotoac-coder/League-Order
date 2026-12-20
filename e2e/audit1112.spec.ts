@@ -69,7 +69,7 @@ test('観戦 tabs: arrow keys move between tabs, Tab leaves the list for the pan
   const live = page.getByRole('tab', { name: 'ライブ' });
   await live.focus();
   await page.keyboard.press('ArrowRight');
-  const results = page.getByRole('tab', { name: '日程・結果' });
+  const results = page.getByRole('tab', { name: '試合・結果' });
   await expect(results).toBeFocused();
   await expect(results).toHaveAttribute('aria-selected', 'true');
   await expect(page.getByTestId('results-tab')).toBeVisible();
@@ -83,7 +83,7 @@ test('観戦 tabs: arrow keys move between tabs, Tab leaves the list for the pan
 
 test('a card link opens the same card after a reload; back returns to the list and the card', async ({ page }) => {
   await openNight(page);
-  await page.getByRole('tab', { name: '日程・結果' }).click();
+  await page.getByRole('tab', { name: '試合・結果' }).click();
   await page.getByRole('radio', { name: 'すべて' }).click();
   const card = page.getByTestId('match-card').first();
   const key = await card.getAttribute('data-card-key');
@@ -112,7 +112,7 @@ test('a card link opens the same card after a reload; back returns to the list a
 
 test('a link to a card that does not exist says so and leads to the list', async ({ page }) => {
   await openNight(page);
-  await page.getByRole('tab', { name: '日程・結果' }).click();
+  await page.getByRole('tab', { name: '試合・結果' }).click();
   await page.getByRole('radio', { name: 'すべて' }).click();
   await page.getByTestId('match-card').first().click();
   // The same season, a card id that is not in it.
