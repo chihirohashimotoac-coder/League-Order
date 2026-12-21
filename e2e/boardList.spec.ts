@@ -231,6 +231,7 @@ test('scrolled past the list: one line keeps the chosen card; it opens the whole
   await expect(panel).toHaveCount(0);
   await expect(page.getByTestId('focus-card')).toHaveAttribute('aria-label', 'Corks 対 Doubles');
   await expect(sw).toContainText('Corks');
+  await settled(page);
   // What is on screen stays where it was (the folded list may have changed its height off screen, and the page is moved back by it); the focus returns to the button.
   expect(Math.abs((await cardAt()) - seenAt)).toBeLessThanOrEqual(1);
   await expect(sw).toBeFocused();
@@ -265,6 +266,8 @@ test('a pick from the line leaves an opened list as it is (it is off screen); th
   await tapPanelRow(page, 1);
   await expect(page.getByTestId('board-panel')).toHaveCount(0);
   await expect(tiles(page)).toHaveCount(8);
+  // The card picked is read for a moment (the page is a frame or two shorter, and the browser cuts the scroll short): wait for its full height.
+  await settled(page);
   expect(await page.evaluate(() => window.scrollY)).toBe(scrollBefore);
   expect(await focusTop()).toBe(topBefore);
   // Open, scrolled back to the list and down again: the panel is closed.
@@ -371,6 +374,7 @@ test('a pick from the line swaps the rows of a folded list: the page moves back 
   await tapPanelRow(page, index);
   await expect(page.getByTestId('board-panel')).toHaveCount(0);
   await expect(tiles(page).first()).toContainText('開始前');
+  await settled(page);
   // The folded list now shows a card not started instead of the live one: a different height — and the page did not move.
   expect(await rowHeight()).not.toBe(live);
   expect(Math.abs((await top()) - before)).toBeLessThanOrEqual(1);
