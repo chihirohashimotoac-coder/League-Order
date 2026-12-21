@@ -7082,6 +7082,13 @@ select:not([multiple]) {
   min-width: 0;
 }
 
+/* On the line the tag sits beside its card (the tile's tag is drawn in the tile's corner). */
+.board-switch .pane-tag {
+  position: static;
+  flex: none;
+  border-radius: 6px;
+}
+
 .board-switch .t {
   min-width: 0;
   overflow: hidden;

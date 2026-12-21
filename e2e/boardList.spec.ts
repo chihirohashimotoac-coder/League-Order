@@ -192,9 +192,11 @@ test('scrolled past the list: one line keeps the chosen card; it opens the whole
   // The line did not take room: the card is where it was in the document.
   expect(await focusTop()).toBe(restingAt);
 
+  const scrollClosed = await page.evaluate(() => window.scrollY);
   await sw.click();
   const panel = page.getByTestId('board-panel');
   await expect(sw).toHaveAttribute('aria-expanded', 'true');
+  expect(await page.evaluate(() => window.scrollY)).toBe(scrollClosed);
   await expect(panel.getByTestId('panel-tile')).toHaveCount(8);
   const scrollBefore = await page.evaluate(() => window.scrollY);
   // A finger, not a script: tapped where the row is. (locator.click() scrolls the page to look for a
@@ -225,6 +227,34 @@ test('scrolled past the list: one line keeps the chosen card; it opens the whole
   await expect(dock).toHaveAttribute('data-docked', 'false');
   expect(await focusTop()).toBe(restingAt);
   await noSidewaysScroll(page);
+});
+
+test('a pick from the line leaves an opened list as it is (it is off screen); the panel does not wait open for the next scroll', async ({ page }) => {
+  await open(page, MANY);
+  await page.getByTestId('board-more').click();
+  await expect(tiles(page)).toHaveCount(8);
+  const focusTop = (): Promise<number> => page.getByTestId('focus-card').evaluate((el) => Math.round(el.getBoundingClientRect().top + window.scrollY));
+  await page.evaluate(() => window.scrollTo(0, 1100));
+  await switchReady(page);
+  const topBefore = await focusTop();
+  const scrollBefore = await page.evaluate(() => window.scrollY);
+  await page.getByTestId('board-switch').click();
+  const row = page.getByTestId('panel-tile').nth(2);
+  await expect.poll(() => row.evaluate((el) => { const b = el.getBoundingClientRect(); return !!document.elementFromPoint(b.left + b.width / 2, b.top + b.height / 2)?.closest('[data-testid="panel-tile"]'); })).toBe(true);
+  const at = (await row.boundingBox())!;
+  await page.mouse.click(at.x + at.width / 2, at.y + at.height / 2);
+  await expect(page.getByTestId('board-panel')).toHaveCount(0);
+  await expect(tiles(page)).toHaveCount(8);
+  expect(await page.evaluate(() => window.scrollY)).toBe(scrollBefore);
+  expect(await focusTop()).toBe(topBefore);
+  // Open, scrolled back to the list and down again: the panel is closed.
+  await page.getByTestId('board-switch').click();
+  await expect(page.getByTestId('board-panel')).toBeVisible();
+  await page.evaluate(() => window.scrollTo(0, 0));
+  await expect(page.getByTestId('board-dock')).toHaveAttribute('data-docked', 'false');
+  await page.evaluate(() => window.scrollTo(0, 1100));
+  await switchReady(page);
+  await expect(page.getByTestId('board-panel')).toHaveCount(0);
 });
 
 test('no sideways scroll, folded or open, at every width — and the points left stay above the bottom bar on a tall phone', async ({ page }, info) => {
@@ -272,6 +302,9 @@ test.describe('PC', () => {
     const sw = page.getByTestId('board-switch');
     await switchReady(page);
     await expect(sw.locator('.pane-tag')).toHaveText(['左', '右']);
+    // Two tags, two places: neither covers the other.
+    const [left, right] = await sw.locator('.pane-tag').evaluateAll((tags) => tags.map((tag) => { const b = tag.getBoundingClientRect(); return { l: b.left, r: b.right }; }));
+    expect(left!.r).toBeLessThanOrEqual(right!.l);
     await sw.click();
     await expect(page.getByTestId('panel-tile')).toHaveCount(4);
     await expect(page.locator('[data-testid="panel-tile"][data-pane="left"]')).toHaveCount(1);

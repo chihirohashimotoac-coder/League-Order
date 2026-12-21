@@ -272,6 +272,10 @@ export function LiveTab({
   const switchRef = useRef<HTMLButtonElement | null>(null);
   const panelId = useId();
   const switchOpen = switching && docked;
+  // The line goes away with the scroll: the panel must not wait closed-but-set for the next time.
+  useEffect(() => {
+    if (!docked) setSwitching(false);
+  }, [docked]);
   useEffect(() => {
     if (!switchOpen) return;
     const onKey = (event: KeyboardEvent): void => {
@@ -289,10 +293,11 @@ export function LiveTab({
       document.removeEventListener('pointerdown', onPointer);
     };
   }, [switchOpen]);
-  // A pick shows the card under the list: the list folds again, so the game is not pushed down.
+  // A pick in the list shows the card under it: the list folds again, so the game is not pushed down.
+  // A pick from the line leaves the list as it is: it is off screen, and folding it would move the page.
   const choose = (tmid: string, fromPanel = false): void => {
     pick(tmid);
-    setExpanded(false);
+    if (!fromPanel) setExpanded(false);
     setSwitching(false);
     if (fromPanel) switchRef.current?.focus();
   };
@@ -372,7 +377,7 @@ export function LiveTab({
       {many && !column ? (
         <div ref={dockRef} className="board-dock" data-docked={docked} data-testid="board-dock">
           <div className="board-now">
-            <button ref={switchRef} type="button" className="board-switch" aria-expanded={switchOpen} aria-controls={panelId} onClick={() => setSwitching(!switching)} data-testid="board-switch">
+            <button ref={switchRef} type="button" className="board-switch" aria-expanded={switchOpen} aria-controls={switchOpen ? panelId : undefined} onClick={() => setSwitching(!switching)} data-testid="board-switch">
               {dockCards.map(({ card, pane }) => (
                 <span key={card.tmid} className="now">
                   {pane ? <span className="pane-tag">{pane === 'left' ? '左' : '右'}</span> : null}
