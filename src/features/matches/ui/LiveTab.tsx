@@ -1,5 +1,6 @@
-import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { Icon } from '../../../components/icons';
+import { useMediaQuery } from '../../../components/useMediaQuery';
 import type { MatchesApi } from '../api';
 import type { GameRow, LiveState, SeasonDocument } from '../parse';
 import { gameRowOfLive, parseLeagueTmid, slotOf, slotsFor } from '../parse';
@@ -7,6 +8,7 @@ import type { MatchCard } from '../cards';
 import { cardFlip, gameWinner, slotKindLabel } from '../cards';
 import { PLAN_TEXT, isFixtureToday, leagueCardTmid, planCard } from '../plannedOrders';
 import { competitionOf, isFollowedMember } from '../followedNow';
+import { collapse, listOrder, pickOrder } from '../boardList';
 import type { PlayerRef as SavedPlayerRef } from '../../../domain/types';
 import type { LiveStatus } from '../livePoller';
 import { LivePoller, medianMs } from '../livePoller';
@@ -36,9 +38,12 @@ import type { OverviewRow } from './PlannedParts';
 
 /**
  * LIVE (ライブ). The first screen answers, without scrolling: which cards are on and their score
- * (the tiles stay at the top while the page scrolls, so another team's card is one tap away),
- * the chosen card's games as a row of tabs — won, in progress, to come — and, right under it,
- * the game in progress: which leg is on, the score left and who throws next.
+ * (a short list, the card in progress first; with many cards the rest are one 「ほか N カード」
+ * away and the chosen card always stays on the list), the chosen card's games as a row of tabs —
+ * won, in progress, to come — and, right under it, the game in progress: which leg is on, the
+ * score left and who throws next. Scrolled past the list, one line keeps the chosen card in sight;
+ * its button opens the whole list over the page, so another team's card is one tap away (the
+ * page itself does not move).
  *
  * A tap on an earlier game shows that game in the same place (its legs, its score sheets), with
  * one line that keeps the live game in sight and returns to it. Everything else — the estimate,
@@ -52,7 +57,7 @@ import type { OverviewRow } from './PlannedParts';
  *
  * On a large screen (1200 px and up) two cards can be shown side by side (「2 カードを並べる」):
  * the chosen card on the left, another on the right. A tap on a tile not shown puts it in the
- * pane shown longer, so the card just picked stays; the tiles say which pane holds them.
+ * pane shown longer, so the card just picked stays; the rows say which pane holds them.
  */
 
 /** Width from which two cards fit side by side (each pane keeps the phone layout of the sheet). */
@@ -194,46 +199,15 @@ export function LiveTab({
   const followed = useFollowed();
   // Followed players on today's cards: the game they are in (in progress first), one line each.
   const spots = useMemo(() => followedSpots(cards, followed.names, followed.refs), [cards, followed.names, followed.refs]);
-  const sorted = useMemo(
-    () =>
-      [...cards].sort(
-        (x, y) =>
-          Number(y.teams.some((t) => registered.includes(t.id))) - Number(x.teams.some((t) => registered.includes(t.id))) ||
-          Number(spots.some((spot) => spot.card === y)) - Number(spots.some((spot) => spot.card === x)) ||
-          Number(!!y.current) - Number(!!x.current) ||
-          x.divisionIndex - y.divisionIndex,
-      ),
-    [cards, registered, spots],
-  );
+  const followedCards = useMemo(() => new Set(spots.map((spot) => spot.card.tmid)), [spots]);
+  // The list: a card in progress first; within one state the registered team, a followed player, the division.
+  const sorted = useMemo(() => listOrder(cards, registered, followedCards), [cards, registered, followedCards]);
+  // The card shown first (and the second pane's) is picked in the order the board had before the
+  // list was grouped by state: listing the cards another way must not change which one is shown.
+  const picks = useMemo(() => pickOrder(cards, registered, followedCards), [cards, registered, followedCards]);
   const [chosen, setChosen] = useState<string | null>(null);
-  // The tiles stay under the header while the page scrolls (two or more cards); once they are
-  // stuck there they shrink to two lines, so they do not take the room of the game below.
-  const sentinel = useRef<HTMLDivElement | null>(null);
-  const [stuck, setStuck] = useState(false);
   const many = sorted.length > 1;
-  useEffect(() => {
-    const node = sentinel.current;
-    if (!node || !many || typeof IntersectionObserver === 'undefined') return;
-    const observer = new IntersectionObserver(([entry]) => setStuck(!entry.isIntersecting && entry.boundingClientRect.top < 120), { rootMargin: '-72px 0px 0px 0px' });
-    observer.observe(node);
-    return () => observer.disconnect();
-  }, [many]);
-  // Shrinking the tiles must not move the page: the room they give up is kept as a margin, so
-  // nothing below shifts (browsers without scroll anchoring — iOS Safari — would jump otherwise).
-  const boardRef = useRef<HTMLUListElement | null>(null);
-  const fullHeight = useRef(0);
-  const compact = stuck && many;
-  useLayoutEffect(() => {
-    const node = boardRef.current;
-    if (!node) return;
-    if (!compact) {
-      node.style.marginBottom = '';
-      fullHeight.current = node.getBoundingClientRect().height;
-      return;
-    }
-    node.style.marginBottom = `${Math.max(0, fullHeight.current - node.getBoundingClientRect().height)}px`;
-  }, [compact, sorted.length]);
-  const focus = sorted.find((card) => card.tmid === chosen) ?? sorted.find((card) => card.current) ?? sorted[0] ?? null;
+  const focus = picks.find((card) => card.tmid === chosen) ?? picks.find((card) => card.current) ?? picks[0] ?? null;
 
   // Two cards side by side (large screens): the right pane's card, and which pane a new pick replaces.
   const wide = useWideScreen();
@@ -241,7 +215,7 @@ export function LiveTab({
   const pair = pairWanted && wide && many;
   const [second, setSecond] = useState<string | null>(null);
   const [lastSet, setLastSet] = useState<'left' | 'right'>('left');
-  const right = pair && focus ? (sorted.find((card) => card.tmid === second && card.tmid !== focus.tmid) ?? sorted.find((card) => card.tmid !== focus.tmid && card.current) ?? sorted.find((card) => card.tmid !== focus.tmid) ?? null) : null;
+  const right = pair && focus ? (picks.find((card) => card.tmid === second && card.tmid !== focus.tmid) ?? picks.find((card) => card.tmid !== focus.tmid && card.current) ?? picks.find((card) => card.tmid !== focus.tmid) ?? null) : null;
   const paneOf = (tmid: string): 'left' | 'right' | null => (focus?.tmid === tmid ? 'left' : right?.tmid === tmid ? 'right' : null);
   const pick = (tmid: string): void => {
     if (!pair) {
@@ -264,6 +238,108 @@ export function LiveTab({
     rememberedPair = !pairWanted;
     setPairWanted(!pairWanted);
   };
+
+  // The list: collapsed, it shows the first rows (and the cards on show); 「ほか N カード」 opens the
+  // rest. In a column of its own (1500 px and up) it scrolls by itself and is never collapsed.
+  // Whether it is open is the viewer's: a refresh of the board never changes it.
+  // Rows of a collapsed list: the scoreboard's points left stay on the first screen. A phone, and a
+  // screen under 800 px high, has room for one row and the button (a Pixel 5, a 1280 × 720 PC); from
+  // 800 px high two rows, from 900 px three (measured: each row beyond the first costs 69 px, the
+  // old row of tiles was 119 px); side by side the rows are a grid: six (two lines of it), three on a screen under 800 px high.
+  const roomy = useMediaQuery('(min-width: 600px) and (min-height: 800px)');
+  const tall = useMediaQuery('(min-width: 600px) and (min-height: 900px)');
+  const column = useMediaQuery('(min-width: 1500px)') && !pair;
+  const limit = pair ? (roomy ? 6 : 3) : tall ? 3 : roomy ? 2 : 1;
+  const [expanded, setExpanded] = useState(false);
+  const folded = collapse(sorted, limit, [focus?.tmid ?? null, right?.tmid ?? null]);
+  const foldable = !column && folded.hidden > 0;
+  const rows = foldable && !expanded ? folded.shown : sorted;
+  const listId = useId();
+  // Scrolled past the list: one line (zero height, so nothing moves) keeps the chosen card in
+  // sight, and a button on it opens the whole list over the page.
+  const listRef = useRef<HTMLUListElement | null>(null);
+  const dockRef = useRef<HTMLDivElement | null>(null);
+  const moreRef = useRef<HTMLButtonElement | null>(null);
+  const [docked, setDocked] = useState(false);
+  useEffect(() => {
+    const node = listRef.current;
+    if (!node || !many || column || typeof IntersectionObserver === 'undefined') return;
+    const observer = new IntersectionObserver(
+      ([entry]) => {
+        const next = !entry.isIntersecting && entry.boundingClientRect.bottom < 120;
+        // The line goes away with this scroll: a focus inside it goes back to the chosen row (not hidden with the line).
+        if (!next && dockRef.current?.contains(document.activeElement)) {
+          // The chosen row if it is on screen, else a row that is, else the button under the list.
+          const onScreen = (el: HTMLElement): boolean => el.getBoundingClientRect().bottom > 72 && el.getBoundingClientRect().top < window.innerHeight;
+          const rows = [...node.querySelectorAll<HTMLElement>('.board-tile')];
+          const target = rows.find((row) => row.getAttribute('aria-pressed') === 'true' && onScreen(row)) ?? rows.find(onScreen) ?? moreRef.current;
+          target?.focus({ preventScroll: true });
+        }
+        setDocked(next);
+      },
+      { rootMargin: '-72px 0px 0px 0px' },
+    );
+    observer.observe(node);
+    return () => {
+      observer.disconnect();
+      setDocked(false);
+    };
+  }, [many, column]);
+  const [switching, setSwitching] = useState(false);
+  const switchRef = useRef<HTMLButtonElement | null>(null);
+  const panelId = useId();
+  const switchOpen = switching && docked;
+  // The line goes away with the scroll: the panel must not wait closed-but-set for the next time.
+  useEffect(() => {
+    if (!docked) setSwitching(false);
+  }, [docked]);
+  useEffect(() => {
+    if (!switchOpen) return;
+    const onKey = (event: KeyboardEvent): void => {
+      if (event.key !== 'Escape') return;
+      setSwitching(false);
+      switchRef.current?.focus();
+    };
+    const onOutside = (event: Event): void => {
+      if (!dockRef.current?.contains(event.target as Node)) setSwitching(false);
+    };
+    // A tap outside, or the Tab key taking the focus out of the line: the panel closes (it is not a dialog).
+    document.addEventListener('keydown', onKey);
+    document.addEventListener('pointerdown', onOutside);
+    document.addEventListener('focusin', onOutside);
+    return () => {
+      document.removeEventListener('keydown', onKey);
+      document.removeEventListener('pointerdown', onOutside);
+      document.removeEventListener('focusin', onOutside);
+    };
+  }, [switchOpen]);
+  // A pick in the list shows the card under it: the list folds again, so the game is not pushed down.
+  // A pick from the line leaves the list as it is: it is off screen, and folding it would move the page.
+  const keep = useRef<{ height: number; scrollY: number } | null>(null);
+  const choose = (tmid: string, fromPanel = false): void => {
+    // From the line the list is off screen and may change height (its rows are swapped): the page is moved back by as much.
+    if (fromPanel && listRef.current) keep.current = { height: listRef.current.getBoundingClientRect().height, scrollY: window.scrollY };
+    pick(tmid);
+    if (!fromPanel) setExpanded(false);
+    setSwitching(false);
+    if (fromPanel) switchRef.current?.focus();
+  };
+  useLayoutEffect(() => {
+    const before = keep.current;
+    keep.current = null;
+    const node = listRef.current;
+    const change = before && node ? node.getBoundingClientRect().height - before.height : 0;
+    if (before && Math.abs(change) >= 0.5) window.scrollTo(0, before.scrollY + change);
+  });
+  // Opened with the keyboard, the new rows come before the button: the focus goes to the first row
+  // that was not on the folded list (the rows kept for the cards on show may stand anywhere in it).
+  const foldedRows = useRef<Set<string> | null>(null);
+  useEffect(() => {
+    const before = foldedRows.current;
+    foldedRows.current = null;
+    if (before && expanded) listRef.current?.querySelectorAll<HTMLElement>('.board-tile')[sorted.findIndex((card) => !before.has(card.tmid))]?.focus();
+  }, [expanded, sorted]);
+  const dockCards = [focus, right].flatMap((card) => (card ? [{ card, pane: pair ? paneOf(card.tmid) : null }] : []));
 
   if (board.games === null) {
     return board.error ? (
@@ -325,51 +401,49 @@ export function LiveTab({
           <p className="muted small-text">選手名で照合しています (同姓同名は区別できません)。</p>
         </section>
       ) : null}
-      <div ref={sentinel} className="board-sentinel" aria-hidden="true" />
-      <ul ref={boardRef} className={`board${compact ? ' is-stuck' : ''}`} aria-label="本日の対戦">
-        {sorted.map((card) => {
-          const game = card.current;
-          const legs = game ? ([game.sides[0].legsWon ?? 0, game.sides[1].legsWon ?? 0] as const) : null;
-          const flip = game ? cardFlip(game.sides, card.teams) : false;
-          const people = game && flip !== null && game.sides.every((side) => side.members.length > 0 && side.members.length <= 2) ? (flip ? [game.sides[1], game.sides[0]] : [...game.sides]).map((side) => side.members.map((m) => m.name).join('/')) : null;
-          return (
-            <li key={card.tmid}>
-              <button
-                type="button"
-                className={`board-tile${game ? ' is-live' : ''}${card.pending ? ' is-pending' : ''}`}
-                aria-pressed={paneOf(card.tmid) !== null}
-                onClick={() => pick(card.tmid)}
-                data-testid="board-tile"
-                data-pane={pair ? (paneOf(card.tmid) ?? undefined) : undefined}
-              >
-                {pair && paneOf(card.tmid) ? (
-                  <span className="pane-tag" aria-label={paneOf(card.tmid) === 'left' ? '左に表示中' : '右に表示中'}>
-                    {paneOf(card.tmid) === 'left' ? '左' : '右'}
-                  </span>
-                ) : null}
-                <span className={`t${registered.includes(card.teams[0].id) ? ' own' : ''}`}>{card.teams[0].name}</span>
-                <strong className="s">{(() => {
-                  // 公式結果 → League Order の集計 (照合できない終了ゲームがあれば集計未確定)。
-                  const score = officialScore(data.cards, card) ?? (card.incomplete ? null : card.won);
-                  return card.pending ? 'vs' : score ? `${score[0]}-${score[1]}` : '未確定';
-                })()}</strong>
-                <span className={`t${registered.includes(card.teams[1].id) ? ' own' : ''}`}>{card.teams[1].name}</span>
-                <span className="g">
-                  {game && legs ? (
-                    <>
-                      <span className="live-tag">LIVE</span> {shortSlot(slotLabel(data.season, game.schid))} ・ Leg {legs[0] + legs[1] + 1}
-                      {flip === null ? null : ` (${flip ? `${legs[1]}-${legs[0]}` : `${legs[0]}-${legs[1]}`})`}
-                    </>
-                  ) : (
-                    <span className="muted">{card.pending ? '開始前' : card.finished ? '終了' : '休憩中 (次のゲーム待ち)'}</span>
-                  )}
-                </span>
-                {people ? <span className="p muted">{people.join(' vs ')}</span> : null}
-              </button>
-            </li>
-          );
-        })}
+      <ul id={listId} ref={listRef} className="board" aria-label="本日の対戦">
+        {rows.map((card) => (
+          <BoardRow key={card.tmid} card={card} data={data} registered={registered} pane={pair ? paneOf(card.tmid) : null} pressed={paneOf(card.tmid) !== null} onPick={choose} testId="board-tile" />
+        ))}
       </ul>
+      {foldable ? (
+        <button ref={moreRef} type="button" className="board-more" aria-expanded={expanded} aria-controls={listId} onClick={() => {
+            foldedRows.current = new Set(folded.shown.map((card) => card.tmid));
+            setExpanded(!expanded);
+          }}
+          data-testid="board-more"
+        >
+          {expanded ? '折りたたむ' : `ほか ${folded.hidden} カード`}
+          <Icon name="chevronDown" size={16} />
+        </button>
+      ) : null}
+      {many && !column ? (
+        <div ref={dockRef} className="board-dock" data-docked={docked} data-testid="board-dock">
+          <div className="board-now">
+            <button ref={switchRef} type="button" className="board-switch" aria-expanded={switchOpen} aria-controls={switchOpen ? panelId : undefined} onClick={() => setSwitching(!switching)} data-testid="board-switch">
+              {dockCards.map(({ card, pane }) => (
+                <span key={card.tmid} className="now">
+                  {pane ? <span className="pane-tag">{pane === 'left' ? '左' : '右'}</span> : null}
+                  {card.current ? <span className="live-tag">LIVE</span> : null}
+                  <span className="t">{card.teams[0].name}</span>
+                  <strong className="s">{boardScore(data, card)}</strong>
+                  <span className="t">{card.teams[1].name}</span>
+                </span>
+              ))}
+              <span className="act">
+                対戦を切り替え <Icon name="chevronDown" size={14} />
+              </span>
+            </button>
+            {switchOpen ? (
+              <ul id={panelId} className="board board-panel" aria-label="対戦を切り替え" data-testid="board-panel">
+                {sorted.map((card) => (
+                  <BoardRow key={card.tmid} card={card} data={data} registered={registered} pane={pair ? paneOf(card.tmid) : null} pressed={paneOf(card.tmid) !== null} onPick={(tmid) => choose(tmid, true)} testId="panel-tile" />
+                ))}
+              </ul>
+            ) : null}
+          </div>
+        </div>
+      ) : null}
       {pair && focus && right ? (
         <div className="focus-pair" data-testid="focus-pair">
           <FocusCard key={focus.tmid} card={focus} data={data} registered={registered} todayCards={played} factory={factory} api={api} onPlayer={onPlayer} pane="left" />
@@ -379,6 +453,64 @@ export function LiveTab({
         <FocusCard key={focus.tmid} card={focus} data={data} registered={registered} todayCards={played} factory={factory} api={api} onPlayer={onPlayer} />
       ) : null}
     </div>
+  );
+}
+
+/** The score of a card as the list says it: n01's official result, else League Order's count (未確定 when a finished game could not be matched to a team). */
+function boardScore(data: SeasonData, card: BoardCard): string {
+  const score = officialScore(data.cards, card) ?? (card.incomplete ? null : card.won);
+  return card.pending ? 'vs' : score ? `${score[0]}-${score[1]}` : '未確定';
+}
+
+/** One card of the list: the teams and the score on one line, its state (and who plays) under it. */
+function BoardRow({
+  card,
+  data,
+  registered,
+  pane,
+  pressed,
+  onPick,
+  testId,
+}: {
+  card: BoardCard;
+  data: SeasonData;
+  registered: string[];
+  /** Side by side: the pane showing this card. */
+  pane: 'left' | 'right' | null;
+  pressed: boolean;
+  onPick: (tmid: string) => void;
+  testId: string;
+}): React.JSX.Element {
+  const game = card.current;
+  const legs = game ? ([game.sides[0].legsWon ?? 0, game.sides[1].legsWon ?? 0] as const) : null;
+  const flip = game ? cardFlip(game.sides, card.teams) : false;
+  const people = game && flip !== null && game.sides.every((side) => side.members.length > 0 && side.members.length <= 2) ? (flip ? [game.sides[1], game.sides[0]] : [...game.sides]).map((side) => side.members.map((m) => m.name).join('/')) : null;
+  return (
+    <li>
+      <button type="button" className={`board-tile${game ? ' is-live' : ''}${card.pending ? ' is-pending' : ''}`} aria-pressed={pressed} onClick={() => onPick(card.tmid)} data-testid={testId} data-pane={pane ?? undefined}>
+        {pane ? (
+          <span className="pane-tag" aria-label={pane === 'left' ? '左に表示中' : '右に表示中'}>
+            {pane === 'left' ? '左' : '右'}
+          </span>
+        ) : null}
+        <span className={`t${registered.includes(card.teams[0].id) ? ' own' : ''}`}>{card.teams[0].name}</span>
+        <strong className="s">{boardScore(data, card)}</strong>
+        <span className={`t end${registered.includes(card.teams[1].id) ? ' own' : ''}`}>{card.teams[1].name}</span>
+        <span className="m">
+          <span className="g">
+            {game && legs ? (
+              <>
+                <span className="live-tag">LIVE</span> {shortSlot(slotLabel(data.season, game.schid))} ・ Leg {legs[0] + legs[1] + 1}
+                {flip === null ? null : ` (${flip ? `${legs[1]}-${legs[0]}` : `${legs[0]}-${legs[1]}`})`}
+              </>
+            ) : (
+              <span className="muted">{card.pending ? '開始前' : card.finished ? '終了' : '休憩中 (次のゲーム待ち)'}</span>
+            )}
+          </span>
+          {people ? <span className="p muted">{people.join(' vs ')}</span> : null}
+        </span>
+      </button>
+    </li>
   );
 }
 
