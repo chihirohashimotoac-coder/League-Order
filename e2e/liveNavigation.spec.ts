@@ -1,5 +1,5 @@
 import { expect, test, type Page } from '@playwright/test';
-import { switchReady, tapPanelRow } from './boardWorld';
+import { settled, switchReady, tapPanelRow } from './boardWorld';
 import { serveNight } from './liveNight';
 
 /**
@@ -163,6 +163,7 @@ test('another team’s card is one tap away from anywhere on the page', async ({
   const sheet = page.getByTestId('score-sheet').first();
   const dock = page.getByTestId('board-dock');
   await expect(dock).toHaveAttribute('data-docked', 'false');
+  await settled(page);
   const docTop = (): Promise<number> => sheet.evaluate((el) => Math.round(el.getBoundingClientRect().top + window.scrollY));
   const restingAt = await docTop();
   await page.evaluate(() => window.scrollTo(0, 900));
