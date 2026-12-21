@@ -7120,7 +7120,8 @@ select:not([multiple]) {
 .board-panel {
   margin-top: 6px;
   padding: 6px;
-  max-height: min(60dvh, 26rem);
+  /* Never past the tab bar, whatever the height of the screen (a phone on its side is 320 px). */
+  max-height: min(60dvh, 26rem, calc(100dvh - var(--watch-sticky-top, 66px) - var(--safe-top, 0px) - var(--nav-height) - var(--safe-bottom, 0px) - 64px));
   overflow-y: auto;
   overscroll-behavior: contain;
   border: 1px solid var(--color-border-strong);

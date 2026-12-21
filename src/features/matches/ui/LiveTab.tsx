@@ -1,4 +1,4 @@
-import { useEffect, useId, useMemo, useRef, useState } from 'react';
+import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { Icon } from '../../../components/icons';
 import { useMediaQuery } from '../../../components/useMediaQuery';
 import type { MatchesApi } from '../api';
@@ -256,11 +256,20 @@ export function LiveTab({
   // Scrolled past the list: one line (zero height, so nothing moves) keeps the chosen card in
   // sight, and a button on it opens the whole list over the page.
   const listRef = useRef<HTMLUListElement | null>(null);
+  const dockRef = useRef<HTMLDivElement | null>(null);
   const [docked, setDocked] = useState(false);
   useEffect(() => {
     const node = listRef.current;
     if (!node || !many || column || typeof IntersectionObserver === 'undefined') return;
-    const observer = new IntersectionObserver(([entry]) => setDocked(!entry.isIntersecting && entry.boundingClientRect.bottom < 120), { rootMargin: '-72px 0px 0px 0px' });
+    const observer = new IntersectionObserver(
+      ([entry]) => {
+        const next = !entry.isIntersecting && entry.boundingClientRect.bottom < 120;
+        // The line goes away with this scroll: a focus inside it goes back to the chosen row (not hidden with the line).
+        if (!next && dockRef.current?.contains(document.activeElement)) node.querySelector<HTMLElement>('[aria-pressed="true"]')?.focus({ preventScroll: true });
+        setDocked(next);
+      },
+      { rootMargin: '-72px 0px 0px 0px' },
+    );
     observer.observe(node);
     return () => {
       observer.disconnect();
@@ -268,7 +277,6 @@ export function LiveTab({
     };
   }, [many, column]);
   const [switching, setSwitching] = useState(false);
-  const dockRef = useRef<HTMLDivElement | null>(null);
   const switchRef = useRef<HTMLButtonElement | null>(null);
   const panelId = useId();
   const switchOpen = switching && docked;
@@ -283,24 +291,44 @@ export function LiveTab({
       setSwitching(false);
       switchRef.current?.focus();
     };
-    const onPointer = (event: PointerEvent): void => {
+    const onOutside = (event: Event): void => {
       if (!dockRef.current?.contains(event.target as Node)) setSwitching(false);
     };
+    // A tap outside, or the Tab key taking the focus out of the line: the panel closes (it is not a dialog).
     document.addEventListener('keydown', onKey);
-    document.addEventListener('pointerdown', onPointer);
+    document.addEventListener('pointerdown', onOutside);
+    document.addEventListener('focusin', onOutside);
     return () => {
       document.removeEventListener('keydown', onKey);
-      document.removeEventListener('pointerdown', onPointer);
+      document.removeEventListener('pointerdown', onOutside);
+      document.removeEventListener('focusin', onOutside);
     };
   }, [switchOpen]);
   // A pick in the list shows the card under it: the list folds again, so the game is not pushed down.
   // A pick from the line leaves the list as it is: it is off screen, and folding it would move the page.
+  const keep = useRef<{ height: number; scrollY: number } | null>(null);
   const choose = (tmid: string, fromPanel = false): void => {
+    // From the line the list is off screen and may change height (its rows are swapped): the page is moved back by as much.
+    if (fromPanel && listRef.current) keep.current = { height: listRef.current.getBoundingClientRect().height, scrollY: window.scrollY };
     pick(tmid);
     if (!fromPanel) setExpanded(false);
     setSwitching(false);
     if (fromPanel) switchRef.current?.focus();
   };
+  useLayoutEffect(() => {
+    const before = keep.current;
+    keep.current = null;
+    const node = listRef.current;
+    const change = before && node ? node.getBoundingClientRect().height - before.height : 0;
+    if (before && Math.abs(change) >= 0.5) window.scrollTo(0, before.scrollY + change);
+  });
+  // Opened with the keyboard, the new rows come before the button: the focus goes to the first of them.
+  const openedByButton = useRef(false);
+  useEffect(() => {
+    if (!openedByButton.current) return;
+    openedByButton.current = false;
+    if (expanded) listRef.current?.querySelectorAll<HTMLElement>('.board-tile')[folded.shown.length]?.focus();
+  }, [expanded, folded.shown.length]);
   const dockCards = [focus, right].flatMap((card) => (card ? [{ card, pane: pair ? paneOf(card.tmid) : null }] : []));
 
   if (board.games === null) {
@@ -369,7 +397,12 @@ export function LiveTab({
         ))}
       </ul>
       {foldable ? (
-        <button type="button" className="board-more" aria-expanded={expanded} aria-controls={listId} onClick={() => setExpanded(!expanded)} data-testid="board-more">
+        <button type="button" className="board-more" aria-expanded={expanded} aria-controls={listId} onClick={() => {
+            openedByButton.current = true;
+            setExpanded(!expanded);
+          }}
+          data-testid="board-more"
+        >
           {expanded ? '折りたたむ' : `ほか ${folded.hidden} カード`}
           <Icon name="chevronDown" size={16} />
         </button>

@@ -1,6 +1,6 @@
 import { expect, test, type Page } from '@playwright/test';
 import { expectNoAxeViolations } from './axe';
-import { serveBoard, switchReady, type BoardWorldCard } from './boardWorld';
+import { serveBoard, switchReady, tapPanelRow, type BoardWorldCard } from './boardWorld';
 
 /**
  * 本日の対戦の一覧 (U-15), in a real browser on canned n01:
@@ -158,13 +158,18 @@ test('a refresh of the board changes neither what is open nor what is chosen —
   await expect(tiles(page).and(page.locator('[aria-pressed="true"]'))).toContainText('Giants');
 });
 
-test('keyboard: the button opens and folds the list with Enter and Space, and keeps the focus', async ({ page }) => {
+test('keyboard: the button opens and folds the list with Enter and Space; the focus goes to the first new row, and back on the button', async ({ page }) => {
   await open(page, MANY);
   const more = page.getByTestId('board-more');
+  const shown = await tiles(page).count();
   await more.focus();
   await page.keyboard.press('Enter');
   await expect(more).toHaveAttribute('aria-expanded', 'true');
-  await expect(more).toBeFocused();
+  // The new rows come before the button in the page, so Tab would skip them: the focus is put on the first.
+  await expect(tiles(page).nth(shown)).toBeFocused();
+  await page.keyboard.press('Tab');
+  await expect(tiles(page).nth(shown + 1)).toBeFocused();
+  await more.focus();
   await page.keyboard.press('Space');
   await expect(more).toHaveAttribute('aria-expanded', 'false');
   await expect(more).toBeFocused();
@@ -199,12 +204,7 @@ test('scrolled past the list: one line keeps the chosen card; it opens the whole
   expect(await page.evaluate(() => window.scrollY)).toBe(scrollClosed);
   await expect(panel.getByTestId('panel-tile')).toHaveCount(8);
   const scrollBefore = await page.evaluate(() => window.scrollY);
-  // A finger, not a script: tapped where the row is. (locator.click() scrolls the page to look for a
-  // row the first frame has not yet put under the pointer, which is not what a person does.)
-  const row = panel.getByTestId('panel-tile').nth(1);
-  await expect.poll(() => row.evaluate((el) => { const b = el.getBoundingClientRect(); return !!document.elementFromPoint(b.left + b.width / 2, b.top + b.height / 2)?.closest('[data-testid="panel-tile"]'); })).toBe(true);
-  const at = (await row.boundingBox())!;
-  await page.mouse.click(at.x + at.width / 2, at.y + at.height / 2);
+  await tapPanelRow(page, 1);
   await expect(panel).toHaveCount(0);
   await expect(page.getByTestId('focus-card')).toHaveAttribute('aria-label', 'Corks 対 Doubles');
   await expect(sw).toContainText('Corks');
@@ -234,15 +234,12 @@ test('a pick from the line leaves an opened list as it is (it is off screen); th
   await page.getByTestId('board-more').click();
   await expect(tiles(page)).toHaveCount(8);
   const focusTop = (): Promise<number> => page.getByTestId('focus-card').evaluate((el) => Math.round(el.getBoundingClientRect().top + window.scrollY));
-  await page.evaluate(() => window.scrollTo(0, 1100));
+  await page.evaluate(() => window.scrollTo(0, 900));
   await switchReady(page);
   const topBefore = await focusTop();
   const scrollBefore = await page.evaluate(() => window.scrollY);
   await page.getByTestId('board-switch').click();
-  const row = page.getByTestId('panel-tile').nth(2);
-  await expect.poll(() => row.evaluate((el) => { const b = el.getBoundingClientRect(); return !!document.elementFromPoint(b.left + b.width / 2, b.top + b.height / 2)?.closest('[data-testid="panel-tile"]'); })).toBe(true);
-  const at = (await row.boundingBox())!;
-  await page.mouse.click(at.x + at.width / 2, at.y + at.height / 2);
+  await tapPanelRow(page, 1);
   await expect(page.getByTestId('board-panel')).toHaveCount(0);
   await expect(tiles(page)).toHaveCount(8);
   expect(await page.evaluate(() => window.scrollY)).toBe(scrollBefore);
@@ -252,9 +249,69 @@ test('a pick from the line leaves an opened list as it is (it is off screen); th
   await expect(page.getByTestId('board-panel')).toBeVisible();
   await page.evaluate(() => window.scrollTo(0, 0));
   await expect(page.getByTestId('board-dock')).toHaveAttribute('data-docked', 'false');
-  await page.evaluate(() => window.scrollTo(0, 1100));
+  await page.evaluate(() => window.scrollTo(0, 900));
   await switchReady(page);
   await expect(page.getByTestId('board-panel')).toHaveCount(0);
+});
+
+test('the panel closes when Tab takes the focus out of the line; a focus inside it goes back to the chosen row when the line goes away', async ({ page }) => {
+  await open(page, MANY);
+  await page.evaluate(() => window.scrollTo(0, 900));
+  await switchReady(page);
+  const sw = page.getByTestId('board-switch');
+  await sw.focus();
+  await page.keyboard.press('Enter');
+  await expect(page.getByTestId('board-panel')).toBeVisible();
+  // Tab through the rows to the end, and out of the line.
+  await page.keyboard.press('Tab');
+  await expect(page.getByTestId('panel-tile').first()).toBeFocused();
+  for (let i = 0; i < 8; i++) await page.keyboard.press('Tab');
+  await expect(page.getByTestId('board-panel')).toHaveCount(0);
+  // Back to the line (Tab may have scrolled the page), panel open, a row focused; the page scrolls back to the list.
+  await page.evaluate(() => window.scrollTo(0, 900));
+  await switchReady(page);
+  await sw.focus();
+  await page.keyboard.press('Enter');
+  await page.keyboard.press('Tab');
+  await expect(page.getByTestId('panel-tile').first()).toBeFocused();
+  await page.evaluate(() => window.scrollTo(0, 0));
+  await expect(page.getByTestId('board-dock')).toHaveAttribute('data-docked', 'false');
+  await expect(tiles(page).and(page.locator('[aria-pressed="true"]'))).toBeFocused();
+});
+
+test('a screen on its side (568 × 320): the panel ends above the tab bar and its last row can be reached', async ({ page }) => {
+  await page.setViewportSize({ width: 568, height: 320 });
+  await open(page, MANY);
+  await page.evaluate(() => window.scrollTo(0, 900));
+  await switchReady(page);
+  await page.getByTestId('board-switch').click();
+  const panel = page.getByTestId('board-panel');
+  await expect(panel).toBeVisible();
+  const [bottom, barTop] = await page.evaluate(() => [document.querySelector('[data-testid="board-panel"]')!.getBoundingClientRect().bottom, document.querySelector('.tab-bar')!.getBoundingClientRect().top]);
+  expect(bottom).toBeLessThanOrEqual(barTop!);
+  await page.getByTestId('panel-tile').last().scrollIntoViewIfNeeded();
+  await expect(page.getByTestId('panel-tile').last()).toBeInViewport({ ratio: 1 });
+});
+
+test('a pick from the line swaps the rows of a folded list: the page moves back by the change of its height', async ({ page, isMobile }) => {
+  test.skip(!isMobile, 'a phone folds to one row, and its live row is taller than the row of a card not started');
+  await page.setViewportSize({ width: 320, height: 700 });
+  await open(page, [LIVE, { state: 'pending' }, LIVE, { state: 'finished' }]);
+  const rowHeight = (): Promise<number> => tiles(page).first().evaluate((row) => Math.round(row.getBoundingClientRect().height));
+  const live = await rowHeight();
+  await page.evaluate(() => window.scrollTo(0, 420));
+  await switchReady(page);
+  const top = (): Promise<number> => page.getByTestId('focus-card').evaluate((el) => Math.round(el.getBoundingClientRect().top));
+  const before = await top();
+  await page.getByTestId('board-switch').click();
+  const index = await page.getByTestId('panel-tile').evaluateAll((all) => all.findIndex((row) => row.textContent?.includes('開始前')));
+  expect(index).toBeGreaterThanOrEqual(0);
+  await tapPanelRow(page, index);
+  await expect(page.getByTestId('board-panel')).toHaveCount(0);
+  await expect(tiles(page).first()).toContainText('開始前');
+  // The folded list now shows a card not started instead of the live one: a different height — and the page did not move.
+  expect(await rowHeight()).not.toBe(live);
+  expect(Math.abs((await top()) - before)).toBeLessThanOrEqual(1);
 });
 
 test('no sideways scroll, folded or open, at every width — and the points left stay above the bottom bar on a tall phone', async ({ page }, info) => {

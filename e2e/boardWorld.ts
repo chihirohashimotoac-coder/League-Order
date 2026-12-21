@@ -160,3 +160,18 @@ export async function switchReady(page: Page): Promise<void> {
     )
     .toBe(true);
 }
+
+/** Taps row `index` of the opened panel the way a finger does: where the row is, once it is under the pointer. */
+export async function tapPanelRow(page: Page, index: number): Promise<void> {
+  const row = page.getByTestId('panel-tile').nth(index);
+  await expect
+    .poll(() =>
+      row.evaluate((el) => {
+        const b = el.getBoundingClientRect();
+        return !!document.elementFromPoint(b.left + b.width / 2, b.top + b.height / 2)?.closest('[data-testid="panel-tile"]');
+      }),
+    )
+    .toBe(true);
+  const at = (await row.boundingBox())!;
+  await page.mouse.click(at.x + at.width / 2, at.y + at.height / 2);
+}

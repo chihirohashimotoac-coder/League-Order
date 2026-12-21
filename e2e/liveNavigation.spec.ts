@@ -1,5 +1,5 @@
 import { expect, test, type Page } from '@playwright/test';
-import { switchReady } from './boardWorld';
+import { switchReady, tapPanelRow } from './boardWorld';
 import { serveNight } from './liveNight';
 
 /**
@@ -172,11 +172,11 @@ test('another team’s card is one tap away from anywhere on the page', async ({
   await switchReady(page);
   await expect(line).toBeInViewport();
   await expect(line).toContainText('Arrows');
+  const scrolled = await page.evaluate(() => window.scrollY);
   await line.click();
-  const other = page.getByTestId('panel-tile').nth(1);
-  await expect(other).toBeInViewport();
-  await page.evaluate(() => window.scrollTo(0, 900));
-  await other.click();
+  await expect(page.getByTestId('panel-tile').nth(1)).toBeInViewport();
+  expect(await page.evaluate(() => window.scrollY)).toBe(scrolled);
+  await tapPanelRow(page, 1);
   await expect(page.getByTestId('focus-card')).toHaveAttribute('aria-label', 'Bulls 対 Doubles');
   await expect(page.getByTestId('focus-card').getByTestId('live-leg')).toContainText('ダブルス1');
   await page.evaluate(() => window.scrollTo(0, 0));
