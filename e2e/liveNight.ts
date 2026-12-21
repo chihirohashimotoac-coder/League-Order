@@ -13,9 +13,9 @@ import { TDID, c001Rows, fixtures, gameRow, list, liveBody, side, tournamentDoc 
  */
 export const JDO_LEAGUE = 'lg_Jdo0_0001';
 export const JDO_EVENT = 't_Jdo0_0001';
-type Throw = { p: 0 | 1; r: number; score: number; left: number; darts?: number; finish?: number };
+export type Throw = { p: 0 | 1; r: number; score: number; left: number; darts?: number; finish?: number };
 
-function leg(index: number, first: 0 | 1, scores: [number[], number[]], winner: 0 | 1 | null, start = 501): { leg: number; first: number; end: number; winner: number | null; darts: [number, number]; start: [number, number]; left: [number, number]; throws: Throw[] } {
+export function leg(index: number, first: 0 | 1, scores: [number[], number[]], winner: 0 | 1 | null, start = 501): { leg: number; first: number; end: number; winner: number | null; darts: [number, number]; start: [number, number]; left: [number, number]; throws: Throw[] } {
   const left: [number, number] = [start, start];
   const throws: Throw[] = [];
   const rounds = Math.max(scores[0].length, scores[1].length);
@@ -35,7 +35,7 @@ const SG01 = [
   leg(0, 0, [[100, 140, 60, 100, 61, 40], [60, 81, 45, 100, 60]], 0),
   leg(1, 1, [[45, 60, 85, 41, 100], [140, 100, 95, 100, 34, 32]], 1),
 ];
-const SG01_LIVE = leg(2, 0, [[60, 100, 140, 81], [85, 60, 100]], null);
+export const SG01_LIVE = leg(2, 0, [[60, 100, 140, 81], [85, 60, 100]], null);
 const GAMES: Record<string, ReturnType<typeof leg>[]> = {
   c003_tm01: [leg(0, 0, [[100, 85, 140, 60, 100, 95, 121, 100, 60, 100, 40], [60, 60, 81, 100, 45, 60, 100, 85, 41, 60]], 0, 1001)],
   c003_db01: [leg(0, 0, [[60, 45, 81, 60, 100], [100, 100, 81, 140, 48, 32]], 1), leg(1, 1, [[100, 140, 100, 121, 40], [60, 60, 45, 100]], 0), leg(2, 0, [[45, 60, 60, 81, 60], [100, 60, 140, 100, 61, 40]], 1)],

@@ -6918,35 +6918,15 @@ select:not([multiple]) {
   vertical-align: middle;
 }
 
+/* 本日の対戦 (U-15): a short list of rows. The teams and the score on one line; under it the state
+   (and who plays). No sideways scroll — every card is on the page, or one 「ほか N カード」 away. */
 .board {
   list-style: none;
   margin: 0;
-  /* Room for the chosen tile's ring on every side: a box that scrolls sideways clips anything
-     drawn outside it, which is what cut the ring off at the top and the left. */
-  padding: 4px;
-  margin-inline: -4px;
-  display: grid;
-  grid-auto-flow: column;
-  grid-auto-columns: minmax(168px, 47%);
-  gap: 8px;
-  overflow-x: auto;
-  scroll-snap-type: x proximity;
-  scroll-padding-inline: 4px;
-}
-
-/* One card today: the tile is as wide as the screen. */
-.board:not(:has(li + li)) {
-  grid-auto-columns: 100%;
-}
-
-/* Two or more cards: the tiles stay under the header while the page scrolls — another team's
-   card is one tap away from anywhere on the page. */
-.live-hub > .board:has(li + li) {
-  position: sticky;
-  top: calc(var(--watch-sticky-top, 66px) + var(--safe-top, 0px));
-  z-index: 3;
-  background: var(--color-bg);
-  box-shadow: 0 6px 8px -8px rgb(var(--shadow-rgb) / 35%);
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
 }
 
 .board > li {
@@ -6954,76 +6934,59 @@ select:not([multiple]) {
   min-width: 0;
 }
 
-.board-sentinel {
-  height: 0;
-  margin-bottom: -12px;
-}
-
-/* Stuck under the header: two lines per tile (teams and score on one, the live game below). */
-.board.is-stuck .board-tile {
-  grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr);
-  padding: 5px 8px;
-  gap: 0 6px;
-}
-
-.board.is-stuck .board-tile .t {
-  grid-column: auto;
-  grid-row: 1;
-  font-size: 0.9em;
-}
-
-.board.is-stuck .board-tile .t:nth-of-type(2) {
-  text-align: right;
-}
-
-.board.is-stuck .board-tile .s {
-  grid-column: 2;
-  grid-row: 1;
-  font-size: 1.05em;
-}
-
-.board.is-stuck .board-tile .p {
-  display: none;
-}
-
 .board-tile {
   position: relative;
   width: 100%;
   display: grid;
-  grid-template-columns: minmax(0, 1fr) auto;
-  align-content: start;
-  gap: 2px 8px;
-  padding: 8px 10px;
+  grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr);
+  align-items: baseline;
+  gap: 2px 10px;
+  min-height: var(--tap-target);
+  padding: 6px 10px;
   border: 1px solid var(--color-border-strong);
   border-radius: 10px;
   background: var(--color-surface-1);
   color: var(--color-text);
   font: inherit;
   text-align: left;
-  scroll-snap-align: start;
   cursor: pointer;
 }
 
 .board-tile .t {
-  grid-column: 1;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
   font-weight: 600;
 }
 
-.board-tile .s {
-  grid-column: 2;
-  grid-row: 1 / span 2;
-  align-self: center;
-  font-size: 1.3em;
-  font-variant-numeric: tabular-nums;
+.board-tile .t.end {
+  text-align: right;
 }
 
-.board-tile .g,
-.board-tile .p {
+.board-tile .s {
+  font-size: 1.15em;
+  font-variant-numeric: tabular-nums;
+  text-align: center;
+}
+
+/* The state and the players: on one line when they fit, the players under the state when not. */
+.board-tile .m {
   grid-column: 1 / -1;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 0 10px;
+  min-width: 0;
   font-size: 0.82em;
+}
+
+.board-tile .g {
+  white-space: nowrap;
+}
+
+.board-tile .p {
+  flex: 1 1 11em;
+  min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -7040,6 +7003,133 @@ select:not([multiple]) {
 .board-tile:focus-visible {
   outline: 2px solid var(--color-text);
   outline-offset: 1px;
+}
+
+/* 「ほか N カード」: the rest of the list, or the list folded again. */
+.board-more {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  width: 100%;
+  min-height: var(--tap-target);
+  border: 1px solid var(--color-border-strong);
+  border-radius: 10px;
+  background: var(--color-surface-3);
+  color: var(--color-accent-text);
+  font: inherit;
+  font-weight: 700;
+  cursor: pointer;
+  touch-action: manipulation;
+}
+
+.board-more[aria-expanded='true'] svg {
+  transform: rotate(180deg);
+}
+
+.board-more:focus-visible,
+.board-switch:focus-visible {
+  outline: 2px solid var(--color-text);
+  outline-offset: 1px;
+}
+
+/* Scrolled past the list: one line under the header holds the chosen card, and opens the whole
+   list over the page. The line takes no room of its own (height 0; the negative margin takes
+   back the hub's gap), so showing and hiding it never moves what is below. */
+.board-dock {
+  position: sticky;
+  top: calc(var(--watch-sticky-top, 66px) + var(--safe-top, 0px));
+  z-index: 3;
+  height: 0;
+  margin-top: -12px;
+}
+
+.board-dock[data-docked='false'] {
+  visibility: hidden;
+}
+
+.board-now {
+  position: absolute;
+  inset-inline: 0;
+  top: 0;
+  padding-bottom: 6px;
+  background: var(--color-bg);
+  box-shadow: 0 6px 8px -8px rgb(var(--shadow-rgb) / 35%);
+}
+
+.board-switch {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  width: 100%;
+  min-height: var(--tap-target);
+  padding: 4px 10px;
+  border: 1px solid var(--color-border-strong);
+  border-radius: 10px;
+  background: var(--color-surface-1);
+  color: var(--color-text);
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+  touch-action: manipulation;
+}
+
+.board-switch .now {
+  display: flex;
+  align-items: baseline;
+  gap: 6px;
+  flex: 1 1 0;
+  min-width: 0;
+}
+
+.board-switch .t {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-weight: 600;
+}
+
+.board-switch .s {
+  font-variant-numeric: tabular-nums;
+}
+
+.board-switch .act {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  flex: none;
+  margin-left: auto;
+  color: var(--color-accent-text);
+  font-size: 0.82em;
+  font-weight: 700;
+  white-space: nowrap;
+}
+
+.board-switch[aria-expanded='true'] .act svg {
+  transform: rotate(180deg);
+}
+
+.board-panel {
+  margin-top: 6px;
+  padding: 6px;
+  max-height: min(60dvh, 26rem);
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  border: 1px solid var(--color-border-strong);
+  border-radius: 12px;
+  background: var(--color-bg);
+  box-shadow: var(--shadow-float);
+}
+
+/* A phone's single column of rows is as wide as the screen; wider, it keeps to 640 px so the two
+   teams stay near the score. */
+@media (min-width: 600px) {
+  .live-hub:not(.is-pair) > .board,
+  .live-hub:not(.is-pair) > .board-more,
+  .live-hub:not(.is-pair) .board-now {
+    max-width: 640px;
+  }
 }
 
 .live-tag {
@@ -8852,7 +8942,7 @@ ul.plain {
 
 /* Today's board: with two or more cards on a very wide screen, the cards become a column on the
    left and the chosen card fills the rest (the live sheet then splits in two by itself). Not
-   while two cards are shown side by side: the tiles then stay a row on top. */
+   while two cards are shown side by side: the rows then stay a grid on top. */
 @media (min-width: 1500px) {
   .app-main.wide:has(.live-hub:not(.is-pair) > .board > li + li) {
     max-width: 1560px;
@@ -8871,13 +8961,13 @@ ul.plain {
 
   .live-hub:not(.is-pair):has(> .board > li + li) > .board {
     grid-column: 1;
-    grid-auto-flow: row;
-    grid-auto-columns: auto;
-    overflow-x: visible;
     position: sticky;
     top: calc(66px + var(--safe-top));
     max-height: calc(100dvh - 160px);
     overflow-y: auto;
+    /* Room for the focus outline of a row (a box that scrolls clips what is drawn outside it). */
+    padding: 3px;
+    margin: -3px;
   }
 
   .live-hub:not(.is-pair):has(> .board > li + li) > .focus-card {
@@ -8915,8 +9005,8 @@ ul.plain {
   font-weight: 800;
 }
 
-.board-tile:has(.pane-tag) .s {
-  margin-top: 10px;
+.board-tile:has(.pane-tag) .t.end {
+  padding-right: 26px;
 }
 
 .focus-pair {
@@ -8932,7 +9022,8 @@ ul.plain {
   }
 
   .live-hub.is-pair > .board {
-    grid-auto-columns: minmax(220px, 280px);
+    display: grid;
+    grid-template-columns: repeat(auto-fill, minmax(300px, 1fr));
   }
 }
 
@@ -10064,10 +10155,6 @@ ul.plain {
   .watch > .segmented[role='tablist'] {
     max-width: 640px;
   }
-}
-/* One card today: its tile keeps a tile's width instead of stretching across the page. */
-.live-hub > .board:not(:has(> li + li)) {
-  grid-auto-columns: minmax(240px, 420px);
 }
 
 /* Design check 2026-11-12 */

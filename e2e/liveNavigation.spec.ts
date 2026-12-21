@@ -1,10 +1,11 @@
 import { expect, test, type Page } from '@playwright/test';
+import { switchReady } from './boardWorld';
 import { serveNight } from './liveNight';
 
 /**
  * Watching a league night (2026-11-10 review of ライブ・観戦), in a real browser on canned n01:
  * - the first screen says which leg is on and the points left, without scrolling (phone);
- * - the chosen card's ring is whole (it was clipped by the sideways-scrolling row);
+ * - the chosen card's ring is whole (it was clipped by the sideways-scrolling row; U-15: the list is a column now);
  * - an earlier leg of the live game, and an earlier game of the card, open in place — each with
  *   its own score sheet — and one tap returns to the live leg / game;
  * - another team's card is one tap away from anywhere on the page;
@@ -46,7 +47,7 @@ test('the leg in progress and the points left are on the first screen', async ({
   await noSidewaysScroll(page);
 });
 
-test('the chosen card’s ring is drawn whole, inside the row that scrolls sideways', async ({ page }) => {
+test('the chosen card’s ring is drawn whole, inside the list', async ({ page }) => {
   await openNight(page);
   for (const index of [0, 1]) {
     const tile = page.getByTestId('board-tile').nth(index);
@@ -57,7 +58,7 @@ test('the chosen card’s ring is drawn whole, inside the row that scrolls sidew
       const row = el.closest('.board')!.getBoundingClientRect();
       const box = el.getBoundingClientRect();
       // Everything the ring is made of (border, inset shadow) is inside the tile's own box;
-      // an outline would be outside it, where the scrolling row clips.
+      // an outline would be outside it, where a box that scrolls (the cards' column on a very wide screen) clips.
       return { outline: style.outlineStyle, shadow: style.boxShadow, inside: box.top >= row.top && box.left >= row.left && box.bottom <= row.bottom };
     });
     expect(drawn.outline).toBe('none');
@@ -156,22 +157,31 @@ test('right after a game ends, the previous game’s tab opens that game (the li
 
 test('another team’s card is one tap away from anywhere on the page', async ({ page }) => {
   await openNight(page);
-  // Scrolling down: the tiles stay under the header, shrink to two lines, and nothing below moves.
+  // U-15 (2026-12-20): the list is a column of rows and no longer stays under the header (a long
+  // list would cover the scoreboard). Scrolled past it, one line under the header holds the chosen
+  // card and opens the list over the page; the line takes no room, so nothing below moves.
   const sheet = page.getByTestId('score-sheet').first();
-  await page.evaluate(() => window.scrollTo(0, 900));
-  const other = page.getByTestId('board-tile').nth(1);
-  await expect(other).toBeInViewport();
-  await expect(page.locator('.board')).toHaveClass(/is-stuck/u);
+  const dock = page.getByTestId('board-dock');
+  await expect(dock).toHaveAttribute('data-docked', 'false');
   const docTop = (): Promise<number> => sheet.evaluate((el) => Math.round(el.getBoundingClientRect().top + window.scrollY));
-  const stuckAt = await docTop();
-  await page.evaluate(() => window.scrollTo(0, 0));
-  await expect(page.locator('.board')).not.toHaveClass(/is-stuck/u);
-  expect(await docTop()).toBe(stuckAt);
+  const restingAt = await docTop();
   await page.evaluate(() => window.scrollTo(0, 900));
-  await expect(page.locator('.board')).toHaveClass(/is-stuck/u);
+  await expect(dock).toHaveAttribute('data-docked', 'true');
+  expect(await docTop()).toBe(restingAt);
+  const line = page.getByTestId('board-switch');
+  await switchReady(page);
+  await expect(line).toBeInViewport();
+  await expect(line).toContainText('Arrows');
+  await line.click();
+  const other = page.getByTestId('panel-tile').nth(1);
+  await expect(other).toBeInViewport();
+  await page.evaluate(() => window.scrollTo(0, 900));
   await other.click();
   await expect(page.getByTestId('focus-card')).toHaveAttribute('aria-label', 'Bulls 対 Doubles');
   await expect(page.getByTestId('focus-card').getByTestId('live-leg')).toContainText('ダブルス1');
+  await page.evaluate(() => window.scrollTo(0, 0));
+  await expect(dock).toHaveAttribute('data-docked', 'false');
+  expect(await docTop()).toBe(restingAt);
   await noSidewaysScroll(page);
 });
 
