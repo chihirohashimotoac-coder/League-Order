@@ -1,6 +1,6 @@
 import { expect, test, type Page } from '@playwright/test';
 import { expectNoAxeViolations } from './axe';
-import { serveBoard, switchReady, tapPanelRow, type BoardWorldCard } from './boardWorld';
+import { serveBoard, settled, switchReady, tapPanelRow, type BoardWorldCard } from './boardWorld';
 
 /**
  * 本日の対戦の一覧 (U-15), in a real browser on canned n01:
@@ -25,6 +25,7 @@ async function open(page: Page, cards: BoardWorldCard[] | (() => BoardWorldCard[
   await expect(page.getByTestId('watch-page')).toBeVisible();
   // With no card the page says so; otherwise the list is there.
   await expect(page.getByTestId('live-hub').or(page.getByTestId('live-empty'))).toBeVisible();
+  await settled(page);
   return log;
 }
 
@@ -92,11 +93,16 @@ test('LIVE, 休憩中, 開始前 and 終了 together: in progress first, each sa
   await expect(page.getByTestId('focus-card')).toHaveAttribute('aria-label', 'Giants 対 Hawks');
 });
 
-test('many cards: the rows left out are counted exactly; open it and every card is there; fold it and the count is the same', async ({ page, isMobile }) => {
+/** Rows of the folded list: one on a phone and on a screen under 800 px high, two from 800, three from 900 (wide enough to be no phone). */
+const foldedRows = (page: Page): number => {
+  const { width, height } = page.viewportSize()!;
+  return width < 600 || height < 800 ? 1 : height < 900 ? 2 : 3;
+};
+
+test('many cards: the rows left out are counted exactly; open it and every card is there; fold it and the count is the same', async ({ page }) => {
   await open(page, MANY);
   const more = page.getByTestId('board-more');
-  // A phone shows one row and the button; a wider screen three.
-  const shown = isMobile ? 1 : 3;
+  const shown = foldedRows(page);
   await expect(tiles(page)).toHaveCount(shown);
   await expect(more).toHaveText(`ほか ${8 - shown} カード`);
   await expect(more).toHaveAttribute('aria-expanded', 'false');
@@ -116,6 +122,21 @@ test('many cards: the rows left out are counted exactly; open it and every card 
   await more.click();
   await expect(tiles(page)).toHaveCount(shown);
   await expect(more).toHaveText(`ほか ${8 - shown} カード`);
+});
+
+test('the rows of the folded list follow the height of the screen, and the points left stay above the bottom bar', async ({ page }, info) => {
+  test.skip(info.project.name !== 'desktop', 'sizes are set here');
+  await open(page, MANY);
+  // The old row of tiles was 119 px; each row beyond the first costs 69 px: a screen has two or three only where the bar is that far down.
+  for (const [width, height, rows] of [[1280, 720, 1], [1024, 768, 1], [1280, 800, 2], [1440, 900, 3], [768, 1024, 3], [600, 960, 3]] as const) {
+    await page.setViewportSize({ width, height });
+    await page.evaluate(() => window.scrollTo(0, 0));
+    await expect(tiles(page)).toHaveCount(rows);
+    await expect(page.getByTestId('board-more')).toHaveText(`ほか ${8 - rows} カード`);
+    const next = (await page.getByTestId('next-thrower').boundingBox())!;
+    const bar = (await page.locator('.tab-bar').boundingBox())!;
+    expect(next.y + next.height, `${width} × ${height}`).toBeLessThanOrEqual(bar.y);
+  }
 });
 
 test('the chosen card stays on the list when folded — also a card far down it', async ({ page }) => {
@@ -186,6 +207,7 @@ test('scrolled past the list: one line keeps the chosen card; it opens the whole
   const sw = page.getByTestId('board-switch');
   await expect(dock).toHaveAttribute('data-docked', 'false');
   await expect(sw).toBeHidden();
+  await settled(page);
   const focusTop = (): Promise<number> => page.getByTestId('focus-card').evaluate((el) => Math.round(el.getBoundingClientRect().top + window.scrollY));
   const restingAt = await focusTop();
 
@@ -203,13 +225,14 @@ test('scrolled past the list: one line keeps the chosen card; it opens the whole
   await expect(sw).toHaveAttribute('aria-expanded', 'true');
   expect(await page.evaluate(() => window.scrollY)).toBe(scrollClosed);
   await expect(panel.getByTestId('panel-tile')).toHaveCount(8);
-  const scrollBefore = await page.evaluate(() => window.scrollY);
+  const cardAt = (): Promise<number> => page.getByTestId('focus-card').evaluate((el) => Math.round(el.getBoundingClientRect().top));
+  const seenAt = await cardAt();
   await tapPanelRow(page, 1);
   await expect(panel).toHaveCount(0);
   await expect(page.getByTestId('focus-card')).toHaveAttribute('aria-label', 'Corks 対 Doubles');
   await expect(sw).toContainText('Corks');
-  // The page stays where it was scrolled; the focus returns to the button.
-  expect(Math.abs((await page.evaluate(() => window.scrollY)) - scrollBefore)).toBeLessThan(2);
+  // What is on screen stays where it was (the folded list may have changed its height off screen, and the page is moved back by it); the focus returns to the button.
+  expect(Math.abs((await cardAt()) - seenAt)).toBeLessThanOrEqual(1);
   await expect(sw).toBeFocused();
 
   // Escape closes it too; outside the line a tap closes it.
@@ -252,6 +275,45 @@ test('a pick from the line leaves an opened list as it is (it is off screen); th
   await page.evaluate(() => window.scrollTo(0, 900));
   await switchReady(page);
   await expect(page.getByTestId('board-panel')).toHaveCount(0);
+});
+
+test('keyboard: with the chosen card taken to the folded list from the end, the focus still goes to the first card that was not on it', async ({ page }) => {
+  await open(page, MANY);
+  const more = page.getByTestId('board-more');
+  await more.click();
+  // Choose the last card: the folded list is then the card on show and the first ones — not the first ones alone.
+  await tiles(page).last().click();
+  const shown = await names(page);
+  await more.focus();
+  await page.keyboard.press('Enter');
+  await expect(more).toHaveAttribute('aria-expanded', 'true');
+  const all = await names(page);
+  const first = all.findIndex((name) => !shown.includes(name));
+  expect(first).toBeGreaterThanOrEqual(0);
+  await expect(tiles(page).nth(first)).toBeFocused();
+});
+
+test('the line goes away while the focus is in its panel, and only the end of an opened list is on screen: the focus goes to a row that is', async ({ page }) => {
+  await open(page, MANY);
+  await page.getByTestId('board-more').click();
+  await expect(tiles(page)).toHaveCount(8);
+  // The chosen card is the first row. Scrolled so that only the last rows of the list are on screen, it is out of sight.
+  const listEnd = await page.locator('ul.board').first().evaluate((el) => Math.round(el.getBoundingClientRect().bottom + window.scrollY));
+  await page.evaluate(() => window.scrollTo(0, 900));
+  await switchReady(page);
+  const sw = page.getByTestId('board-switch');
+  await sw.focus();
+  await page.keyboard.press('Enter');
+  await page.keyboard.press('Tab');
+  await expect(page.getByTestId('panel-tile').first()).toBeFocused();
+  await page.evaluate((y) => window.scrollTo(0, y), listEnd - 160);
+  await expect(page.getByTestId('board-dock')).toHaveAttribute('data-docked', 'false');
+  const seen = await page.evaluate(() => {
+    const el = document.activeElement as HTMLElement;
+    const b = el.getBoundingClientRect();
+    return { inList: !!el.closest('ul.board:not(.board-panel)'), onScreen: b.bottom > 72 && b.top < window.innerHeight };
+  });
+  expect(seen).toEqual({ inList: true, onScreen: true });
 });
 
 test('the panel closes when Tab takes the focus out of the line; a focus inside it goes back to the chosen row when the line goes away', async ({ page }) => {
@@ -371,6 +433,20 @@ test.describe('PC', () => {
     await target.click();
     await expect(page.locator('[data-testid="focus-card"][data-pane="right"]')).not.toHaveAttribute('aria-label', before!);
     await noSidewaysScroll(page);
+  });
+
+  test('side by side on a screen 720 px high: one line of the grid, and the points left of both panes stay above the bottom bar', async ({ page }) => {
+    await page.setViewportSize({ width: 1280, height: 720 });
+    await open(page, MANY);
+    await page.getByTestId('pair-toggle').click();
+    await expect(page.getByTestId('focus-pair')).toBeVisible();
+    await expect(tiles(page)).toHaveCount(3);
+    await expect(page.getByTestId('board-more')).toHaveText('ほか 5 カード');
+    const bar = (await page.locator('.tab-bar').boundingBox())!;
+    for (const next of await page.getByTestId('next-thrower').all()) {
+      const box = (await next.boundingBox())!;
+      expect(box.y + box.height).toBeLessThanOrEqual(bar.y);
+    }
   });
 
   test('1500 px and up: the cards are a column of their own — every row, no button, no line', async ({ page }) => {

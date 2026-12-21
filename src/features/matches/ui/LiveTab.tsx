@@ -242,12 +242,14 @@ export function LiveTab({
   // The list: collapsed, it shows the first rows (and the cards on show); 「ほか N カード」 opens the
   // rest. In a column of its own (1500 px and up) it scrolls by itself and is never collapsed.
   // Whether it is open is the viewer's: a refresh of the board never changes it.
-  // Rows of a collapsed list: a phone keeps the scoreboard's points left on the first screen (a
-  // Pixel 5 has room for one row and the button), a tablet or PC has room for three; side by side
-  // the rows are a grid, six of them.
-  const roomy = useMediaQuery('(min-width: 600px)');
+  // Rows of a collapsed list: the scoreboard's points left stay on the first screen. A phone, and a
+  // screen under 800 px high, has room for one row and the button (a Pixel 5, a 1280 × 720 PC); from
+  // 800 px high two rows, from 900 px three (measured: each row beyond the first costs 69 px, the
+  // old row of tiles was 119 px); side by side the rows are a grid: six (two lines of it), three on a screen under 800 px high.
+  const roomy = useMediaQuery('(min-width: 600px) and (min-height: 800px)');
+  const tall = useMediaQuery('(min-width: 600px) and (min-height: 900px)');
   const column = useMediaQuery('(min-width: 1500px)') && !pair;
-  const limit = pair ? 6 : roomy ? 3 : 1;
+  const limit = pair ? (roomy ? 6 : 3) : tall ? 3 : roomy ? 2 : 1;
   const [expanded, setExpanded] = useState(false);
   const folded = collapse(sorted, limit, [focus?.tmid ?? null, right?.tmid ?? null]);
   const foldable = !column && folded.hidden > 0;
@@ -257,6 +259,7 @@ export function LiveTab({
   // sight, and a button on it opens the whole list over the page.
   const listRef = useRef<HTMLUListElement | null>(null);
   const dockRef = useRef<HTMLDivElement | null>(null);
+  const moreRef = useRef<HTMLButtonElement | null>(null);
   const [docked, setDocked] = useState(false);
   useEffect(() => {
     const node = listRef.current;
@@ -265,7 +268,13 @@ export function LiveTab({
       ([entry]) => {
         const next = !entry.isIntersecting && entry.boundingClientRect.bottom < 120;
         // The line goes away with this scroll: a focus inside it goes back to the chosen row (not hidden with the line).
-        if (!next && dockRef.current?.contains(document.activeElement)) node.querySelector<HTMLElement>('[aria-pressed="true"]')?.focus({ preventScroll: true });
+        if (!next && dockRef.current?.contains(document.activeElement)) {
+          // The chosen row if it is on screen, else a row that is, else the button under the list.
+          const onScreen = (el: HTMLElement): boolean => el.getBoundingClientRect().bottom > 72 && el.getBoundingClientRect().top < window.innerHeight;
+          const rows = [...node.querySelectorAll<HTMLElement>('.board-tile')];
+          const target = rows.find((row) => row.getAttribute('aria-pressed') === 'true' && onScreen(row)) ?? rows.find(onScreen) ?? moreRef.current;
+          target?.focus({ preventScroll: true });
+        }
         setDocked(next);
       },
       { rootMargin: '-72px 0px 0px 0px' },
@@ -322,13 +331,14 @@ export function LiveTab({
     const change = before && node ? node.getBoundingClientRect().height - before.height : 0;
     if (before && Math.abs(change) >= 0.5) window.scrollTo(0, before.scrollY + change);
   });
-  // Opened with the keyboard, the new rows come before the button: the focus goes to the first of them.
-  const openedByButton = useRef(false);
+  // Opened with the keyboard, the new rows come before the button: the focus goes to the first row
+  // that was not on the folded list (the rows kept for the cards on show may stand anywhere in it).
+  const foldedRows = useRef<Set<string> | null>(null);
   useEffect(() => {
-    if (!openedByButton.current) return;
-    openedByButton.current = false;
-    if (expanded) listRef.current?.querySelectorAll<HTMLElement>('.board-tile')[folded.shown.length]?.focus();
-  }, [expanded, folded.shown.length]);
+    const before = foldedRows.current;
+    foldedRows.current = null;
+    if (before && expanded) listRef.current?.querySelectorAll<HTMLElement>('.board-tile')[sorted.findIndex((card) => !before.has(card.tmid))]?.focus();
+  }, [expanded, sorted]);
   const dockCards = [focus, right].flatMap((card) => (card ? [{ card, pane: pair ? paneOf(card.tmid) : null }] : []));
 
   if (board.games === null) {
@@ -397,8 +407,8 @@ export function LiveTab({
         ))}
       </ul>
       {foldable ? (
-        <button type="button" className="board-more" aria-expanded={expanded} aria-controls={listId} onClick={() => {
-            openedByButton.current = true;
+        <button ref={moreRef} type="button" className="board-more" aria-expanded={expanded} aria-controls={listId} onClick={() => {
+            foldedRows.current = new Set(folded.shown.map((card) => card.tmid));
             setExpanded(!expanded);
           }}
           data-testid="board-more"

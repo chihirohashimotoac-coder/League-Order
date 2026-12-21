@@ -175,3 +175,17 @@ export async function tapPanelRow(page: Page, index: number): Promise<void> {
   const at = (await row.boundingBox())!;
   await page.mouse.click(at.x + at.width / 2, at.y + at.height / 2);
 }
+
+/** The page has its full height (the card's sheets are read): a scroll asked for now is not cut short. */
+export async function settled(page: Page): Promise<void> {
+  let last = -1;
+  await expect
+    .poll(async () => {
+      const now = await page.evaluate(() => document.documentElement.scrollHeight);
+      const same = now === last;
+      last = now;
+      await page.waitForTimeout(250);
+      return same;
+    })
+    .toBe(true);
+}
