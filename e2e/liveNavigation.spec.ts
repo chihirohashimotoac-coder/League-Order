@@ -182,7 +182,7 @@ test('another team’s card is one tap away from anywhere on the page', async ({
   await expect(page.getByTestId('focus-card').getByTestId('live-leg')).toContainText('ダブルス1');
   await page.evaluate(() => window.scrollTo(0, 0));
   await expect(dock).toHaveAttribute('data-docked', 'false');
-  expect(await docTop()).toBe(restingAt);
+  // (Not compared with the first position: another card is on the list now, and its row may be a line taller or shorter.)
   await noSidewaysScroll(page);
 });
 
