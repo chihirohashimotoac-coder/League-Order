@@ -189,6 +189,21 @@ describe('Elo+ (スタッツの切替)', () => {
     expect((await loadSnapshot(ATDO, TDID))?.result.matchCount).toBe(5);
   });
 
+  it('a card with a result but a game row gone does not replace the complete saved result', async () => {
+    stubN01(ATDO, () => null, { lg_result: result });
+    open(ATDO, TDID);
+    await openElo();
+    await vi.waitFor(async () => expect((await loadSnapshot(ATDO, TDID))?.result.matchCount).toBe(5));
+    cleanup();
+
+    stubN01(ATDO, () => null, { lg_result: result }, () => c001Rows().filter((_row, i) => i !== 1));
+    open(ATDO, TDID);
+    await openElo();
+    await vi.waitFor(() => expect(screen.getByTestId('moneyball-stats').textContent).toContain('4試合を集計'));
+    await new Promise((resolve) => setTimeout(resolve, 100));
+    expect((await loadSnapshot(ATDO, TDID))?.result.matchCount).toBe(5);
+  });
+
   it('a game still being played in an open card is not a gap: the result is saved', async () => {
     stubN01(ATDO, () => null, {}, lostEnd({}));
     open(ATDO, TDID);

@@ -225,7 +225,6 @@ export default function WatchPage({ initialTab, onNavigate }: { initialTab: Watc
     leagueId: league?.id ?? null,
     tournamentId: tdid,
     data: data.kind === 'ready' ? data.value : null,
-    fetchedAt: data.kind === 'ready' ? data.fetchedAt : 0,
     failure: seasons.kind === 'error' ? seasons.message : data.kind === 'error' ? data.message : null,
     api,
   });

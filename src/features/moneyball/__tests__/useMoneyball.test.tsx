@@ -4,7 +4,8 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { cleanup, fireEvent, render, renderHook, screen, waitFor } from '@testing-library/react';
 import { MatchesApi } from '../../matches/api';
 import type { SeasonData } from '../../matches/ui/useMatchContext';
-import { c001Rows, list, tournamentDoc, TDID } from '../../matches/testFixtures';
+import { useSeasonData } from '../../matches/ui/useMatchContext';
+import { c001Rows, fixtures, gameRow, list, side, tournamentDoc, TDID } from '../../matches/testFixtures';
 import { loadSnapshot, saveSnapshot } from '../cache';
 import { computeMoneyball } from '../eloEngine';
 import { MoneyballSection, MoneyballStats } from '../ui/MoneyballViews';
@@ -15,7 +16,7 @@ beforeEach(() => {
   globalThis.indexedDB = new IDBFactory();
   vi.stubGlobal('fetch', async (input: string) => {
     const path = new URL(input).pathname.replace('/api/v1/', '');
-    const body: Record<string, unknown> = { 'tournament/get': tournamentDoc(), 'match/list': list(c001Rows()), 'tournament/stats': { result: 0, stats: {} } };
+    const body: Record<string, unknown> = { 'tournament/get': tournamentDoc(), 'match/list': list(c001Rows()), 'tournament/stats': { result: 0, stats: { a1: { score: 1000, darts: 60, tpid: 'AAAA', oname: 'A1' } } }, 'league/schedule/get': fixtures(), 'tournament/standings': { result: 0, groups: [] } };
     return new Response(JSON.stringify(body[path]), { status: 200 });
   });
 });
@@ -29,25 +30,88 @@ type Props = Parameters<typeof useMoneyball>[0];
 async function seasonData(api: MatchesApi): Promise<SeasonData> {
   const season = await api.season(TDID);
   const games = await api.seasonGames(TDID);
-  return { season, games: games.games, fixtures: [], cards: [], standings: null, standingsError: null, unreadableGames: 0, truncated: false, pending: false, gamesError: null, fixturesError: null };
+  return { season, games: games.games, gamesReadAt: 100, fixtures: [], cards: [], standings: null, standingsError: null, unreadableGames: 0, truncated: false, pending: false, gamesError: null, fixturesError: null };
 }
 
-describe('useMoneyball', () => {
-  it('a season shown again from the same reads keeps the time it was first read', async () => {
+/** 観戦画面と同じつなぎ方: シーズンの読み取りを Elo+ に渡す。 */
+function useWatched({ api, tid, enabled }: { api: MatchesApi; tid: string; enabled: boolean }) {
+  const load = useSeasonData(api, tid);
+  return useMoneyball({ enabled, leagueId: 'lg', tournamentId: tid, data: load.kind === 'ready' ? load.value : null, failure: null, api });
+}
+
+const settle = (): Promise<void> => new Promise((resolve) => setTimeout(resolve, 50));
+const otherTab = async (savedAt: number): Promise<void> => {
+  const games = [play(['a'], ['b'], 2, 0)];
+  await saveSnapshot({ leagueId: 'lg', tournamentId: TDID, savedAt, teams: [], players: [], result: computeMoneyball(games, []) }, games);
+};
+
+describe('保存の時刻は試合一覧を取得した時刻', () => {
+  afterEach(() => vi.restoreAllMocks());
+
+  it('a season left before its standings arrived keeps the time of its game list', async () => {
+    const answer = globalThis.fetch;
+    let release = (): void => {};
+    const held = new Promise<void>((resolve) => (release = resolve));
+    vi.stubGlobal('fetch', async (input: string) => {
+      if (input.includes('tournament/standings') && input.includes(TDID)) await held;
+      return answer(input);
+    });
+    const now = vi.spyOn(Date, 'now').mockReturnValue(100);
+    const api = new MatchesApi();
+    const hook = renderHook(useWatched, { initialProps: { api, tid: TDID, enabled: false } });
+    await settle();
+    hook.rerender({ api, tid: 'other', enabled: false });
+    await otherTab(150);
+    now.mockReturnValue(200);
+    hook.rerender({ api, tid: TDID, enabled: true });
+    release();
+    await waitFor(() => expect(hook.result.current.result?.matchCount).toBe(5));
+    await settle();
+    expect((await loadSnapshot('lg', TDID))?.savedAt).toBe(150);
+  });
+
+  it('a refresh is saved with its own time, not that of the list it replaces', async () => {
+    const answer = globalThis.fetch;
+    const now = vi.spyOn(Date, 'now').mockReturnValue(100);
+    const hook = renderHook(useWatched, { initialProps: { api: new MatchesApi(), tid: TDID, enabled: true } });
+    await waitFor(async () => expect((await loadSnapshot('lg', TDID))?.savedAt).toBe(100));
+    await otherTab(150);
+    now.mockReturnValue(200);
+    const extra = gameRow('c002', 'CCCC', 'DDDD', 'sg01', [side('CCCC', [['c1', 'C1']], 2, 900, 45), side('DDDD', [['d1', 'D1']], 0, 700, 42)]);
+    vi.stubGlobal('fetch', async (input: string) => (input.includes('match/list') ? new Response(JSON.stringify(list([...c001Rows(), extra]))) : answer(input)));
+    hook.rerender({ api: new MatchesApi(), tid: TDID, enabled: true });
+    await waitFor(() => expect(hook.result.current.result?.matchCount).toBe(6));
+    await waitFor(async () => expect((await loadSnapshot('lg', TDID))?.savedAt).toBe(200));
+  });
+
+  it('season stats that answer with no figures keep the saved ones', async () => {
     const api = new MatchesApi();
     const data = await seasonData(api);
-    const props: Props = { enabled: true, leagueId: 'lg', tournamentId: TDID, data, fetchedAt: 100, failure: null, api };
-    const hook = renderHook((p: Props) => useMoneyball(p), { initialProps: props });
-    await waitFor(async () => expect((await loadSnapshot('lg', TDID))?.savedAt).toBe(100));
-    hook.rerender({ ...props, data: { ...data }, fetchedAt: 200 });
-    await waitFor(() => expect(hook.result.current.result).not.toBeNull());
-    await new Promise((resolve) => setTimeout(resolve, 50));
-    expect((await loadSnapshot('lg', TDID))?.savedAt).toBe(100);
+    const games = [play(['a'], ['b'], 2, 0)];
+    const players = [{ playerId: 'a', name: 'A', compositeStatsValue: 60 }];
+    await saveSnapshot({ leagueId: 'lg', tournamentId: TDID, savedAt: 1, teams: [], players, result: computeMoneyball(games, players) }, games);
+    api.playerStats = () => Promise.resolve([]);
+    const hook = renderHook((p: Props) => useMoneyball(p), { initialProps: { enabled: true, leagueId: 'lg', tournamentId: TDID, data, failure: null, api } });
+    await waitFor(() => expect(hook.result.current.notice).toContain('3DA'));
+    await settle();
+    expect(hook.result.current.isStale).toBe(true);
+    expect((await loadSnapshot('lg', TDID))?.savedAt).toBe(1);
+  });
+});
+
+describe('useMoneyball', () => {
+  it('a season shown again from the same reads keeps the time of the read', async () => {
+    const api = new MatchesApi();
+    vi.spyOn(Date, 'now').mockReturnValue(100);
+    const first = (await api.seasonGames(TDID)).readAt;
+    vi.spyOn(Date, 'now').mockReturnValue(200);
+    expect([first, (await api.seasonGames(TDID)).readAt]).toEqual([100, 100]);
+    vi.restoreAllMocks();
   });
 
   it('a failed re-read shows what another tab saved in the meantime', async () => {
     const api = new MatchesApi();
-    const props: Props = { enabled: true, leagueId: 'lg', tournamentId: TDID, data: null, fetchedAt: 0, failure: null, api };
+    const props: Props = { enabled: true, leagueId: 'lg', tournamentId: TDID, data: null, failure: null, api };
     const hook = renderHook((p: Props) => useMoneyball(p), { initialProps: props });
     await new Promise((resolve) => setTimeout(resolve, 50));
     const games = [play(['a'], ['b'], 2, 0)];
@@ -57,25 +121,10 @@ describe('useMoneyball', () => {
     expect(hook.result.current.divisions).toEqual(['A', 'B']);
   });
 
-  it('reads made while Elo+ was not shown keep their first time: a newer save of another tab stays', async () => {
-    const api = new MatchesApi();
-    const data = await seasonData(api);
-    const props: Props = { enabled: false, leagueId: 'lg', tournamentId: TDID, data, fetchedAt: 100, failure: null, api };
-    const hook = renderHook((p: Props) => useMoneyball(p), { initialProps: props });
-    const games = [play(['a'], ['b'], 2, 0)];
-    await saveSnapshot({ leagueId: 'lg', tournamentId: TDID, savedAt: 150, teams: [], players: [], result: computeMoneyball(games, []) }, games);
-    // 別のシーズンを経由して戻り、初めて Elo+ を開く (応答は使い回し、取得時刻だけが新しい)。
-    hook.rerender({ ...props, data: null, tournamentId: 'other' });
-    hook.rerender({ ...props, enabled: true, data: { ...data }, fetchedAt: 200 });
-    await waitFor(() => expect(hook.result.current.result?.matchCount).toBe(5));
-    await new Promise((resolve) => setTimeout(resolve, 50));
-    expect((await loadSnapshot('lg', TDID))?.savedAt).toBe(150);
-  });
-
   it('a game list that fails shows what another tab saved in the meantime', async () => {
     const api = new MatchesApi();
     const data = await seasonData(api);
-    const props: Props = { enabled: true, leagueId: 'lg', tournamentId: TDID, data: { ...data, games: [], pending: true }, fetchedAt: 100, failure: null, api };
+    const props: Props = { enabled: true, leagueId: 'lg', tournamentId: TDID, data: { ...data, games: [], pending: true }, failure: null, api };
     const hook = renderHook((p: Props) => useMoneyball(p), { initialProps: props });
     await new Promise((resolve) => setTimeout(resolve, 50));
     const games = [play(['a'], ['b'], 2, 0)];
@@ -89,12 +138,12 @@ describe('useMoneyball', () => {
     const api = new MatchesApi();
     const data = await seasonData(api);
     api.playerStats = () => Promise.reject(new Error('HTTP 429'));
-    const props: Props = { enabled: true, leagueId: 'lg', tournamentId: TDID, data: null, fetchedAt: 0, failure: null, api };
+    const props: Props = { enabled: true, leagueId: 'lg', tournamentId: TDID, data: null, failure: null, api };
     const hook = renderHook((p: Props) => useMoneyball(p), { initialProps: props });
     await new Promise((resolve) => setTimeout(resolve, 50));
     const games = [play(['a'], ['b'], 2, 0)];
     await saveSnapshot({ leagueId: 'lg', tournamentId: TDID, savedAt: 1, teams: [], players: [], result: computeMoneyball(games, []) }, games);
-    hook.rerender({ ...props, data, fetchedAt: 100 });
+    hook.rerender({ ...props, data });
     await waitFor(() => expect(hook.result.current.isStale).toBe(true));
     expect(hook.result.current.result?.matchCount).toBe(1);
   });

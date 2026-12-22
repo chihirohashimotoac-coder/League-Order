@@ -109,6 +109,8 @@ export interface GameList {
    * the list is not known to be whole. A later read usually settles it.
    */
   unsure: boolean;
+  /** 使い回す一覧を n01 へ取りに行った時刻 (最初のページ)。`live` の読み取りにはない。 */
+  readAt?: number;
 }
 
 /**
@@ -137,6 +139,7 @@ const GAME_FIELDS = 'mid,tdid,tmid,schid,scid,match_type,title,startTime,endMatc
 
 export class MatchesApi {
   private readonly memo = new Map<string, Promise<unknown>>();
+  private readonly memoAt = new Map<string, number>();
   private readonly inflight = new Map<string, Promise<unknown>>();
   /** The signal each in-flight read was sent with: a read already being aborted is never handed on. */
   private readonly inflightSignal = new WeakMap<Promise<unknown>, AbortSignal | undefined>();
@@ -216,6 +219,7 @@ export class MatchesApi {
     const pending = this.send(operation, params);
     pending.catch(() => this.memo.delete(key));
     this.memo.set(key, pending);
+    this.memoAt.set(key, this.now());
     return pending;
   }
 
@@ -284,7 +288,8 @@ export class MatchesApi {
     let unsure = false;
     let previous: GameRow[] = [];
     const seen = new Set<string>();
-    const stopped = (error: unknown): GameList & { failedAfter: string } => ({ games, unreadable, truncated: true, unsure, failedAfter: error instanceof Error ? error.message : String(error) });
+    let readAt: number | undefined;
+    const stopped = (error: unknown): GameList & { failedAfter: string } => ({ games, unreadable, truncated: true, unsure, readAt, failedAfter: error instanceof Error ? error.message : String(error) });
     for (let page = 0; page < SEASON_ROWS_MAX_PAGES; page += 1) {
       let result: RowsPage;
       try {
@@ -293,6 +298,8 @@ export class MatchesApi {
         if (page === 0) throw error;
         return stopped(error);
       }
+      // 後のページは後で読むので、最初のページの時刻が一覧のいちばん古い時刻。
+      if (page === 0) readAt = this.memoAt.get(this.key('match/list', params(0, MATCH_ROWS_PAGE)));
       if (page > 0 && tiedAtBoundary(previous, result.games)) unsure = true;
       previous = result.games;
       for (const game of result.games) {
@@ -303,7 +310,7 @@ export class MatchesApi {
         seen.add(game.mid);
       }
       unreadable += result.unreadable;
-      if (result.rows < MATCH_ROWS_PAGE) return { games, unreadable, truncated: false, unsure };
+      if (result.rows < MATCH_ROWS_PAGE) return { games, unreadable, truncated: false, unsure, readAt };
     }
     // すべてのページが満杯: 上限の先に 1 件もなければ全試合。
     let after: RowsPage;
@@ -312,7 +319,7 @@ export class MatchesApi {
     } catch (error) {
       return stopped(error);
     }
-    return { games, unreadable, truncated: after.rows > 0, unsure };
+    return { games, unreadable, truncated: after.rows > 0, unsure, readAt };
   }
 
   /**

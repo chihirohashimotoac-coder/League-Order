@@ -68,10 +68,28 @@ describe('moneyball cache', () => {
     const broken = [matches[0], { ...matches[1], teamA: { ...matches[1].teamA, players: [] } }, play(['c'], ['d'], 2, 0)];
     await saveSnapshot({ ...snapshot('t1', 3, broken), partial: true }, broken);
     expect((await loadSnapshot('lg', 't1'))?.savedAt).toBe(1);
-    // 保存が欠けありのもの同士は、件数の条件だけ。
-    await saveSnapshot({ ...snapshot('t2', 1), partial: true }, matches);
-    await saveSnapshot({ ...snapshot('t2', 2, other), partial: true }, other);
-    expect((await loadSnapshot('lg', 't2'))?.savedAt).toBe(2);
+  });
+
+  it('a partial save is not replaced by a partial read that lost one of its games', async () => {
+    const [c, d] = [play(['c'], ['d'], 2, 0), play(['e'], ['f'], 2, 0)];
+    await saveSnapshot({ ...snapshot('t1', 1, [...matches, c]), partial: true }, [...matches, c]);
+    await saveSnapshot({ ...snapshot('t1', 2, [matches[0], c, d]), partial: true }, [matches[0], c, d]);
+    expect((await loadSnapshot('lg', 't1'))?.savedAt).toBe(1);
+  });
+
+  it('a read that lost a player’s 3DA does not replace the save that has it', async () => {
+    const stats = (value: number | null) => ['a', 'b'].map((id) => ({ playerId: id, name: id, compositeStatsValue: id === 'b' ? value : 60 }));
+    const games = [play(['a'], ['b'], 2, 0)];
+    await saveSnapshot({ ...snapshot('t1', 1, games), players: stats(50) }, games);
+    await saveSnapshot({ ...snapshot('t1', 2, games), players: stats(null) }, games);
+    expect((await loadSnapshot('lg', 't1'))?.savedAt).toBe(1);
+  });
+
+  it('with every row read, a game n01 deleted leaves the save even while the season is partial', async () => {
+    await saveSnapshot(snapshot('t1', 1), matches);
+    const left = [matches[0]];
+    await saveSnapshot({ ...snapshot('t1', 2, left), partial: true, allRows: true }, left);
+    expect((await loadSnapshot('lg', 't1'))?.savedAt).toBe(2);
   });
 
   it('a recompute never mixes the games of one save with the season figures of another', async () => {
