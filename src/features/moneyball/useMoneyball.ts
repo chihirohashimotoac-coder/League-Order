@@ -1,0 +1,104 @@
+import { useEffect, useState } from 'react';
+import { describeN01Error } from '../../integrations/n01/client';
+import type { MatchesApi } from '../matches/api';
+import { seasonGamesGap } from '../matches/ui/useMatchContext';
+import type { SeasonData } from '../matches/ui/useMatchContext';
+import { toBaseStats, toMatchInputs } from './adapter';
+import { loadSnapshot, saveSnapshot } from './cache';
+import type { MoneyballSnapshot } from './cache';
+import { computeMoneyball } from './eloEngine';
+import type { MoneyballLeagueResult } from './types';
+
+export interface MoneyballView {
+  result: MoneyballLeagueResult | null;
+  teams: ReadonlyMap<string, string>;
+  /** 保存した結果を表示している (今の n01 の内容とは限らない)。 */
+  isStale: boolean;
+  savedAt: number | null;
+  loading: boolean;
+  /** 読めなかった理由や、表示に欠けがあること。 */
+  notice: string | null;
+}
+
+interface Live {
+  key: string;
+  result: MoneyballLeagueResult;
+  /** 3DA を読めなかった: 保存済みがあればそちらを優先する。 */
+  withoutStats: string | null;
+}
+
+const NO_TEAMS: ReadonlyMap<string, string> = new Map();
+
+export function useMoneyball({
+  enabled,
+  leagueId,
+  tournamentId,
+  data,
+  failure,
+  api,
+}: {
+  enabled: boolean;
+  leagueId: string | null;
+  tournamentId: string | null;
+  data: SeasonData | null;
+  /** シーズン一覧・シーズン本体を読めなかった理由。 */
+  failure: string | null;
+  api: MatchesApi;
+}): MoneyballView {
+  const key = `${leagueId}|${tournamentId}`;
+  const [cached, setCached] = useState<{ key: string; snapshot: MoneyballSnapshot | null }>({ key: '', snapshot: null });
+  const [live, setLive] = useState<Live | null>(null);
+  const season = data && data.season.tournamentId === tournamentId ? data : null;
+  const gap = season ? seasonGamesGap(season) : null;
+
+  useEffect(() => {
+    if (!enabled || !leagueId) return;
+    let alive = true;
+    void loadSnapshot(leagueId, tournamentId).then((snapshot) => alive && setCached({ key, snapshot }));
+    return () => {
+      alive = false;
+    };
+  }, [enabled, leagueId, tournamentId, key]);
+
+  useEffect(() => {
+    setLive(null);
+    if (!enabled || !leagueId || !tournamentId || !season || gap) return;
+    let alive = true;
+    const matches = toMatchInputs(season.season, season.games);
+    const teams = [...season.season.teams.entries()];
+    api.playerStats(tournamentId).then(
+      (rows) => {
+        if (!alive) return;
+        const players = toBaseStats(rows);
+        const result = computeMoneyball(matches, players);
+        setLive({ key, result, withoutStats: null });
+        // 同時刻の試合がページ境界に来た一覧は欠けがありうる: 保存済みを上書きしない。
+        if (!season.unsureGames) void saveSnapshot({ leagueId, tournamentId, savedAt: Date.now(), teams, players, result }, matches);
+      },
+      (error: unknown) => alive && setLive({ key, result: computeMoneyball(matches, []), withoutStats: describeN01Error(error) }),
+    );
+    return () => {
+      alive = false;
+    };
+  }, [enabled, leagueId, tournamentId, key, season, gap, api]);
+
+  const snapshot = cached.key === key ? cached.snapshot : null;
+  const current = live?.key === key ? live : null;
+  const problem = failure ?? (season && !season.pending ? gap : null) ?? current?.withoutStats ?? null;
+
+  if (current && !(current.withoutStats && snapshot)) {
+    const notices = [
+      current.withoutStats ? `3DA を取得できないため、勝負強さは表示できません (${current.withoutStats})。` : null,
+      season?.unsureGames ? '試合一覧のページ境界で一部の試合が欠けている可能性があります (この結果は保存しません)。' : null,
+    ].filter(Boolean);
+    return { result: current.result, teams: season?.season.teams ?? NO_TEAMS, isStale: false, savedAt: null, loading: false, notice: notices.join(' ') || null };
+  }
+  return {
+    result: snapshot?.result ?? null,
+    teams: snapshot ? new Map(snapshot.teams) : NO_TEAMS,
+    isStale: !!snapshot,
+    savedAt: snapshot?.savedAt ?? null,
+    loading: !problem && !(season && !season.pending && gap),
+    notice: problem,
+  };
+}

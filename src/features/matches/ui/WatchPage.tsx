@@ -40,6 +40,9 @@ import { BrowseLinks, BrowseView, startBrowse } from './BrowseView';
 import { FollowedView } from './FollowedView';
 import type { BrowseCategory } from '../browse';
 import { browseLabel } from '../browse';
+import { isMoneyballEnabled } from '../../moneyball/config';
+import { useMoneyball } from '../../moneyball/useMoneyball';
+import { MoneyballSection, MoneyballTab } from '../../moneyball/ui/MoneyballViews';
 
 /**
  * 観戦 (WATCH): one page for any n01 league, with or without a team. Four tabs —
@@ -133,7 +136,8 @@ export default function WatchPage({ initialTab, onNavigate }: { initialTab: Watc
   const listed = seasons.kind === 'ready' ? seasons.value.find((entry) => entry.tournamentId === tdid) : undefined;
   // 開催前 (準備中・受付中・リーグ表作成中) は、日程・試合・順位を読まない (確定していないものを出さない)。
   const data = useSeasonData(tdid ? api : null, tdid, listed ? isBeforeStart(listed.status) : false);
-  const [tab, setTabState] = useState<WatchTab>(() => {
+  // 裏ランキングは対象リーグだけのタブ (アドレスには載せない)。
+  const [tabState, setTabState] = useState<WatchTab | 'moneyball'>(() => {
     const requested = takeRequestedWatchTab();
     return link?.card ? 'results' : (link?.tab ?? requested ?? initialTab);
   });
@@ -141,9 +145,6 @@ export default function WatchPage({ initialTab, onNavigate }: { initialTab: Watc
   useEffect(() => {
     if (link?.tab && !link.card) setTabState(link.tab);
   }, [link?.tab, link?.card]);
-  useEffect(() => {
-    rememberedTab = tab;
-  }, [tab]);
   // A link to a card (pasted into the address bar, or the browser's forward button) shows it.
   useEffect(() => {
     if (link?.card) setTabState('results');
@@ -197,6 +198,12 @@ export default function WatchPage({ initialTab, onNavigate }: { initialTab: Watc
   // シーズン本体の状態を優先し、欠けていれば一覧の状態 (どちらも n01 の値、推測で補わない)。
   const notStarted = league !== null && season !== null && isBeforeStart(season.status ?? listed?.status ?? null);
   const bracketEvent = league !== null && season !== null && !notStarted && season.divisions.length === 0 ? season : null;
+  // ディビジョンのない大会の表示には裏ランキングを出さない。
+  const moneyball = league !== null && !bracketEvent && isMoneyballEnabled(league.id);
+  const tab = tabState === 'moneyball' && !moneyball ? 'stats' : tabState;
+  useEffect(() => {
+    if (tab !== 'moneyball') rememberedTab = tab;
+  }, [tab]);
   const teamMap = useRegisteredTeamMap(season);
   const registered = useMemo(() => [...teamMap.keys()], [teamMap]);
   const [player, setPlayer] = useState<PlayerRef | null>(null);
@@ -210,6 +217,14 @@ export default function WatchPage({ initialTab, onNavigate }: { initialTab: Watc
     setPlayer(null);
     setStatsView(STATS_VIEW);
   }, [tdid]);
+  const moneyballView = useMoneyball({
+    enabled: moneyball && (tab === 'moneyball' || player !== null),
+    leagueId: league?.id ?? null,
+    tournamentId: tdid,
+    data: data.kind === 'ready' ? data.value : null,
+    failure: seasons.kind === 'error' ? seasons.message : data.kind === 'error' ? data.message : null,
+    api,
+  });
   // アドレスのチーム (`e`、選手ページでないとき): 次戦の相手などをリンクで開いたチーム。
   const linkedTeam = league && link?.team && !link.player && !link.mid ? link.team : null;
   const sheetTeam = linkedTeam ?? team;
@@ -281,11 +296,11 @@ export default function WatchPage({ initialTab, onNavigate }: { initialTab: Watc
     ) : null;
   const closeGame = (): void => closeWatchLink(link?.card ? { ...base, card: link.card, ...(link.game ? { game: link.game } : {}) } : Object.keys(base).length ? base : null);
 
-  const setTab = (next: WatchTab): void => {
+  const setTab = (next: WatchTab | 'moneyball'): void => {
     // The chosen match belongs to the tab it was opened on.
     if (gameMid) replaceWatchLink(base);
     // A link that names its tab keeps naming the one shown (a reload stays on it).
-    else if (link?.tab && link.league) replaceWatchLink({ ...base, tab: next });
+    else if (next !== 'moneyball' && link?.tab && link.league) replaceWatchLink({ ...base, tab: next });
     wantDraw.current = null;
     setTabState(next);
   };
@@ -298,7 +313,7 @@ export default function WatchPage({ initialTab, onNavigate }: { initialTab: Watc
     setNow(false);
   };
   const changeSeason = (next: string): void => {
-    if (link) replaceWatchLink(league ? { league: league.id, season: next, ...(link.tab ? { tab } : {}) } : null);
+    if (link) replaceWatchLink(league ? { league: league.id, season: next, ...(link.tab && tab !== 'moneyball' ? { tab } : {}) } : null);
     setTournamentId(next);
   };
   // A game, from wherever it is opened (a league's results, a competition, a link, the search):
@@ -549,7 +564,7 @@ export default function WatchPage({ initialTab, onNavigate }: { initialTab: Watc
   );
   const tabs = (
     <div className="segmented" role="tablist" aria-label="表示" onKeyDown={onTabListKeyDown}>
-      {TABS.map(([key, label]) => (
+      {(moneyball ? [...TABS, ['moneyball', '裏ランキング'] as const] : TABS).map(([key, label]) => (
         <button
           key={key}
           type="button"
@@ -583,7 +598,7 @@ export default function WatchPage({ initialTab, onNavigate }: { initialTab: Watc
             api={api}
             factory={factory}
             tdid={target.id}
-            tab={tab}
+            tab={tab === 'moneyball' ? 'stats' : tab}
             onGame={openGame}
             link={{ tournament: target.id }}
             onTitle={(title) => setHubTitle((held) => (held?.id === target.id && held.title === title ? held : { id: target.id, title }))}
@@ -639,7 +654,7 @@ export default function WatchPage({ initialTab, onNavigate }: { initialTab: Watc
             api={api}
             factory={factory}
             tdid={bracketEvent.tournamentId}
-            tab={tab}
+            tab={tab === 'moneyball' ? 'stats' : tab}
             onGame={openGame}
             link={base}
             onMatches={(matches, labels) => setHubMatches({ matches, labels })}
@@ -656,12 +671,12 @@ export default function WatchPage({ initialTab, onNavigate }: { initialTab: Watc
             {/* 途中のページで止まった一覧は上限の案内ではなく、取得エラー (再試行) として出す。 */}
             <ListCoverage state={{ truncated: data.value.truncated && !data.value.gamesError, unreadable: data.value.unreadableGames, unsure: data.value.unsureGames }} kind="season" />
             {/* 日程・試合一覧はスタッツ以外のタブが使う: 読み込み中・取得エラーはそこにだけ出す (スタッツ・選手検索は止めない)。 */}
-            {tab !== 'stats' && data.value.pending ? (
+            {tab !== 'stats' && tab !== 'moneyball' && data.value.pending ? (
               <p className="muted small-text" role="status">
                 <span className="spinner" aria-hidden="true" /> 日程・試合一覧を読み込み中…
               </p>
             ) : null}
-            {tab !== 'stats' && (data.value.gamesError || data.value.fixturesError) ? (
+            {tab !== 'stats' && tab !== 'moneyball' && (data.value.gamesError || data.value.fixturesError) ? (
               <Retry message={[data.value.gamesError ? `試合一覧: ${data.value.gamesError}` : '', data.value.fixturesError ? `日程: ${data.value.fixturesError}` : ''].filter(Boolean).join(' ・ ')} onRetry={() => setRefresh((n) => n + 1)} />
             ) : null}
             {tab !== 'stats' && data.value.pending ? null : (
@@ -705,9 +720,14 @@ export default function WatchPage({ initialTab, onNavigate }: { initialTab: Watc
                 }}
                 onClose={() => setPlayer(null)}
                 onPage={() => openPlayerPage(player.oid, player.teamId)}
+                extra={moneyball ? <MoneyballSection view={moneyballView} oid={player.oid} /> : null}
               />
             ) : null}
           </>
+        ) : null}
+        {/* 読み込み中・取得エラーでも保存済みの結果を出すので、上の分岐の外に置く。 */}
+        {tab === 'moneyball' && !notStarted ? (
+          <MoneyballTab view={moneyballView} onPlayer={data.kind === 'ready' ? openPlayer : undefined} />
         ) : null}
       </div>
       <BrowseLinks onBrowse={openBrowse} onFollowed={openFollowed} />

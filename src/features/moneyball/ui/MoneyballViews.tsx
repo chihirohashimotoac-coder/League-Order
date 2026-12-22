@@ -1,0 +1,211 @@
+import { useState } from 'react';
+import { Sparkline } from '../../matches/ui/PlayerCard';
+import { formatClock } from '../../matches/ui/useMatchContext';
+import { DEFAULT_MIN_MATCHES, UPSET_ELO_DIFF_THRESHOLD } from '../config';
+import type { MoneyballTag, PlayerMoneyballMetrics } from '../types';
+import type { MoneyballView } from '../useMoneyball';
+
+const TAG_LABEL: Record<MoneyballTag, string> = {
+  giant_killer: 'ジャイアントキラー',
+  clutch_winner: '接戦に強い',
+  high_firepower: '高火力',
+  tough_schedule: '強敵と多く対戦',
+};
+
+const signed = (value: number, digits: number): string => `${value > 0 ? '+' : ''}${value.toFixed(digits)}`;
+const percent = (wins: number, games: number): string => (games ? `${Math.round((wins / games) * 100)}%` : '—');
+
+type SortKey = 'elo' | 'giant' | 'clutch' | 'sos';
+
+const SORTS: Record<SortKey, { label: string; value: (p: PlayerMoneyballMetrics) => number | null; show: (p: PlayerMoneyballMetrics) => string; detail: (p: PlayerMoneyballMetrics) => string }> = {
+  elo: { label: '総合Elo', value: (p) => p.elo, show: (p) => p.elo.toFixed(0), detail: (p) => `直近 ${signed(p.lastDelta, 1)}` },
+  giant: { label: 'ジャイアントキラー', value: (p) => p.upsetPoints, show: (p) => `${p.upsetPoints.toFixed(2)}pt`, detail: (p) => `対格上 ${p.upsetWins}勝/${p.upsetGames}試合` },
+  clutch: {
+    label: '勝負強さ',
+    value: (p) => p.overperformance,
+    show: (p) => (p.overperformance === null ? '—' : signed(p.overperformance, 0)),
+    detail: (p) => `接戦 ${p.deciderWins}勝/${p.deciderGames}試合`,
+  },
+  sos: { label: '対戦強度', value: (p) => p.sos, show: (p) => p.sos.toFixed(0), detail: (p) => `Elo ${p.elo.toFixed(0)}` },
+};
+
+function Tags({ tags }: { tags: MoneyballTag[] }): React.JSX.Element {
+  return (
+    <>
+      {tags.map((tag) => (
+        <span key={tag} className="badge accent">
+          {TAG_LABEL[tag]}
+        </span>
+      ))}
+    </>
+  );
+}
+
+function Status({ view }: { view: MoneyballView }): React.JSX.Element {
+  return (
+    <>
+      {view.notice ? (
+        <p className="small-text notice warn" role="status">
+          {view.notice}
+        </p>
+      ) : null}
+      {view.isStale ? (
+        <p className="small-text notice info" role="status" data-testid="moneyball-stale">
+          {formatClock(view.savedAt)} に保存した結果を表示しています{view.loading ? ' (最新を取得中…)' : ' (最新とは限りません)'}。
+        </p>
+      ) : null}
+    </>
+  );
+}
+
+export function MoneyballTab({ view, onPlayer }: { view: MoneyballView; onPlayer?: (player: { oid: string; name: string; teamId: string | null }) => void }): React.JSX.Element {
+  const [sort, setSort] = useState<SortKey>('elo');
+  const [showAll, setShowAll] = useState(false);
+  const [team, setTeam] = useState('');
+  const players = view.result?.players ?? [];
+  const teamIds = [...new Set(players.map((p) => p.teamId))].sort((a, b) => (view.teams.get(a) ?? a).localeCompare(view.teams.get(b) ?? b, 'ja'));
+  // 別の季のチームが選ばれたままにしない。
+  const chosen = teamIds.includes(team) ? team : '';
+  const { value, show, detail } = SORTS[sort];
+  const rows = players
+    .filter((p) => (showAll || p.matches >= DEFAULT_MIN_MATCHES) && (!chosen || p.teamId === chosen))
+    .sort((a, b) => (value(b) ?? -Infinity) - (value(a) ?? -Infinity) || b.elo - a.elo || (a.key < b.key ? -1 : 1));
+  const skipped = Object.values(view.result?.skipped ?? {}).reduce((sum, n) => sum + n, 0);
+
+  return (
+    <section data-testid="moneyball-tab" aria-labelledby="moneyball-title">
+      <h3 id="moneyball-title" className="section-mini">
+        裏ランキング（Moneyball）
+      </h3>
+      <p className="small-text muted">
+        n01公式レートではなく、リーグ戦データから独自算出した参考指標です。ディビジョンをまたぐ対戦がないため、別ディビジョンの選手どうしの値は比較できません。
+      </p>
+      <Status view={view} />
+      {!view.result ? (
+        <p className="small-text muted" role="status">
+          {view.loading ? '集計中…' : '表示できる結果がありません。'}
+        </p>
+      ) : (
+        <>
+          <div className="chip-row" role="group" aria-label="並び替え">
+            {(Object.keys(SORTS) as SortKey[]).map((key) => (
+              <button key={key} type="button" className="chip" aria-pressed={sort === key} onClick={() => setSort(key)}>
+                {SORTS[key].label}
+              </button>
+            ))}
+          </div>
+          <div className="row wrap" style={{ gap: 8, alignItems: 'center' }}>
+            <label className="field">
+              <span>チーム</span>
+              <select value={chosen} onChange={(event) => setTeam(event.target.value)}>
+                <option value="">すべて</option>
+                {teamIds.map((id) => (
+                  <option key={id} value={id}>
+                    {view.teams.get(id) ?? id}
+                  </option>
+                ))}
+              </select>
+            </label>
+            <label className="small-text row" style={{ gap: 6, alignItems: 'center', minHeight: 44 }}>
+              <input type="checkbox" checked={showAll} onChange={(event) => setShowAll(event.target.checked)} />
+              全選手を表示 (既定は{DEFAULT_MIN_MATCHES}試合以上)
+            </label>
+          </div>
+          <p className="tiny muted">
+            {sort === 'giant' ? `対戦前の平均Eloが${UPSET_ELO_DIFF_THRESHOLD}以上高い相手への勝利を、人数の重みと期待勝率で加点します。` : null}
+            {sort === 'clutch' ? 'Elo の順位と 3DA の順位の差 (同じディビジョン内の百分位)。プラスは 3DA の割に勝っている選手です。接戦は、最後の 1 Leg で決まった試合です。' : null}
+            {sort === 'sos' ? '対戦相手の対戦前 Elo の平均 (人数の重み付き)。' : null}
+            {sort === 'elo' ? '初期値 1500。シーズンごとにリセットします。' : null}
+          </p>
+          {rows.length === 0 ? <p className="small-text muted">条件に合う選手がいません。</p> : null}
+          <ol className="moneyball-list">
+            {rows.map((p) => {
+              const rank = value(p) === null ? '—' : rows.findIndex((other) => value(other) === value(p)) + 1;
+              return (
+                <li key={p.key} data-testid="moneyball-row">
+                  <span className="moneyball-rank">{rank}</span>
+                  <span className="grow">
+                    {onPlayer && p.playerId ? (
+                      <button type="button" className="linklike" onClick={() => onPlayer({ oid: p.playerId!, name: p.name, teamId: p.teamId })}>
+                        {p.name}
+                      </button>
+                    ) : (
+                      <strong>{p.name}</strong>
+                    )}
+                    {p.matches < DEFAULT_MIN_MATCHES ? <span className="badge warn">暫定</span> : null}
+                    <Tags tags={p.tags} />
+                    <span className="tiny muted moneyball-sub">
+                      {view.teams.get(p.teamId) ?? p.teamId} ・ {p.matches}試合 ・ {detail(p)}
+                    </span>
+                  </span>
+                  <strong className="moneyball-value">{show(p)}</strong>
+                </li>
+              );
+            })}
+          </ol>
+          <p className="tiny muted">
+            {view.result.matchCount}試合を集計{skipped ? ` (人数不足・未終了などの${skipped}試合は除外)` : ''}。試合はゲーム (シングルス・ダブルス・ガロンの 1 枠) を数えます。
+          </p>
+        </>
+      )}
+    </section>
+  );
+}
+
+/** 選手カードの「マネーボール指標」。 */
+export function MoneyballSection({ view, oid }: { view: MoneyballView; oid: string }): React.JSX.Element {
+  const p = view.result?.players.find((entry) => entry.playerId === oid);
+  return (
+    <div data-testid="moneyball-card">
+      <h3 className="section-mini">
+        マネーボール指標 {p && p.matches < DEFAULT_MIN_MATCHES ? <span className="badge warn">暫定</span> : null}
+      </h3>
+      <Status view={view} />
+      {p ? (
+        <>
+          <div className="pc-top">
+            <div>
+              <span className="muted small-text">総合Elo (直近 {signed(p.lastDelta, 1)})</span>
+              <div className="pc-big">{p.elo.toFixed(0)}</div>
+            </div>
+            <Sparkline values={p.history} label="総合Elo の推移" />
+          </div>
+          <dl className="pc-grid">
+            <div>
+              <dt>対格上</dt>
+              <dd>
+                {p.upsetWins}勝/{p.upsetGames}試合 <span className="muted">({percent(p.upsetWins, p.upsetGames)})</span>
+              </dd>
+            </div>
+            <div>
+              <dt>Upset pt</dt>
+              <dd>{p.upsetPoints.toFixed(2)}</dd>
+            </div>
+            <div>
+              <dt>対戦強度 (SoS)</dt>
+              <dd>{p.sos.toFixed(0)}</dd>
+            </div>
+            <div>
+              <dt>勝負強さ</dt>
+              <dd>{p.overperformance === null ? '—' : signed(p.overperformance, 0)}</dd>
+            </div>
+            <div>
+              <dt>接戦勝率</dt>
+              <dd>
+                {percent(p.deciderWins, p.deciderGames)} <span className="muted">({p.deciderGames}試合)</span>
+              </dd>
+            </div>
+          </dl>
+          {p.tags.length ? (
+            <p className="chip-row">
+              <Tags tags={p.tags} />
+            </p>
+          ) : null}
+        </>
+      ) : (
+        <p className="small-text muted">{view.loading ? '集計中…' : '集計対象の試合がありません。'}</p>
+      )}
+      <p className="muted tiny">n01公式レートではなく、リーグ戦データから独自算出した参考指標です。</p>
+    </div>
+  );
+}

@@ -1062,6 +1062,10 @@ input[type='range'] {
     flex: 1 1 auto;
     padding-inline: 6px;
   }
+  /* 5 タブ (ATDO の裏ランキングがあるとき) は余白を詰めて、320px でも全文を出す。 */
+  .watch .segmented[role='tablist']:has(> :nth-child(5)) > button {
+    padding-inline: 1px;
+  }
 }
 
 .segmented.wrap button {
@@ -11421,4 +11425,38 @@ html:has(.sheet.watch-picker) body {
   flex: 0 0 auto;
   font-size: 12px;
   letter-spacing: 0.04em;
+}
+
+/* 裏ランキング (Moneyball): 順位・名前と内訳・値の 1 行。 */
+.moneyball-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+
+.moneyball-list li {
+  display: flex;
+  gap: 8px;
+  align-items: flex-start;
+  padding: 8px 0;
+  border-bottom: 1px solid var(--color-border);
+}
+
+.moneyball-list .badge {
+  margin-left: 6px;
+}
+
+.moneyball-rank {
+  min-width: 2.5ch;
+  text-align: right;
+  color: var(--color-text-secondary);
+  font-variant-numeric: tabular-nums;
+}
+
+.moneyball-sub {
+  display: block;
+}
+
+.moneyball-value {
+  font-variant-numeric: tabular-nums;
 }

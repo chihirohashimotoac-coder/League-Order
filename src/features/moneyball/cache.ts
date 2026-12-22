@@ -1,0 +1,84 @@
+import { ALGO_VERSION } from './config';
+import { computeMoneyball } from './eloEngine';
+import type { MoneyballLeagueResult, MoneyballMatchInput, PlayerBaseStats } from './types';
+
+/**
+ * 終了ゲーム (`match_cache`) と計算済みの結果 (`snapshot_cache`)。どの失敗も例外にしない
+ * (保存できない端末でも、読んだ値の表示は続ける)。
+ * shortcut: 古いシーズンは消さない (1 シーズン数百 KB)。対象リーグを増やすときに上限を決める。
+ */
+
+export const MONEYBALL_DB_NAME = 'league_order_moneyball_db';
+const MATCHES = 'match_cache';
+const SNAPSHOTS = 'snapshot_cache';
+
+export interface MoneyballSnapshot {
+  key: string;
+  leagueId: string;
+  tournamentId: string;
+  savedAt: number;
+  /** 名前を出すためのチーム (`tpid`, 名前)。 */
+  teams: [string, string][];
+  players: PlayerBaseStats[];
+  result: MoneyballLeagueResult;
+}
+
+const done = <T>(request: IDBRequest<T>): Promise<T> =>
+  new Promise((resolve, reject) => {
+    request.onsuccess = () => resolve(request.result);
+    request.onerror = () => reject(request.error);
+  });
+
+async function withDb<T>(run: (db: IDBDatabase) => Promise<T>): Promise<T | null> {
+  try {
+    const open = indexedDB.open(MONEYBALL_DB_NAME, 1);
+    open.onupgradeneeded = () => {
+      open.result.createObjectStore(MATCHES);
+      open.result.createObjectStore(SNAPSHOTS, { keyPath: 'key' });
+    };
+    const db = await done(open);
+    try {
+      return await run(db);
+    } finally {
+      db.close();
+    }
+  } catch {
+    return null;
+  }
+}
+
+const matchRange = (tournamentId: string): IDBKeyRange => IDBKeyRange.bound(`${tournamentId}|`, `${tournamentId}|\uffff`);
+
+/** そのシーズンの試合と結果を置き換える (n01 で削除された試合を残さない)。全試合そろったときだけ呼ぶ。 */
+export async function saveSnapshot(snapshot: Omit<MoneyballSnapshot, 'key'>, matches: readonly MoneyballMatchInput[]): Promise<boolean> {
+  const saved = await withDb(
+    (db) =>
+      new Promise<boolean>((resolve, reject) => {
+        const tx = db.transaction([MATCHES, SNAPSHOTS], 'readwrite');
+        const store = tx.objectStore(MATCHES);
+        store.delete(matchRange(snapshot.tournamentId));
+        for (const match of matches) if (match.finished) store.put(match, `${snapshot.tournamentId}|${match.matchId}`);
+        tx.objectStore(SNAPSHOTS).put({ ...snapshot, key: `${snapshot.leagueId}|${snapshot.tournamentId}` });
+        tx.oncomplete = () => resolve(true);
+        tx.onabort = () => reject(tx.error);
+      }),
+  );
+  return saved === true;
+}
+
+/**
+ * 保存した結果。`tournamentId` が分からない (オフラインでシーズン一覧を読めない) ときは、そのリーグの
+ * 最後に保存したもの。計算式が変わっていれば、保存した試合から作り直す。
+ */
+export function loadSnapshot(leagueId: string, tournamentId: string | null): Promise<MoneyballSnapshot | null> {
+  return withDb(async (db) => {
+    const store = (name: string): IDBObjectStore => db.transaction(name).objectStore(name);
+    const found: MoneyballSnapshot | undefined = tournamentId
+      ? await done(store(SNAPSHOTS).get(`${leagueId}|${tournamentId}`))
+      : ((await done(store(SNAPSHOTS).getAll())) as MoneyballSnapshot[]).filter((s) => s.leagueId === leagueId).sort((a, b) => b.savedAt - a.savedAt)[0];
+    if (!found) return null;
+    if (found.result.algoVersion === ALGO_VERSION) return found;
+    const matches = (await done(store(MATCHES).getAll(matchRange(found.tournamentId)))) as MoneyballMatchInput[];
+    return matches.length ? { ...found, result: computeMoneyball(matches, found.players) } : null;
+  });
+}
