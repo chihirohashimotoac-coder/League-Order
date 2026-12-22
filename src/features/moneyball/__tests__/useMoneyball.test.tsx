@@ -215,6 +215,20 @@ describe('MoneyballStats のディビジョン', () => {
     expect(rows()).toEqual(['1 C', '1 A']);
   });
 
+  it('a player whose division is unknown gets no rank inside a division, and does not split a one-division season', () => {
+    const mixed = computeMoneyball([play(['a'], ['b'], 2, 0), play(['c'], ['d'], 2, 0, { division: null })], []);
+    const open = (divisions: string[]): void => {
+      cleanup();
+      render(<MoneyballStats view={{ result: mixed, teams: new Map(), divisions, isStale: false, savedAt: null, title: null, loading: false, notice: null }} />);
+      fireEvent.click(screen.getByRole('checkbox'));
+      fireEvent.change(screen.getByRole('combobox', { name: 'チーム' }), { target: { value: 'AAAA' } });
+    };
+    open(['A', 'B']);
+    expect(rows()).toEqual(['1 A', '— C']);
+    open(['A']);
+    expect(rows()).toEqual(['1 A', '1 C']);
+  });
+
   it('a season with one division has no filter and no division names', () => {
     show(['A']);
     expect(screen.queryByRole('combobox', { name: 'ディビジョン' })).toBeNull();

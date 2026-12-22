@@ -11460,6 +11460,10 @@ html:has(.sheet.watch-picker) body {
   align-items: center;
   gap: 4px 6px;
 }
+.moneyball-name > :not(.badge) {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
 .moneyball-card .pc-top {
   margin-bottom: 10px;
 }

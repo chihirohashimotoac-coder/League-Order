@@ -138,9 +138,10 @@ export function MoneyballStats({ view, onPlayer }: { view: MoneyballView; onPlay
           {rows.length === 0 ? <p className="small-text muted">条件に合う選手がいません。</p> : null}
           <ol className="moneyball-list">
             {rows.map((p) => {
-              // ディビジョンかチームで絞っているときの順位は、その選手のディビジョン内の順位。
-              const peers = group || chosen ? shown.filter((other) => other.division === p.division) : shown;
-              const rank = value(p) === null ? '—' : peers.filter((other) => (value(other) ?? -Infinity) > value(p)!).length + 1;
+              // ディビジョンかチームで絞っているときの順位は、その選手のディビジョン内の順位 (所属が分からなければ出さない)。
+              const inside = divided && (group || chosen);
+              const peers = inside ? shown.filter((other) => other.division === p.division) : shown;
+              const rank = value(p) === null || (inside && p.division === null) ? '—' : peers.filter((other) => (value(other) ?? -Infinity) > value(p)!).length + 1;
               return (
                 <li key={p.key} data-testid="moneyball-row">
                   <span className="moneyball-rank">{rank}</span>

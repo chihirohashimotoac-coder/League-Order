@@ -168,6 +168,7 @@ describe('tags', () => {
     expect(played(3, 3).tags).not.toContain('clutch_winner');
     expect(played(4, 3).tags).toContain('clutch_winner');
     expect(played(4, 2).tags).not.toContain('clutch_winner');
+    expect(played(5, 3).tags).toContain('clutch_winner'); // ちょうど 60%
   });
 
   it('giant killer needs two games against a stronger side with half won', () => {
