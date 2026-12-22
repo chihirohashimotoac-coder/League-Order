@@ -1,6 +1,6 @@
 import { ALGO_VERSION } from './config';
 import { computeMoneyball } from './eloEngine';
-import { normalizePlayerKey, validateMatch } from './normalize';
+import { validateMatch } from './normalize';
 import type { MoneyballLeagueResult, MoneyballMatchInput, PlayerBaseStats } from './types';
 
 /**
@@ -21,8 +21,8 @@ export interface MoneyballSnapshot {
   savedAt: number;
   /** 読めない行や使えないゲームがある一覧から作った: 保存で数えたゲームを失う置き換えはしない。 */
   partial?: boolean;
-  /** 行の欠けはありえない一覧: 保存にあって一覧にないゲームは、n01 で削除されたもの。 */
-  allRows?: boolean;
+  /** 公式結果と行が一致するカード: ここから消えたゲームは、n01 で削除されたもの。 */
+  settled?: string[];
   /** 保存表示でどのシーズンかを示す。 */
   title?: string;
   /** 名前を出すためのチーム (`tpid`, 名前)。 */
@@ -59,18 +59,12 @@ async function withDb<T>(run: (db: IDBDatabase) => Promise<T>): Promise<T | null
 
 const matchRange = (tournamentId: string): IDBKeyRange => IDBKeyRange.bound(`${tournamentId}|`, `${tournamentId}|\uffff`);
 
-/** 今回も出場している選手の 3DA が、保存にはあるのに今回はない (stats の欠け)。 */
-function losesStats(kept: MoneyballSnapshot, next: Omit<MoneyballSnapshot, 'key'>): boolean {
-  const rated = (players: PlayerBaseStats[]): Set<string | null> => new Set(players.filter((p) => p.compositeStatsValue !== null).map(normalizePlayerKey));
-  const [before, now] = [rated(kept.players), rated(next.players)];
-  return next.result.players.some((p) => before.has(p.key) && !now.has(p.key));
-}
-
 /**
  * そのシーズンの試合と結果を置き換える (n01 で削除された試合を残さない)。全試合そろったときだけ呼ぶ。
- * 次の場合は置き換えない: 保存のほうが新しく取得した / 保存にある選手の 3DA が落ちる /
- * `partial` で、保存で数えたゲームが「使えない形で残る」か「行の欠けがありうる一覧から消える」。
- * shortcut: 行の欠けがありうる間は、n01 の削除と欠けを区別できず保存は更新されない (欠けが解消すれば更新)。
+ * 次の場合は置き換えない: 保存のほうが新しく取得した / 保存で数えたゲームが、欠けのある (`partial`)
+ * 一覧に使えない形で残る / `settled` でないカードから消える。
+ * shortcut: 公式結果と行が合わないカード (未入力・不戦・手入力) のゲームを n01 が削除すると、
+ * 合うまで保存は更新されない (削除と欠けを区別できない)。
  */
 export async function saveSnapshot(snapshot: Omit<MoneyballSnapshot, 'key'>, matches: readonly MoneyballMatchInput[]): Promise<boolean> {
   const saved = await withDb(
@@ -92,13 +86,13 @@ export async function saveSnapshot(snapshot: Omit<MoneyballSnapshot, 'key'>, mat
         held.onsuccess = () => {
           const kept = held.result as MoneyballSnapshot | undefined;
           if (!kept) return write();
-          if (kept.savedAt > snapshot.savedAt || losesStats(kept, snapshot)) return;
-          if (!snapshot.partial) return write();
+          if (kept.savedAt > snapshot.savedAt) return;
           const before = store.getAll(matchRange(snapshot.tournamentId));
           before.onsuccess = () => {
             const listed = new Set(matches.map((match) => match.matchId));
             const counted = new Set(matches.filter((match) => !validateMatch(match)).map((match) => match.matchId));
-            const lost = (match: MoneyballMatchInput): boolean => !validateMatch(match) && !counted.has(match.matchId) && (!snapshot.allRows || listed.has(match.matchId));
+            const settled = new Set<string | null>(snapshot.settled);
+            const lost = (match: MoneyballMatchInput): boolean => !validateMatch(match) && !counted.has(match.matchId) && (listed.has(match.matchId) ? !!snapshot.partial : !settled.has(match.card));
             if (!(before.result as MoneyballMatchInput[]).some(lost)) write();
           };
         };

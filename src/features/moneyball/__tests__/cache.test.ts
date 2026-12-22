@@ -37,7 +37,7 @@ describe('moneyball cache', () => {
 
   it('replaces the season’s games: a game n01 deleted does not come back', async () => {
     await saveSnapshot(snapshot('t1', 1), matches);
-    const old = snapshot('t1', 2, matches.slice(0, 1));
+    const old = { ...snapshot('t1', 2, matches.slice(0, 1)), settled: ['0_c1'] };
     old.result.algoVersion = '0.9.0';
     await saveSnapshot(old, matches.slice(0, 1));
     expect((await loadSnapshot('lg', 't1'))?.result.matchCount).toBe(1);
@@ -77,19 +77,14 @@ describe('moneyball cache', () => {
     expect((await loadSnapshot('lg', 't1'))?.savedAt).toBe(1);
   });
 
-  it('a read that lost a player’s 3DA does not replace the save that has it', async () => {
-    const stats = (value: number | null) => ['a', 'b'].map((id) => ({ playerId: id, name: id, compositeStatsValue: id === 'b' ? value : 60 }));
-    const games = [play(['a'], ['b'], 2, 0)];
-    await saveSnapshot({ ...snapshot('t1', 1, games), players: stats(50) }, games);
-    await saveSnapshot({ ...snapshot('t1', 2, games), players: stats(null) }, games);
-    expect((await loadSnapshot('lg', 't1'))?.savedAt).toBe(1);
-  });
-
-  it('with every row read, a game n01 deleted leaves the save even while the season is partial', async () => {
+  it('a game gone from the list is a deletion only when its card matches the official result, partial or not', async () => {
     await saveSnapshot(snapshot('t1', 1), matches);
     const left = [matches[0]];
-    await saveSnapshot({ ...snapshot('t1', 2, left), partial: true, allRows: true }, left);
-    expect((await loadSnapshot('lg', 't1'))?.savedAt).toBe(2);
+    await saveSnapshot(snapshot('t1', 2, left), left);
+    await saveSnapshot({ ...snapshot('t1', 3, left), partial: true }, left);
+    expect((await loadSnapshot('lg', 't1'))?.savedAt).toBe(1);
+    await saveSnapshot({ ...snapshot('t1', 4, left), partial: true, settled: ['0_c1'] }, left);
+    expect((await loadSnapshot('lg', 't1'))?.savedAt).toBe(4);
   });
 
   it('a recompute never mixes the games of one save with the season figures of another', async () => {
@@ -97,7 +92,7 @@ describe('moneyball cache', () => {
     const before = { ...snapshot('t1', 1), players: stats('a', 'b') };
     before.result = { ...before.result, algoVersion: '0.9.0' };
     await saveSnapshot(before, [play(['a'], ['b'], 2, 0)]);
-    const [loaded] = await Promise.all([loadSnapshot('lg', 't1'), saveSnapshot({ ...snapshot('t1', 2), players: stats('c', 'd') }, [play(['c'], ['d'], 2, 0)])]);
+    const [loaded] = await Promise.all([loadSnapshot('lg', 't1'), saveSnapshot({ ...snapshot('t1', 2), players: stats('c', 'd'), settled: ['0_c1'] }, [play(['c'], ['d'], 2, 0)])]);
     expect(loaded?.result.players.map((p) => p.key)).toEqual(loaded?.players.map((p) => `id:${p.playerId}`));
   });
 

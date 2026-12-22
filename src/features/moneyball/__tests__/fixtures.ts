@@ -11,6 +11,7 @@ export function play(a: string[], b: string[], legsA: number, legsB: number, ove
     startTimeMs: 1_800_000_000_000 + sequence * 1000,
     finished: true,
     division: 0,
+    card: '0_c1',
     expectedTeamSize: a.length,
     teamA: team('AAAA', a, legsA),
     teamB: team('BBBB', b, legsB),

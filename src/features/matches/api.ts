@@ -427,6 +427,12 @@ export class MatchesApi {
   }
 
   /** n01's own season figures per team member of a **team** event (`player_stats_list`). */
+  /** シーズン本体と個人成績の、使い回す応答を取りに行った時刻の古いほう (どちらもまだなら Infinity)。 */
+  documentsReadAt(tournamentId: string): number {
+    const at = (operation: AnalyticsOperation, params: Record<string, string>): number => this.memoAt.get(this.key(operation, params)) ?? Infinity;
+    return Math.min(at('tournament/get', { tdid: tournamentId }), at('tournament/stats', { tdid: tournamentId, kind: 'player_stats_list' }));
+  }
+
   playerStats(tournamentId: string): Promise<PlayerStatsRow[]> {
     return this.read('tournament/stats', this.memoised('tournament/stats', { tdid: tournamentId, kind: 'player_stats_list' }), parsePlayerStats);
   }

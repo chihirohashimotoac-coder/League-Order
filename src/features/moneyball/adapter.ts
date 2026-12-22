@@ -10,6 +10,12 @@ const teamOf = (side: GameSide): MoneyballTeamInput => ({
   legs: side.legsWon,
 });
 
+/** 公式結果 (`SeasonDocument.results`) と同じカードのキー。 */
+export function cardKey(tmid: string | null, tournamentId: string): string | null {
+  const parts = parseLeagueTmid(tmid, tournamentId);
+  return parts && `${parts.divisionIndex}_${parts.lsid}`;
+}
+
 /** 観戦画面が読んだ試合一覧 (`MatchesApi.seasonGames`) → 指標の入力。`oid` はシーズン内のメンバー ID。 */
 export function toMatchInputs(season: SeasonDocument, games: readonly GameRow[]): MoneyballMatchInput[] {
   return games.map((game) => {
@@ -19,6 +25,7 @@ export function toMatchInputs(season: SeasonDocument, games: readonly GameRow[])
       startTimeMs: game.startTime === null ? null : game.startTime * 1000,
       finished: game.finished,
       division,
+      card: cardKey(game.tmid, season.tournamentId),
       expectedTeamSize: slotOf(season, game.schid, division)?.numPart ?? null,
       teamA: teamOf(game.sides[0]),
       teamB: teamOf(game.sides[1]),

@@ -40,9 +40,9 @@ function useWatched({ api, tid, enabled }: { api: MatchesApi; tid: string; enabl
 }
 
 const settle = (): Promise<void> => new Promise((resolve) => setTimeout(resolve, 50));
+/** 別のタブの保存。ゲームを持たないので、置き換えを止めるのは時刻だけ。 */
 const otherTab = async (savedAt: number): Promise<void> => {
-  const games = [play(['a'], ['b'], 2, 0)];
-  await saveSnapshot({ leagueId: 'lg', tournamentId: TDID, savedAt, teams: [], players: [], result: computeMoneyball(games, []) }, games);
+  await saveSnapshot({ leagueId: 'lg', tournamentId: TDID, savedAt, teams: [], players: [], result: computeMoneyball([], []) }, []);
 };
 
 describe('保存の時刻は試合一覧を取得した時刻', () => {
@@ -82,6 +82,25 @@ describe('保存の時刻は試合一覧を取得した時刻', () => {
     hook.rerender({ api: new MatchesApi(), tid: TDID, enabled: true });
     await waitFor(() => expect(hook.result.current.result?.matchCount).toBe(6));
     await waitFor(async () => expect((await loadSnapshot('lg', TDID))?.savedAt).toBe(200));
+  });
+
+  it('a game list read again is saved as old as the season figures it is shown with', async () => {
+    const answer = globalThis.fetch;
+    let failing = true;
+    vi.stubGlobal('fetch', async (input: string) => (failing && input.includes('match/list') ? new Response('{}', { status: 500 }) : answer(input)));
+    const now = vi.spyOn(Date, 'now').mockReturnValue(100);
+    const api = new MatchesApi();
+    await api.playerStats(TDID);
+    const hook = renderHook(useWatched, { initialProps: { api, tid: TDID, enabled: true } });
+    await settle();
+    hook.rerender({ api, tid: 'other', enabled: true });
+    await otherTab(150);
+    failing = false;
+    now.mockReturnValue(200);
+    hook.rerender({ api, tid: TDID, enabled: true });
+    await waitFor(() => expect(hook.result.current.result?.matchCount).toBe(5));
+    await settle();
+    expect((await loadSnapshot('lg', TDID))?.savedAt).toBe(150);
   });
 
   it('season stats that answer with no figures keep the saved ones', async () => {

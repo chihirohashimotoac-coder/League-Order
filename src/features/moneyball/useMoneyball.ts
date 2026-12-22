@@ -1,11 +1,11 @@
 import { useEffect, useState } from 'react';
 import { describeN01Error } from '../../integrations/n01/client';
-import { parseLeagueTmid } from '../matches/parse';
+import { gameWinner } from '../matches/cards';
 import type { GameRow } from '../matches/parse';
 import type { MatchesApi } from '../matches/api';
 import { seasonGamesGap } from '../matches/ui/useMatchContext';
 import type { SeasonData } from '../matches/ui/useMatchContext';
-import { toBaseStats, toMatchInputs } from './adapter';
+import { cardKey, toBaseStats, toMatchInputs } from './adapter';
 import { loadSnapshot, saveSnapshot } from './cache';
 import type { MoneyballSnapshot } from './cache';
 import { computeMoneyball } from './eloEngine';
@@ -37,23 +37,26 @@ const NO_TEAMS: ReadonlyMap<string, string> = new Map();
 const PARTIAL = '試合一覧に欠けがある可能性があります。';
 
 /**
- * 終了したカード (公式結果か `endSchedule`) に未終了のゲームがある (`endMatch` の欠けなど)、または
- * 終了したゲームが公式結果の勝ち数の合計より少ない (行の欠け。不戦・手入力の結果でも当たる)。
- * 同じ枠をやり直したときは、新しい行だけを見る (`buildCards` と同じ)。
+ * 公式結果・`endSchedule` とゲーム行の突き合わせ (同じ枠は新しい行だけ。`buildCards` と同じ)。
+ * `gap`: 終了したカードに未終了のゲームがある (`endMatch` の欠けなど)、または終了したゲームが公式結果の
+ * 勝ち数の合計より少ない (行の欠け。不戦・手入力の結果でも当たる)。
+ * `settled`: 勝敗の付いた行の数が公式結果の合計と一致するカード。
  */
-function gapInClosedCard({ season, games }: SeasonData): boolean {
-  const cardOf = (game: GameRow): string | null => {
-    const parts = parseLeagueTmid(game.tmid, season.tournamentId);
-    return parts && `${parts.divisionIndex}_${parts.lsid}`;
-  };
-  const closed = new Set([...season.results.keys(), ...games.filter((game) => game.cardFinished).map(cardOf)]);
-  const latest = new Map(games.map((game) => [`${cardOf(game)}|${game.schid ?? game.mid}`, game]));
-  const rows = [...latest.values()];
-  if (rows.some((game) => !game.finished && closed.has(cardOf(game)))) return true;
-  return [...season.results].some(([card, sides]) => rows.filter((game) => game.finished && cardOf(game) === card).length < [...sides.values()].reduce((sum, side) => sum + side.r, 0));
+function checkCards({ season, games }: SeasonData): { gap: boolean; settled: string[] } {
+  const latest = new Map(games.map((game) => [`${cardKey(game.tmid, season.tournamentId)}|${game.schid ?? game.mid}`, game]));
+  const cards = new Map<string | null, GameRow[]>();
+  for (const game of latest.values()) {
+    const card = cardKey(game.tmid, season.tournamentId);
+    cards.set(card, [...(cards.get(card) ?? []), game]);
+  }
+  const official = [...season.results].map(([card, sides]) => ({ card, rows: cards.get(card) ?? [], total: [...sides.values()].reduce((sum, side) => sum + side.r, 0) }));
+  const gap =
+    [...cards].some(([card, rows]) => (season.results.has(card ?? '') || rows.some((game) => game.cardFinished)) && rows.some((game) => !game.finished)) ||
+    official.some(({ rows, total }) => rows.filter((game) => game.finished).length < total);
+  return { gap, settled: official.filter(({ rows, total }) => rows.filter((game) => gameWinner(game) !== null).length === total).map(({ card }) => card) };
 }
 
-const incomplete = (season: SeasonData): boolean => !!season.unsureGames || season.unreadableGames > 0 || gapInClosedCard(season);
+const incomplete = (season: SeasonData): boolean => !!season.unsureGames || season.unreadableGames > 0 || checkCards(season).gap;
 
 export function useMoneyball({
   enabled,
@@ -106,13 +109,12 @@ export function useMoneyball({
           return;
         }
         setLive({ key, result, withoutStats: null });
-        // 時刻の分からない一覧は、いちばん古い扱い (ほかの保存を置き換えない)。
-        const savedAt = season.gamesReadAt ?? 0;
+        // 組み合わせた応答のうち最も古い取得時刻。時刻の分からない一覧は、いちばん古い扱い。
+        const savedAt = Math.min(season.gamesReadAt ?? 0, api.documentsReadAt(tournamentId));
         // 読めない行、ゲームのない一覧、終了ゲームの項目欠けがある結果は、欠けがありうる。
-        const allRows = !incomplete(season) && matches.length > 0;
-        const partial = !allRows || Object.keys(result.skipped).some((reason) => reason !== 'unfinished');
+        const partial = incomplete(season) || matches.length === 0 || Object.keys(result.skipped).some((reason) => reason !== 'unfinished');
         // 見送られた (別のタブのほうが新しい) ときも読み直す。
-        void saveSnapshot({ leagueId, tournamentId, savedAt, title: season.season.title, teams, divisions: season.season.divisions.map((d) => d.title), players, result, partial, allRows }, matches).then(() => setSaves((n) => n + 1));
+        void saveSnapshot({ leagueId, tournamentId, savedAt, title: season.season.title, teams, divisions: season.season.divisions.map((d) => d.title), players, result, partial, settled: checkCards(season).settled }, matches).then(() => setSaves((n) => n + 1));
       },
       (error: unknown) => alive && setLive({ key, result: computeMoneyball(matches, []), withoutStats: describeN01Error(error) }),
     );

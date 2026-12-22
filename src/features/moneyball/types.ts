@@ -17,6 +17,8 @@ export interface MoneyballMatchInput {
   startTimeMs: number | null;
   finished: boolean;
   division: number | null;
+  /** 対戦カード (公式結果 `lg_result` と同じキー)。 */
+  card: string | null;
   /** ゲーム枠の人数 (`num_part`)。分からなければ `null`。 */
   expectedTeamSize: number | null;
   teamA: MoneyballTeamInput;
