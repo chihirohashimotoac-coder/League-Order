@@ -103,6 +103,14 @@ describe('保存の時刻は試合一覧を取得した時刻', () => {
     expect((await loadSnapshot('lg', TDID))?.savedAt).toBe(150);
   });
 
+  it('a season that could not be read shows the saved result without repeating the error the screen already shows', async () => {
+    const games = [play(['a'], ['b'], 2, 0)];
+    await saveSnapshot({ leagueId: 'lg', tournamentId: TDID, savedAt: 1, teams: [], players: [], result: computeMoneyball(games, []) }, games);
+    const hook = renderHook((p: Props) => useMoneyball(p), { initialProps: { enabled: true, leagueId: 'lg', tournamentId: TDID, data: null, failure: '接続できません', api: new MatchesApi() } });
+    await waitFor(() => expect(hook.result.current.isStale).toBe(true));
+    expect(hook.result.current.notice).toBeNull();
+  });
+
   it('season stats that answer with no figures keep the saved ones', async () => {
     const api = new MatchesApi();
     const data = await seasonData(api);
@@ -111,6 +119,7 @@ describe('保存の時刻は試合一覧を取得した時刻', () => {
     await saveSnapshot({ leagueId: 'lg', tournamentId: TDID, savedAt: 1, teams: [], players, result: computeMoneyball(games, players) }, games);
     api.playerStats = () => Promise.resolve([]);
     const hook = renderHook((p: Props) => useMoneyball(p), { initialProps: { enabled: true, leagueId: 'lg', tournamentId: TDID, data, failure: null, api } });
+    // この理由は画面のほかの場所に出ないので、保存を表示していても残す。
     await waitFor(() => expect(hook.result.current.notice).toContain('3DA'));
     await settle();
     expect(hook.result.current.isStale).toBe(true);
@@ -189,11 +198,21 @@ describe('MoneyballStats のディビジョン', () => {
     expect(screen.getAllByTestId('moneyball-row')[0].textContent).toContain('B Division');
     fireEvent.change(screen.getByRole('combobox', { name: 'ディビジョン' }), { target: { value: '0' } });
     expect(rows()).toEqual(['1 A', '2 B']);
+    // 絞り込み中は、行のディビジョン表記を省く。
+    expect(screen.getAllByTestId('moneyball-row')[0].textContent).not.toContain('Division');
     fireEvent.change(screen.getByRole('combobox', { name: 'ディビジョン' }), { target: { value: '1' } });
     expect(rows()).toEqual(['1 C', '2 D']);
     // チームで絞っても、順位はディビジョン内のまま。
     fireEvent.change(screen.getByRole('combobox', { name: 'チーム' }), { target: { value: 'BBBB' } });
     expect(rows()).toEqual(['2 D']);
+  });
+
+  it('a team chosen with every division shows each player’s rank in their division', () => {
+    show(['A', 'B']);
+    fireEvent.change(screen.getByRole('combobox', { name: 'チーム' }), { target: { value: 'BBBB' } });
+    expect(rows()).toEqual(['2 B', '2 D']);
+    fireEvent.change(screen.getByRole('combobox', { name: 'チーム' }), { target: { value: 'AAAA' } });
+    expect(rows()).toEqual(['1 C', '1 A']);
   });
 
   it('a season with one division has no filter and no division names', () => {

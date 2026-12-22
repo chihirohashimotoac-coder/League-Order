@@ -142,6 +142,7 @@ export function useMoneyball({
     savedAt: snapshot?.savedAt ?? null,
     title: snapshot?.title ?? null,
     loading: !problem && !(season && !season.pending && gap),
-    notice: [problem, snapshot?.partial ? PARTIAL : null].filter(Boolean).join(' ') || null,
+    // `failure` は画面の再試行欄にも出る: 保存を表示できているときは重ねて出さない。
+    notice: [snapshot && failure ? null : problem, snapshot?.partial ? PARTIAL : null].filter(Boolean).join(' ') || null,
   };
 }

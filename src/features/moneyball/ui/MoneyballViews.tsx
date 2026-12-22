@@ -76,18 +76,15 @@ export function MoneyballStats({ view, onPlayer }: { view: MoneyballView; onPlay
   const rows = shown
     .filter((p) => !chosen || p.teamId === chosen)
     .sort((a, b) => (value(b) ?? -Infinity) - (value(a) ?? -Infinity) || b.elo - a.elo || (a.key < b.key ? -1 : 1));
-  // ディビジョンを選んだときの順位は、チームで絞ってもディビジョン内の順位。
-  const ranked = group ? shown : rows;
   const skipped = Object.values(view.result?.skipped ?? {}).reduce((sum, n) => sum + n, 0);
 
   return (
     <section data-testid="moneyball-stats" aria-labelledby="moneyball-title">
-      <h3 id="moneyball-title" className="section-mini">
+      {/* 見出しは上の切替ボタンと同じ文字なので、読み上げ用だけにする。 */}
+      <h3 id="moneyball-title" className="visually-hidden">
         Elo+
       </h3>
-      <p className="small-text muted">
-        n01公式レートではなく、リーグ戦データから独自算出した参考指標です。ディビジョンをまたぐ対戦がないため、別ディビジョンの選手どうしの値は比較できません。
-      </p>
+      <p className="small-text muted">n01公式レートではなく独自算出した参考指標です。別ディビジョンの値は比較できません。</p>
       <Status view={view} />
       {!view.result ? (
         <p className="small-text muted" role="status">
@@ -102,7 +99,7 @@ export function MoneyballStats({ view, onPlayer }: { view: MoneyballView; onPlay
               </button>
             ))}
           </div>
-          <div className="row wrap" style={{ gap: 8, alignItems: 'center' }}>
+          <div className="moneyball-filters">
             {divided ? (
               <label className="field">
                 <span>ディビジョン</span>
@@ -127,11 +124,11 @@ export function MoneyballStats({ view, onPlayer }: { view: MoneyballView; onPlay
                 ))}
               </select>
             </label>
-            <label className="small-text row" style={{ gap: 6, alignItems: 'center', minHeight: 44 }}>
-              <input type="checkbox" checked={showAll} onChange={(event) => setShowAll(event.target.checked)} />
-              全選手を表示 (既定は{DEFAULT_MIN_MATCHES}試合以上)
-            </label>
           </div>
+          <label className="small-text row" style={{ gap: 6, alignItems: 'center', minHeight: 44 }}>
+            <input type="checkbox" checked={showAll} onChange={(event) => setShowAll(event.target.checked)} />
+            全選手を表示 (既定は{DEFAULT_MIN_MATCHES}試合以上)
+          </label>
           <p className="tiny muted">
             {sort === 'giant' ? `対戦前の平均Eloが${UPSET_ELO_DIFF_THRESHOLD}以上高い相手への勝利を、人数の重みと期待勝率で加点します。` : null}
             {sort === 'clutch' ? 'Elo の順位と 3DA の順位の差 (同じディビジョン内の百分位)。プラスは 3DA の割に勝っている選手です。接戦は、最後の 1 Leg で決まった試合です。' : null}
@@ -141,23 +138,29 @@ export function MoneyballStats({ view, onPlayer }: { view: MoneyballView; onPlay
           {rows.length === 0 ? <p className="small-text muted">条件に合う選手がいません。</p> : null}
           <ol className="moneyball-list">
             {rows.map((p) => {
-              const rank = value(p) === null ? '—' : ranked.filter((other) => (value(other) ?? -Infinity) > value(p)!).length + 1;
+              // ディビジョンかチームで絞っているときの順位は、その選手のディビジョン内の順位。
+              const peers = group || chosen ? shown.filter((other) => other.division === p.division) : shown;
+              const rank = value(p) === null ? '—' : peers.filter((other) => (value(other) ?? -Infinity) > value(p)!).length + 1;
               return (
                 <li key={p.key} data-testid="moneyball-row">
                   <span className="moneyball-rank">{rank}</span>
                   <span className="grow">
-                    {onPlayer && p.playerId ? (
-                      <button type="button" className="linklike" onClick={() => onPlayer({ oid: p.playerId!, name: p.name, teamId: p.teamId })}>
-                        {p.name}
-                      </button>
-                    ) : (
-                      <strong>{p.name}</strong>
-                    )}
-                    {p.matches < DEFAULT_MIN_MATCHES ? <span className="badge warn">暫定</span> : null}
-                    <Tags tags={p.tags} />
+                    <span className="moneyball-name">
+                      {onPlayer && p.playerId ? (
+                        <button type="button" className="linklike" onClick={() => onPlayer({ oid: p.playerId!, name: p.name, teamId: p.teamId })}>
+                          {p.name}
+                        </button>
+                      ) : (
+                        <strong>{p.name}</strong>
+                      )}
+                      {p.matches < DEFAULT_MIN_MATCHES ? <span className="badge warn">暫定</span> : null}
+                      <Tags tags={p.tags} />
+                    </span>
                     <span className="tiny muted moneyball-sub">
-                      {view.teams.get(p.teamId) ?? p.teamId}
-                      {divided && p.division !== null && view.divisions[p.division] !== undefined ? ` ・ ${divisionLabel(view.divisions[p.division])}` : ''} ・ {p.matches}試合 ・ {detail(p)}
+                      <span>{view.teams.get(p.teamId) ?? p.teamId}</span>
+                      {divided && !group && p.division !== null && view.divisions[p.division] !== undefined ? <span>{divisionLabel(view.divisions[p.division])}</span> : null}
+                      <span>{p.matches}試合</span>
+                      <span>{detail(p)}</span>
                     </span>
                   </span>
                   <strong className="moneyball-value">{show(p)}</strong>
@@ -178,7 +181,7 @@ export function MoneyballStats({ view, onPlayer }: { view: MoneyballView; onPlay
 export function MoneyballSection({ view, oid }: { view: MoneyballView; oid: string }): React.JSX.Element {
   const p = view.result?.players.find((entry) => entry.playerId === oid.trim());
   return (
-    <div data-testid="moneyball-card">
+    <div className="moneyball-card" data-testid="moneyball-card">
       <h3 className="section-mini">
         Elo+ 指標 {p && p.matches < DEFAULT_MIN_MATCHES ? <span className="badge warn">暫定</span> : null}
       </h3>

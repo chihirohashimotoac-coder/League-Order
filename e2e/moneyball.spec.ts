@@ -46,8 +46,55 @@ test('ディビジョンが 2 つ: 絞り込むとそのディビジョン内の
   await page.getByRole('combobox', { name: 'ディビジョン' }).selectOption({ label: 'Bディビジョン' });
   await expect(rows).toHaveCount(8);
   await expect(rows.first().locator('.moneyball-rank')).toHaveText('1');
-  await expect(rows.first()).toContainText('Bディビジョン');
+  await expect(rows.first()).not.toContainText('ディビジョン');
   await fitsAndPassesAxe(page);
+});
+
+test('すべてのディビジョンでチームを選んでも、順位は所属ディビジョン内の順位', async ({ page }) => {
+  await openElo(page, { lg_title: ['Aディビジョン', 'Bディビジョン'], lg_table: [['AAAA', 'BBBB'], ['CCCC', 'DDDD']] }, [...c001Rows(), ...secondDivision()]);
+  const ranks = page.getByTestId('moneyball-row').locator('.moneyball-rank');
+  const division = page.getByRole('combobox', { name: 'ディビジョン' });
+  const team = page.getByRole('combobox', { name: 'チーム' });
+  await division.selectOption({ label: 'Bディビジョン' });
+  await team.selectOption({ index: 1 });
+  const inDivision = await ranks.allTextContents();
+  await team.selectOption({ index: 0 });
+  await division.selectOption({ index: 0 });
+  // 「すべて」のままチーム (2 つ目のディビジョンの 1 チーム目) を選ぶ。
+  await team.selectOption({ index: 3 });
+  await expect(ranks).toHaveText(inDivision);
+});
+
+test('360×800: スクロールしなくても 1 位が画面内にあり、絞り込みは横 2 列、行の項目は途中で折り返さない', async ({ page }) => {
+  await page.setViewportSize({ width: 360, height: 800 });
+  await openElo(page, { lg_title: ['Aディビジョン', 'Bディビジョン'], lg_table: [['AAAA', 'BBBB'], ['CCCC', 'DDDD']] }, [...c001Rows(), ...secondDivision()]);
+  await page.evaluate(() => window.scrollTo(0, 0));
+  const first = page.getByTestId('moneyball-row').first();
+  // 下の端が、画面内で別の要素 (固定のナビなど) に隠れていない。
+  expect(
+    await first.evaluate((row) => {
+      const box = row.getBoundingClientRect();
+      return box.bottom <= window.innerHeight && row.contains(document.elementFromPoint(box.left + box.width / 2, box.bottom - 2));
+    }),
+  ).toBe(true);
+  const boxes = await Promise.all(['ディビジョン', 'チーム'].map(async (name) => (await page.getByRole('combobox', { name }).boundingBox())!));
+  expect(boxes[0].y).toBe(boxes[1].y);
+  const items = first.locator('.moneyball-sub > span');
+  await expect(items).toHaveCount(4);
+  for (const item of await items.all()) await expect(item).toHaveCSS('white-space', 'nowrap');
+  const toggle = await page.getByRole('group', { name: 'スタッツの種類' }).getByRole('button', { name: 'Elo+' }).boundingBox();
+  expect(toggle!.height).toBe(44);
+});
+
+test('オフライン: 保存した結果の案内だけを出し、エラーの警告を重ねない', async ({ page }) => {
+  await openElo(page, {}, c001Rows());
+  await expect(page.getByTestId('moneyball-row')).toHaveCount(8);
+  await page.route(/\/api\/v1\//u, (route) => route.abort());
+  await page.getByRole('button', { name: '最新の情報を取得' }).click();
+  const stats = page.getByTestId('moneyball-stats');
+  await expect(page.getByTestId('moneyball-stale')).toContainText('最新とは限りません');
+  await expect(stats.locator('.notice.warn')).toHaveCount(0);
+  await expect(page.getByTestId('moneyball-row')).not.toHaveCount(0);
 });
 
 test('ディビジョンが 1 つ: 絞り込みを出さない (360px / 320px)', async ({ page }) => {

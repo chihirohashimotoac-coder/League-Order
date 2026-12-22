@@ -104,6 +104,7 @@ describe('Elo+ (スタッツの切替)', () => {
     await vi.waitFor(() => expect(screen.getByTestId('moneyball-stale').textContent).toContain('最新とは限りません'));
     expect(screen.getByTestId('moneyball-stats').textContent).not.toContain('表示できる結果がありません');
     expect(screen.getByTestId('moneyball-stats').textContent).toContain('試合を集計');
+    expect(screen.getByTestId('moneyball-stats').querySelector('.notice.warn')).toBeNull();
   });
 
   it('a season with no divisions (tournament views): no switch', async () => {

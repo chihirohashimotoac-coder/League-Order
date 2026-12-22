@@ -642,7 +642,7 @@ export default function WatchPage({ initialTab, onNavigate }: { initialTab: Watc
       {tabs}
       <div {...panel}>
         {tab === 'stats' && moneyball ? (
-          <div className="segmented" role="group" aria-label="スタッツの種類">
+          <div className="segmented moneyball-toggle" role="group" aria-label="スタッツの種類">
             <button type="button" aria-pressed={!elo} onClick={() => setEloChosen(false)}>
               公式スタッツ
             </button>

@@ -11438,8 +11438,34 @@ html:has(.sheet.watch-picker) body {
   border-bottom: 1px solid var(--color-border);
 }
 
-.moneyball-list .badge {
-  margin-left: 6px;
+.moneyball-toggle button {
+  min-height: 44px;
+}
+.moneyball-filters {
+  display: flex;
+  gap: 8px;
+  margin-top: 8px;
+}
+.moneyball-filters .field {
+  flex: 1 1 0;
+  min-width: 0;
+  margin-bottom: 0;
+}
+.moneyball-filters select {
+  width: 100%;
+}
+.moneyball-name {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 6px;
+}
+.moneyball-card .pc-top {
+  margin-bottom: 10px;
+}
+/* 値は上端、項目名は下端でそろえる (片方が 2 行になっても並びがずれない)。 */
+.moneyball-card .pc-grid > div {
+  justify-content: space-between;
 }
 
 .moneyball-rank {
@@ -11450,7 +11476,15 @@ html:has(.sheet.watch-picker) body {
 }
 
 .moneyball-sub {
-  display: block;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 2px 8px;
+}
+.moneyball-sub > span {
+  white-space: nowrap;
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 
 .moneyball-value {

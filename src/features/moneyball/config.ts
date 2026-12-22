@@ -5,12 +5,12 @@ export const BASE_K = 32;
 export const UPSET_ELO_DIFF_THRESHOLD = 50;
 export const DEFAULT_MIN_MATCHES = 5;
 /** 計算式・タグの条件を変えたら上げる: 保存済みの結果は試合キャッシュから作り直す。 */
-export const ALGO_VERSION = '1.0.0';
+export const ALGO_VERSION = '1.0.1';
 
 /** 自動タグの条件。どれも最低出場試合数 (`DEFAULT_MIN_MATCHES`) 以上の選手だけに付く。 */
 export const TAG_RULES = {
-  giantKiller: { minUpsetGames: 3, minWinRate: 0.5 },
-  clutchWinner: { minDeciders: 3, minWinRate: 0.6 },
+  giantKiller: { minUpsetGames: 2, minWinRate: 0.5 },
+  clutchWinner: { minDeciders: 4, minWinRate: 0.6 },
   /** `high_firepower` (3DA) と `tough_schedule` (対戦強度): 同じディビジョン内のこのパーセンタイル以上。 */
   topPercentile: 80,
 } as const;

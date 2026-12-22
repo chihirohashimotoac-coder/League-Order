@@ -26,7 +26,8 @@ describe('moneyball cache', () => {
 
   it('recomputes from the finished games when the algorithm version changed', async () => {
     const old = snapshot('t1', 1);
-    old.result = { ...old.result, algoVersion: '0.9.0', players: [] };
+    // 1.0.0 = タグのしきい値を変える前の版。
+    old.result = { ...old.result, algoVersion: '1.0.0', players: [] };
     await saveSnapshot(old, matches);
     const loaded = await loadSnapshot('lg', 't1');
     expect(loaded?.result.algoVersion).toBe(ALGO_VERSION);

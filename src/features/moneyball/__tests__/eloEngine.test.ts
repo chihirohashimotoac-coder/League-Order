@@ -162,6 +162,24 @@ describe('tags', () => {
     expect(of('a').tags).toContain('clutch_winner');
     expect(run(Array.from({ length: 4 }, () => play(['a'], ['b'], 2, 1))).of('a').tags).toEqual([]);
   });
+
+  it('clutch needs four deciders with 60% won', () => {
+    const played = (deciders: number, wins: number) => run([...Array.from({ length: deciders }, (_, i) => play(['a'], ['b'], i < wins ? 2 : 1, i < wins ? 1 : 2)), ...Array.from({ length: 5 - deciders }, () => play(['a'], ['b'], 2, 0))]).of('a');
+    expect(played(3, 3).tags).not.toContain('clutch_winner');
+    expect(played(4, 3).tags).toContain('clutch_winner');
+    expect(played(4, 2).tags).not.toContain('clutch_winner');
+  });
+
+  it('giant killer needs two games against a stronger side with half won', () => {
+    // s を 1550 以上にしてから a が対戦する。出場数は、格下 q との試合で 5 に合わせる。
+    const played = (games: [number, number][]) => run([...beats('s', 'z', 6), ...games.map(([a, b]) => play(['a'], ['s'], a, b)), ...beats('a', 'q', 5 - games.length)]).of('a');
+    const one = played([[2, 0]]);
+    expect(one.upsetGames).toBe(1);
+    expect(one.tags).not.toContain('giant_killer');
+    const two = played([[0, 2], [2, 0]]);
+    expect(two).toMatchObject({ upsetGames: 2, upsetWins: 1 });
+    expect(two.tags).toContain('giant_killer');
+  });
 });
 
 describe('feature flag', () => {
