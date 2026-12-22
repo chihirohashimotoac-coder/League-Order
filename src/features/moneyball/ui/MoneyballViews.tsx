@@ -13,6 +13,16 @@ const TAG_LABEL: Record<MoneyballTag, string> = {
   tough_schedule: '強敵と多く対戦',
 };
 
+export type EloScope = 'cumulative' | 'season';
+
+/** 「2026 ATDO DARTS LEAGUE 3rd」→「2026 3rd」。読み取れなければそのまま。 */
+export function seasonShortLabel(title: string): string {
+  const found = /(\d{4}).*?(\d+(?:st|nd|rd|th))/iu.exec(title);
+  return found ? `${found[1]} ${found[2]}` : title;
+}
+/** 「Aディビジョン」→「A」。 */
+const divisionShort = (title: string): string => title.replace(/\s*(ディビジョン|division)$/iu, '');
+
 const signed = (value: number, digits: number): string => `${value > 0 ? '+' : ''}${value.toFixed(digits)}`;
 const percent = (wins: number, games: number): string => (games ? `${Math.round((wins / games) * 100)}%` : '—');
 
@@ -48,18 +58,37 @@ function Status({ view }: { view: MoneyballView }): React.JSX.Element {
       {view.notice ? (
         <p className="small-text notice warn" role="status">
           {view.notice}
+          {view.retry ? (
+            <>
+              {' '}
+              <button type="button" className="linklike" onClick={view.retry}>
+                再試行
+              </button>
+            </>
+          ) : null}
         </p>
       ) : null}
       {view.isStale ? (
         <p className="small-text notice info" role="status" data-testid="moneyball-stale">
-          {view.title ? `「${view.title}」の` : ''}{formatClock(view.savedAt)} に保存した結果を表示しています{view.loading ? ' (最新を取得中…)' : ' (最新とは限りません)'}。
+          {view.title ? `「${view.title}」の` : ''}{formatClock(view.savedAt)} に保存した結果を表示しています{view.loading ? ` (${view.progress ?? '最新を取得中…'})` : ' (最新とは限りません)'}。
         </p>
       ) : null}
     </>
   );
 }
 
-export function MoneyballStats({ view, onPlayer }: { view: MoneyballView; onPlayer?: (player: { oid: string; name: string; teamId: string | null }) => void }): React.JSX.Element {
+export function MoneyballStats({
+  view,
+  onPlayer,
+  scope = 'season',
+  onScope,
+}: {
+  view: MoneyballView;
+  onPlayer?: (player: { oid: string; name: string; teamId: string | null }) => void;
+  /** 通算 (直近のシーズン) か、画面で選んだシーズンだけか。切り替えは `onScope` があるときだけ出す。 */
+  scope?: EloScope;
+  onScope?: (scope: EloScope) => void;
+}): React.JSX.Element {
   const [sort, setSort] = useState<SortKey>('elo');
   const [showAll, setShowAll] = useState(false);
   const [team, setTeam] = useState('');
@@ -77,6 +106,8 @@ export function MoneyballStats({ view, onPlayer }: { view: MoneyballView; onPlay
     .filter((p) => !chosen || p.teamId === chosen)
     .sort((a, b) => (value(b) ?? -Infinity) - (value(a) ?? -Infinity) || b.elo - a.elo || (a.key < b.key ? -1 : 1));
   const skipped = Object.values(view.result?.skipped ?? {}).reduce((sum, n) => sum + n, 0);
+  const info = view.result?.cumulative;
+  const latest = info?.seasons[info.seasons.length - 1];
 
   return (
     <section data-testid="moneyball-stats" aria-labelledby="moneyball-title">
@@ -84,11 +115,30 @@ export function MoneyballStats({ view, onPlayer }: { view: MoneyballView; onPlay
       <h3 id="moneyball-title" className="visually-hidden">
         Elo+
       </h3>
-      <p className="small-text muted">n01公式レートではなく独自算出した参考指標です。別ディビジョンの値は比較できません。</p>
+      {onScope ? (
+        <div className="chip-row moneyball-scope" role="group" aria-label="集計の範囲">
+          <button type="button" className="chip" aria-pressed={scope === 'cumulative'} onClick={() => onScope('cumulative')}>
+            通算（直近4季）
+          </button>
+          <button type="button" className="chip" aria-pressed={scope === 'season'} onClick={() => onScope('season')}>
+            今シーズン
+          </button>
+        </div>
+      ) : null}
+      <p className="small-text muted">
+        {scope === 'cumulative' && info?.connected
+          ? `直近${info.seasons.length}シーズン通算（昇降格連動・参考指標）。n01公式レートではなく独自算出した指標です。`
+          : 'n01公式レートではなく独自算出した参考指標です。別ディビジョンの値は比較できません。'}
+      </p>
+      {info?.connected && info.divisionAverages.length > 1 ? (
+        <p className="tiny muted" data-testid="moneyball-division-averages">
+          {info.divisionAverages.map((d) => `${divisionShort(info.divisions[d.division])}平均 ${d.average.toFixed(0)}`).join(' / ')}
+        </p>
+      ) : null}
       <Status view={view.listNotice === undefined ? view : { ...view, notice: view.listNotice }} />
       {!view.result ? (
         <p className="small-text muted" role="status">
-          {view.loading ? '集計中…' : '表示できる結果がありません。'}
+          {view.loading ? (view.progress ?? '集計中…') : '表示できる結果がありません。'}
         </p>
       ) : (
         <>
@@ -133,7 +183,7 @@ export function MoneyballStats({ view, onPlayer }: { view: MoneyballView; onPlay
             {sort === 'giant' ? `対戦前の平均Eloが${UPSET_ELO_DIFF_THRESHOLD}以上高い相手への勝利を、人数の重みと期待勝率で加点します。` : null}
             {sort === 'clutch' ? 'Elo の順位と 3DA の順位の差 (同じディビジョン内の百分位)。プラスは 3DA の割に勝っている選手です。接戦は、最後の 1 Leg で決まった試合です。' : null}
             {sort === 'sos' ? '対戦相手の対戦前 Elo の平均 (人数の重み付き)。' : null}
-            {sort === 'elo' ? '初期値 1500。シーズンごとにリセットします。' : null}
+            {sort === 'elo' ? (scope === 'cumulative' ? '初期値 1500。シーズンの切れ目で差を 75% に縮めて引き継ぎます。' : '初期値 1500。シーズンごとにリセットします。') : null}
           </p>
           {rows.length === 0 ? <p className="small-text muted">条件に合う選手がいません。</p> : null}
           <ol className="moneyball-list">
@@ -148,8 +198,8 @@ export function MoneyballStats({ view, onPlayer }: { view: MoneyballView; onPlay
                   <span className="moneyball-rank">{rank}</span>
                   <span className="grow">
                     <span className="moneyball-name">
-                      {onPlayer && p.playerId ? (
-                        <button type="button" className="linklike" onClick={() => onPlayer({ oid: p.playerId!, name: p.name, teamId: p.teamId })}>
+                      {onPlayer && p.playerId && (!latest || p.lastSeasonId === latest.id) ? (
+                        <button type="button" className="linklike" onClick={() => onPlayer({ oid: p.playerId!, name: p.name, teamId: p.lastTeamId ?? p.teamId })}>
                           {p.name}
                         </button>
                       ) : (
@@ -163,6 +213,7 @@ export function MoneyballStats({ view, onPlayer }: { view: MoneyballView; onPlay
                       {divided && !group && p.division !== null && view.divisions[p.division] !== undefined ? <span>{divisionLabel(view.divisions[p.division])}</span> : null}
                       <span>{p.matches}試合</span>
                       <span>{detail(p)}</span>
+                      {latest && p.lastSeasonId !== latest.id ? <span>最終: {seasonShortLabel(p.lastSeasonTitle ?? '')}</span> : null}
                     </span>
                   </span>
                   <strong className="moneyball-value">{show(p)}</strong>
@@ -182,21 +233,29 @@ export function MoneyballStats({ view, onPlayer }: { view: MoneyballView; onPlay
 /** 選手カードの「Elo+ 指標」。 */
 export function MoneyballSection({ view, oid }: { view: MoneyballView; oid: string }): React.JSX.Element {
   const p = view.result?.players.find((entry) => entry.playerId === oid.trim());
+  const info = view.result?.cumulative;
+  const division = p?.division != null ? info?.divisions[p.division] : undefined;
   return (
     <div className="moneyball-card" data-testid="moneyball-card">
       <h3 className="section-mini">
-        Elo+ 指標 {p && p.matches < DEFAULT_MIN_MATCHES ? <span className="badge warn">暫定</span> : null}
+        Elo+ 指標{info ? '（通算）' : ''} {p && p.matches < DEFAULT_MIN_MATCHES ? <span className="badge warn">暫定</span> : null}
       </h3>
       <Status view={view} />
       {p ? (
         <>
           <div className="pc-top">
             <div>
-              <span className="muted small-text">総合Elo (直近 {signed(p.lastDelta, 1)})</span>
+              <span className="muted small-text">{info ? '通算Elo' : '総合Elo'} (直近 {signed(p.lastDelta, 1)})</span>
               <div className="pc-big">{p.elo.toFixed(0)}</div>
             </div>
-            <Sparkline values={p.history} label="総合Elo の推移" />
+            <Sparkline values={p.history} label={info ? '通算Elo の推移' : '総合Elo の推移'} breaks={p.seasonBreaks} />
           </div>
+          {info ? (
+            <p className="tiny muted" data-testid="moneyball-last-season">
+              最終出場: {seasonShortLabel(p.lastSeasonTitle ?? '')} / {p.teamId}
+              {division ? ` / ${divisionLabel(division)}` : ''}。グラフの薄い縦線はシーズンの境界 (全 {info.seasons.length} シーズン)。
+            </p>
+          ) : null}
           <dl className="pc-grid">
             <div>
               <dt>対格上</dt>

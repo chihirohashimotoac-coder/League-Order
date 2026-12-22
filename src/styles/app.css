@@ -5277,7 +5277,7 @@ input[type='range'] {
   display: flex;
   align-items: baseline;
   gap: 8px;
-  margin: 0 0 4px;
+  margin: 0;
   padding: 0 8px;
   font-size: 12.5px;
   font-weight: 800;
@@ -6745,7 +6745,7 @@ select:not([multiple]) {
 }
 
 .intel-block h4 {
-  margin: 0 0 4px;
+  margin: 0;
   font-size: 0.95em;
 }
 
@@ -6901,7 +6901,7 @@ select:not([multiple]) {
 }
 
 .league-hit-group > .browse-entries-title {
-  margin: 0 0 4px;
+  margin: 0;
 }
 
 .welcome-divider {
@@ -9198,7 +9198,7 @@ ul.plain {
   justify-content: space-between;
   align-items: center;
   gap: 8px;
-  margin: 0 0 4px;
+  margin: 0;
 }
 .list-divider {
   margin: 8px 0 0;
@@ -11440,6 +11440,21 @@ html:has(.sheet.watch-picker) body {
 
 .moneyball-toggle button {
   min-height: 44px;
+}
+/* 通算 / 今シーズンの切替: 1 行に収める。 */
+.moneyball-scope {
+  flex-wrap: nowrap;
+  margin: 0;
+}
+.moneyball-scope .chip {
+  flex: 1 1 0;
+  min-width: 0;
+  min-height: 44px;
+  white-space: nowrap;
+}
+.pc-spark .break {
+  stroke: var(--color-border);
+  stroke-width: 1;
 }
 .moneyball-filters {
   display: flex;

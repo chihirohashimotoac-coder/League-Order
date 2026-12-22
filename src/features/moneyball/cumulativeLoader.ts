@@ -1,0 +1,100 @@
+import type { PlayerStatsRow } from '../analytics/types';
+import type { MatchesApi } from '../matches/api';
+import { N01_STATUS } from '../../integrations/n01/types';
+import type { N01TournamentSummary } from '../../integrations/n01/types';
+import { toBaseStats, toMatchInputs } from './adapter';
+import { SEASON_RECORD_VERSION, seasonKey } from './cache';
+import type { SeasonRecord } from './cache';
+import { incomplete } from './completeness';
+import type { SeasonGames } from './completeness';
+
+/** 取得していない過去シーズンを読む間隔: n01 へ一度に何シーズンも送らない (HTTP 429 を避ける)。 */
+export const PAST_SEASON_WAIT_MS = 300;
+/** 通算に入れるシーズンを探すときに調べる、過去シーズンの最大数 (年間王者決定戦など、通算に入れないものがあるため)。 */
+export const PAST_SEASON_SCAN = 6;
+
+export type LoaderApi = Pick<MatchesApi, 'season' | 'seasonGames' | 'playerStats'>;
+export interface LoaderStore {
+  load: (tournamentId: string) => Promise<SeasonRecord | null>;
+  save: (record: SeasonRecord) => Promise<void>;
+}
+
+export interface LoadedSeason {
+  record: SeasonRecord;
+  /** 試合一覧と 3DA が欠けなくそろっている (通算を保存してよい)。 */
+  complete: boolean;
+}
+
+/**
+ * 読んだシーズンを通算の入力にする。`rows`: 個人成績 (取得に失敗したら `null`)。`listComplete`: 全試合を読めた。
+ * 終了したシーズンを欠けなく読めたときだけ `final`: 以後は n01 に取りに行かない。
+ */
+export function buildRecord(leagueId: string, input: SeasonGames & { listComplete: boolean }, rows: readonly PlayerStatsRow[] | null, savedAt: number): LoadedSeason {
+  const { season } = input;
+  const matches = toMatchInputs(season, input.games);
+  const league = season.divisions.length > 0;
+  const complete = !league || (input.listComplete && !incomplete(input) && rows !== null && matches.length > 0);
+  return {
+    complete,
+    record: {
+      key: seasonKey(leagueId, season.tournamentId),
+      leagueId,
+      tournamentId: season.tournamentId,
+      title: season.title,
+      league,
+      final: season.status === N01_STATUS.FINISHED && complete,
+      savedAt,
+      version: SEASON_RECORD_VERSION,
+      teams: [...season.teams.entries()],
+      divisions: season.divisions.map((d) => d.title),
+      matches,
+      players: rows ? toBaseStats(rows) : [],
+    },
+  };
+}
+
+/**
+ * 通算に入れる過去シーズン (新しい順に `want` 件まで)。保存済みの終了シーズンは n01 に問い合わせない。
+ * 取得は 1 シーズンずつ・1 通信ずつ、シーズンの間に `wait` を挟む。読めなかったら例外 (それまでに読めた
+ * シーズンは保存済みで、次はそこから続ける)。`cancelled` なら `null`。
+ */
+export async function loadPastSeasons(o: {
+  leagueId: string;
+  candidates: readonly N01TournamentSummary[];
+  want: number;
+  api: LoaderApi;
+  store: LoaderStore;
+  wait: (ms: number) => Promise<void>;
+  now: () => number;
+  onProgress: (loaded: number) => void;
+  cancelled: () => boolean;
+}): Promise<LoadedSeason[] | null> {
+  const found: LoadedSeason[] = [];
+  let fetched = false;
+  for (const candidate of o.candidates.slice(0, PAST_SEASON_SCAN)) {
+    if (found.length >= o.want) break;
+    const held = await o.store.load(candidate.tournamentId);
+    if (o.cancelled()) return null;
+    if (held?.final) {
+      if (held.league) found.push({ record: held, complete: true });
+      o.onProgress(found.length);
+      continue;
+    }
+    if (fetched) await o.wait(PAST_SEASON_WAIT_MS);
+    fetched = true;
+    if (o.cancelled()) return null;
+    const season = await o.api.season(candidate.tournamentId);
+    let list: Awaited<ReturnType<LoaderApi['seasonGames']>> = { games: [], truncated: false, unreadable: 0, unsure: false };
+    let rows: PlayerStatsRow[] | null = [];
+    if (season.divisions.length > 0) {
+      list = await o.api.seasonGames(candidate.tournamentId);
+      rows = await o.api.playerStats(candidate.tournamentId).catch(() => null);
+    }
+    if (o.cancelled()) return null;
+    const loaded = buildRecord(o.leagueId, { season, games: list.games, unreadableGames: list.unreadable, unsureGames: list.unsure, listComplete: !list.truncated }, rows, o.now());
+    await o.store.save(loaded.record);
+    if (loaded.record.league) found.push(loaded);
+    o.onProgress(found.length);
+  }
+  return found;
+}
