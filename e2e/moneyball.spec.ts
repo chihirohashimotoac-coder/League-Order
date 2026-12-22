@@ -1,29 +1,59 @@
-import { expect, test } from '@playwright/test';
-import { tournamentDoc } from '../src/features/matches/testFixtures';
+import AxeBuilder from '@axe-core/playwright';
+import { expect, test, type Page } from '@playwright/test';
+import { c001Rows, list, tournamentDoc } from '../src/features/matches/testFixtures';
 import { serveNight } from './liveNight';
 
 /** ATDO の観戦: タブは 4 つのまま、スタッツの最上部で「公式スタッツ｜Elo+」を切り替える。 */
 test.use({ serviceWorkers: 'block' });
 
-test('観戦のタブは 4 つのまま、スタッツで Elo+ に切り替えられる (360px / 320px)', async ({ page }) => {
+/** 2 つ目のディビジョンの試合: c001 と同じ中身で、ID・チーム・選手を別にする。 */
+const secondDivision = (): unknown[] =>
+  c001Rows().map((row) => JSON.parse(JSON.stringify(row).replaceAll('_lg_0_c001_', '_lg_1_c101_').replace(/"(AAAA|BBBB)"/gu, (_, t: string) => (t === 'AAAA' ? '"CCCC"' : '"DDDD"')).replace(/"oid":"/gu, '"oid":"z').replace(/"mid":"/gu, '"mid":"z')));
+
+async function openElo(page: Page, extra: Record<string, unknown>, rows: unknown[]): Promise<void> {
   await serveNight(page);
   // Elo+ はシーズン本体のリーグ ID が開いているリーグと同じときだけ出る (liveNight の合成シーズンは別の ID)。
-  await page.route(/\/api\/v1\/tournament\/get\?/u, (route) =>
-    route.fulfill({ contentType: 'application/json', headers: { 'access-control-allow-origin': '*' }, body: JSON.stringify(tournamentDoc({}, { lgid: 'lg_l3hI_3397' })) }),
-  );
+  const json = (body: unknown) => ({ contentType: 'application/json', headers: { 'access-control-allow-origin': '*' }, body: JSON.stringify(body) });
+  await page.route(/\/api\/v1\/tournament\/get\?/u, (route) => route.fulfill(json(tournamentDoc({}, { lgid: 'lg_l3hI_3397', ...extra }))));
+  await page.route(/\/api\/v1\/match\/list\?.*_lg_/u, (route) => route.fulfill(json(list(rows))));
   await page.goto('/');
   await page.getByRole('group', { name: 'よく使われるリーグ' }).getByRole('button', { name: 'ATDO' }).click();
-  const tabs = page.getByRole('tab');
-  await expect(tabs).toHaveText(['ライブ', '試合・結果', '順位', 'スタッツ']);
+  await expect(page.getByRole('tab')).toHaveText(['ライブ', '試合・結果', '順位', 'スタッツ']);
   await page.getByRole('tab', { name: 'スタッツ' }).click();
-  const kinds = page.getByRole('group', { name: 'スタッツの種類' });
-  await kinds.getByRole('button', { name: 'Elo+' }).click();
+  await page.getByRole('group', { name: 'スタッツの種類' }).getByRole('button', { name: 'Elo+' }).click();
   await expect(page.getByTestId('moneyball-stats')).toBeVisible();
   await expect(page.getByTestId('stats-tab')).toHaveCount(0);
+  await page.getByRole('checkbox', { name: /全選手を表示/u }).check();
+}
+
+async function fitsAndPassesAxe(page: Page): Promise<void> {
+  const controls = page.getByRole('tab').or(page.getByRole('group', { name: 'スタッツの種類' }).getByRole('button'));
   for (const width of [360, 320]) {
     await page.setViewportSize({ width, height: 780 });
-    const cut = await tabs.or(kinds.getByRole('button')).evaluateAll((els) => els.filter((el) => el.scrollWidth > el.clientWidth).map((el) => el.textContent));
+    const cut = await controls.evaluateAll((els) => els.filter((el) => el.scrollWidth > el.clientWidth).map((el) => el.textContent));
     expect(cut, `${width}px`).toEqual([]);
     expect(await page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth), `${width}px`).toBeLessThanOrEqual(0);
   }
+  const { violations } = await new AxeBuilder({ page }).withTags(['wcag2a', 'wcag2aa', 'wcag21a', 'wcag21aa']).analyze();
+  expect(violations).toEqual([]);
+}
+
+test('ディビジョンが 2 つ: 絞り込むとそのディビジョン内の順位になる (360px / 320px)', async ({ page }) => {
+  await openElo(page, { lg_title: ['Aディビジョン', 'Bディビジョン'], lg_table: [['AAAA', 'BBBB'], ['CCCC', 'DDDD']] }, [...c001Rows(), ...secondDivision()]);
+  const rows = page.getByTestId('moneyball-row');
+  await expect(rows).toHaveCount(16);
+  await expect(rows.first()).toContainText('ディビジョン');
+  await page.getByRole('combobox', { name: 'ディビジョン' }).selectOption({ label: 'Bディビジョン' });
+  await expect(rows).toHaveCount(8);
+  await expect(rows.first().locator('.moneyball-rank')).toHaveText('1');
+  await expect(rows.first()).toContainText('Bディビジョン');
+  await fitsAndPassesAxe(page);
+});
+
+test('ディビジョンが 1 つ: 絞り込みを出さない (360px / 320px)', async ({ page }) => {
+  await openElo(page, {}, c001Rows());
+  await expect(page.getByTestId('moneyball-row')).toHaveCount(8);
+  await expect(page.getByRole('combobox', { name: 'ディビジョン' })).toHaveCount(0);
+  await expect(page.getByTestId('moneyball-row').first()).not.toContainText('Division');
+  await fitsAndPassesAxe(page);
 });

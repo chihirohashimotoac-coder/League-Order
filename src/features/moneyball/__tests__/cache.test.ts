@@ -59,6 +59,21 @@ describe('moneyball cache', () => {
     expect((await loadSnapshot('lg', 't1'))?.savedAt).toBe(3);
   });
 
+  it('a partial read that lost a game of a complete save does not replace it, even with as many games', async () => {
+    await saveSnapshot(snapshot('t1', 1), matches);
+    const other = [matches[0], play(['c'], ['d'], 2, 0)];
+    await saveSnapshot({ ...snapshot('t1', 2, other), partial: true }, other);
+    expect((await loadSnapshot('lg', 't1'))?.savedAt).toBe(1);
+    // 一覧には残っていても集計に使えなくなった (出場順の欠けなど) ゲームも、落ちたと数える。
+    const broken = [matches[0], { ...matches[1], teamA: { ...matches[1].teamA, players: [] } }, play(['c'], ['d'], 2, 0)];
+    await saveSnapshot({ ...snapshot('t1', 3, broken), partial: true }, broken);
+    expect((await loadSnapshot('lg', 't1'))?.savedAt).toBe(1);
+    // 保存が欠けありのもの同士は、件数の条件だけ。
+    await saveSnapshot({ ...snapshot('t2', 1), partial: true }, matches);
+    await saveSnapshot({ ...snapshot('t2', 2, other), partial: true }, other);
+    expect((await loadSnapshot('lg', 't2'))?.savedAt).toBe(2);
+  });
+
   it('a recompute never mixes the games of one save with the season figures of another', async () => {
     const stats = (...ids: string[]) => ids.map((id) => ({ playerId: id, name: id, compositeStatsValue: 60 }));
     const before = { ...snapshot('t1', 1), players: stats('a', 'b') };

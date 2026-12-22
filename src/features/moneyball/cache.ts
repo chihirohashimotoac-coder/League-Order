@@ -1,5 +1,6 @@
 import { ALGO_VERSION } from './config';
 import { computeMoneyball } from './eloEngine';
+import { validateMatch } from './normalize';
 import type { MoneyballLeagueResult, MoneyballMatchInput, PlayerBaseStats } from './types';
 
 /**
@@ -24,6 +25,8 @@ export interface MoneyballSnapshot {
   title?: string;
   /** 名前を出すためのチーム (`tpid`, 名前)。 */
   teams: [string, string][];
+  /** ディビジョン名 (添字は選手の `division`)。 */
+  divisions?: string[];
   players: PlayerBaseStats[];
   result: MoneyballLeagueResult;
 }
@@ -56,7 +59,8 @@ const matchRange = (tournamentId: string): IDBKeyRange => IDBKeyRange.bound(`${t
 
 /**
  * そのシーズンの試合と結果を置き換える (n01 で削除された試合を残さない)。全試合そろったときだけ呼ぶ。
- * より新しく取得した保存は置き換えない。`partial` は、使えたゲームが多い保存も置き換えない。
+ * より新しく取得した保存は置き換えない。`partial` は、使えたゲームが多い保存と、
+ * 集計に使えたゲームが 1 つでも落ちる完全な保存 (件数が同じでも) を置き換えない。
  */
 export async function saveSnapshot(snapshot: Omit<MoneyballSnapshot, 'key'>, matches: readonly MoneyballMatchInput[]): Promise<boolean> {
   const saved = await withDb(
@@ -67,14 +71,23 @@ export async function saveSnapshot(snapshot: Omit<MoneyballSnapshot, 'key'>, mat
         let written = false;
         // 確認と書き込みは同じトランザクション: 別のタブの保存が間に入らない。
         const held = tx.objectStore(SNAPSHOTS).get(key);
+        const store = tx.objectStore(MATCHES);
+        const finished = new Map(matches.filter((match) => match.finished).map((match) => [`${snapshot.tournamentId}|${match.matchId}`, match]));
+        const write = (): void => {
+          store.delete(matchRange(snapshot.tournamentId));
+          for (const [id, match] of finished) store.put(match, id);
+          tx.objectStore(SNAPSHOTS).put({ ...snapshot, key });
+          written = true;
+        };
         held.onsuccess = () => {
           const kept = held.result as MoneyballSnapshot | undefined;
           if (kept && (kept.savedAt > snapshot.savedAt || (snapshot.partial && snapshot.result.matchCount < kept.result.matchCount))) return;
-          const store = tx.objectStore(MATCHES);
-          store.delete(matchRange(snapshot.tournamentId));
-          for (const match of matches) if (match.finished) store.put(match, `${snapshot.tournamentId}|${match.matchId}`);
-          tx.objectStore(SNAPSHOTS).put({ ...snapshot, key });
-          written = true;
+          if (!kept || kept.partial || !snapshot.partial) return write();
+          const before = store.getAll(matchRange(snapshot.tournamentId));
+          before.onsuccess = () => {
+            const counted = new Set(matches.filter((match) => !validateMatch(match)).map((match) => match.matchId));
+            if ((before.result as MoneyballMatchInput[]).every((match) => validateMatch(match) || counted.has(match.matchId))) write();
+          };
         };
         tx.oncomplete = () => resolve(written);
         tx.onabort = () => reject(tx.error);

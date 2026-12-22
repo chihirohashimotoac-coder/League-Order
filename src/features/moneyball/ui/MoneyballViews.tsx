@@ -1,4 +1,5 @@
 import { useState } from 'react';
+import { divisionLabel } from '../../../domain/n01/division';
 import { Sparkline } from '../../matches/ui/PlayerCard';
 import { formatClock } from '../../matches/ui/useMatchContext';
 import { DEFAULT_MIN_MATCHES, UPSET_ELO_DIFF_THRESHOLD } from '../config';
@@ -62,14 +63,21 @@ export function MoneyballStats({ view, onPlayer }: { view: MoneyballView; onPlay
   const [sort, setSort] = useState<SortKey>('elo');
   const [showAll, setShowAll] = useState(false);
   const [team, setTeam] = useState('');
+  const [division, setDivision] = useState('');
   const players = view.result?.players ?? [];
-  const teamIds = [...new Set(players.map((p) => p.teamId))].sort((a, b) => (view.teams.get(a) ?? a).localeCompare(view.teams.get(b) ?? b, 'ja'));
-  // 別の季のチームが選ばれたままにしない。
+  const divided = view.divisions.length > 1;
+  // 今の季にないディビジョン・チームを選んでいたら「すべて」にする。
+  const group = divided && view.divisions[Number(division)] !== undefined ? division : '';
+  const inGroup = players.filter((p) => !group || p.division === Number(group));
+  const teamIds = [...new Set(inGroup.map((p) => p.teamId))].sort((a, b) => (view.teams.get(a) ?? a).localeCompare(view.teams.get(b) ?? b, 'ja'));
   const chosen = teamIds.includes(team) ? team : '';
   const { value, show, detail } = SORTS[sort];
-  const rows = players
-    .filter((p) => (showAll || p.matches >= DEFAULT_MIN_MATCHES) && (!chosen || p.teamId === chosen))
+  const shown = inGroup.filter((p) => showAll || p.matches >= DEFAULT_MIN_MATCHES);
+  const rows = shown
+    .filter((p) => !chosen || p.teamId === chosen)
     .sort((a, b) => (value(b) ?? -Infinity) - (value(a) ?? -Infinity) || b.elo - a.elo || (a.key < b.key ? -1 : 1));
+  // ディビジョンを選んだときの順位は、チームで絞ってもディビジョン内の順位。
+  const ranked = group ? shown : rows;
   const skipped = Object.values(view.result?.skipped ?? {}).reduce((sum, n) => sum + n, 0);
 
   return (
@@ -95,6 +103,19 @@ export function MoneyballStats({ view, onPlayer }: { view: MoneyballView; onPlay
             ))}
           </div>
           <div className="row wrap" style={{ gap: 8, alignItems: 'center' }}>
+            {divided ? (
+              <label className="field">
+                <span>ディビジョン</span>
+                <select value={group} onChange={(event) => setDivision(event.target.value)}>
+                  <option value="">すべて</option>
+                  {view.divisions.map((title, i) => (
+                    <option key={i} value={i}>
+                      {divisionLabel(title)}
+                    </option>
+                  ))}
+                </select>
+              </label>
+            ) : null}
             <label className="field">
               <span>チーム</span>
               <select value={chosen} onChange={(event) => setTeam(event.target.value)}>
@@ -120,7 +141,7 @@ export function MoneyballStats({ view, onPlayer }: { view: MoneyballView; onPlay
           {rows.length === 0 ? <p className="small-text muted">条件に合う選手がいません。</p> : null}
           <ol className="moneyball-list">
             {rows.map((p) => {
-              const rank = value(p) === null ? '—' : rows.findIndex((other) => value(other) === value(p)) + 1;
+              const rank = value(p) === null ? '—' : ranked.filter((other) => (value(other) ?? -Infinity) > value(p)!).length + 1;
               return (
                 <li key={p.key} data-testid="moneyball-row">
                   <span className="moneyball-rank">{rank}</span>
@@ -135,7 +156,8 @@ export function MoneyballStats({ view, onPlayer }: { view: MoneyballView; onPlay
                     {p.matches < DEFAULT_MIN_MATCHES ? <span className="badge warn">暫定</span> : null}
                     <Tags tags={p.tags} />
                     <span className="tiny muted moneyball-sub">
-                      {view.teams.get(p.teamId) ?? p.teamId} ・ {p.matches}試合 ・ {detail(p)}
+                      {view.teams.get(p.teamId) ?? p.teamId}
+                      {divided && p.division !== null && view.divisions[p.division] !== undefined ? ` ・ ${divisionLabel(view.divisions[p.division])}` : ''} ・ {p.matches}試合 ・ {detail(p)}
                     </span>
                   </span>
                   <strong className="moneyball-value">{show(p)}</strong>

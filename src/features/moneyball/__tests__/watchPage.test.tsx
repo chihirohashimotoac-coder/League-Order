@@ -4,6 +4,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { cleanup, fireEvent, render, screen, within } from '@testing-library/react';
 import { AppStoreProvider } from '../../../state/appStore';
 import { resetBackendCache } from '../../../storage/db';
+import { sharedGovernor } from '../../matches/governor';
 import { c001Rows, fixtures, list, tournamentDoc, TDID } from '../../matches/testFixtures';
 import WatchPage from '../../matches/ui/WatchPage';
 import { loadSnapshot } from '../cache';
@@ -45,10 +46,13 @@ function open(leagueId: string, season = ''): void {
 beforeEach(() => {
   globalThis.indexedDB = new IDBFactory();
   resetBackendCache();
+  // 全画面で共有する 1 分あたりの上限と 429 の停止を、テスト間で持ち越さない (ここで確かめる対象ではない)。
+  vi.spyOn(sharedGovernor, 'acquire').mockResolvedValue();
 });
 afterEach(() => {
   cleanup();
   vi.unstubAllGlobals();
+  vi.restoreAllMocks();
   window.location.hash = '';
 });
 
@@ -162,6 +166,37 @@ describe('Elo+ (スタッツの切替)', () => {
     expect((await loadSnapshot(ATDO, TDID))?.result.matchCount).toBe(5);
   });
 
+  const result = { '0_c001': { AAAA: { BBBB: { r: 3 } }, BBBB: { AAAA: { r: 2 } } } };
+  /** 2 番目のゲームから `endMatch` が欠けた応答。`closed` はそのカードの別の行に付ける項目。 */
+  const lostEnd = (closed: object) => () => c001Rows().map((row, i) => (i === 1 ? { ...(row as object), endMatch: undefined } : { ...(row as object), ...closed }));
+
+  it.each([
+    ['an official card result', { lg_result: result }, {}],
+    ['end_schedule on the card', {}, { endSchedule: 1 }],
+  ])('a game without endMatch in a card closed by %s does not replace the complete saved result', async (_name, extra, closed) => {
+    stubN01(ATDO, () => null, extra);
+    open(ATDO, TDID);
+    await openElo();
+    await vi.waitFor(async () => expect((await loadSnapshot(ATDO, TDID))?.result.matchCount).toBe(5));
+    cleanup();
+
+    stubN01(ATDO, () => null, extra, lostEnd(closed));
+    open(ATDO, TDID);
+    await openElo();
+    await vi.waitFor(() => expect(screen.getByTestId('moneyball-stats').textContent).toContain('4試合を集計'));
+    expect(screen.getByTestId('moneyball-stats').textContent).toContain('欠けがある可能性があります');
+    await new Promise((resolve) => setTimeout(resolve, 100));
+    expect((await loadSnapshot(ATDO, TDID))?.result.matchCount).toBe(5);
+  });
+
+  it('a game still being played in an open card is not a gap: the result is saved', async () => {
+    stubN01(ATDO, () => null, {}, lostEnd({}));
+    open(ATDO, TDID);
+    await openElo();
+    await vi.waitFor(async () => expect((await loadSnapshot(ATDO, TDID))?.partial).toBe(false));
+    expect(screen.getByTestId('moneyball-stats').textContent).not.toContain('欠けがある可能性があります');
+  });
+
   it('a stats link to another league and back starts on the official stats again', async () => {
     stubN01(ATDO);
     open(ATDO);
@@ -178,7 +213,6 @@ describe('Elo+ (スタッツの切替)', () => {
     expect(screen.getByRole('button', { name: '公式スタッツ' }).getAttribute('aria-pressed')).toBe('true');
   });
 
-  // 429 のあとは n01 クライアントが再取得を控えるので、この表は最後に置く。
   it.each([
     ['offline', () => 0],
     ['HTTP 429 on the game list', (path: string) => (path === 'match/list' ? 429 : null)],
