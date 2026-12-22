@@ -40,6 +40,9 @@ import { BrowseLinks, BrowseView, startBrowse } from './BrowseView';
 import { FollowedView } from './FollowedView';
 import type { BrowseCategory } from '../browse';
 import { browseLabel } from '../browse';
+import { isMoneyballEnabled } from '../../moneyball/config';
+import { useMoneyball } from '../../moneyball/useMoneyball';
+import { MoneyballSection, MoneyballStats } from '../../moneyball/ui/MoneyballViews';
 
 /**
  * 観戦 (WATCH): one page for any n01 league, with or without a team. Four tabs —
@@ -197,6 +200,13 @@ export default function WatchPage({ initialTab, onNavigate }: { initialTab: Watc
   // シーズン本体の状態を優先し、欠けていれば一覧の状態 (どちらも n01 の値、推測で補わない)。
   const notStarted = league !== null && season !== null && isBeforeStart(season.status ?? listed?.status ?? null);
   const bracketEvent = league !== null && season !== null && !notStarted && season.divisions.length === 0 ? season : null;
+  // Elo+ は対象リーグのリーグ戦だけ: 開催前・ディビジョンのない大会・別のリーグのシーズン (リンクで指定) には出さない。
+  const moneyball = league !== null && !notStarted && !bracketEvent && (season === null || season.leagueId === league.id) && isMoneyballEnabled(league.id);
+  // スタッツの切替 (公式スタッツ｜Elo+)。アドレスには載せない。
+  const [eloChosen, setEloChosen] = useState(false);
+  const elo = moneyball && eloChosen;
+  // 別のリーグを見たあとは、公式スタッツから。
+  useEffect(() => setEloChosen(false), [league?.id]);
   const teamMap = useRegisteredTeamMap(season);
   const registered = useMemo(() => [...teamMap.keys()], [teamMap]);
   const [player, setPlayer] = useState<PlayerRef | null>(null);
@@ -210,6 +220,14 @@ export default function WatchPage({ initialTab, onNavigate }: { initialTab: Watc
     setPlayer(null);
     setStatsView(STATS_VIEW);
   }, [tdid]);
+  const moneyballView = useMoneyball({
+    enabled: moneyball && ((tab === 'stats' && elo) || player !== null),
+    leagueId: league?.id ?? null,
+    tournamentId: tdid,
+    data: data.kind === 'ready' ? data.value : null,
+    failure: seasons.kind === 'error' ? seasons.message : data.kind === 'error' ? data.message : null,
+    api,
+  });
   // アドレスのチーム (`e`、選手ページでないとき): 次戦の相手などをリンクで開いたチーム。
   const linkedTeam = league && link?.team && !link.player && !link.mid ? link.team : null;
   const sheetTeam = linkedTeam ?? team;
@@ -623,6 +641,16 @@ export default function WatchPage({ initialTab, onNavigate }: { initialTab: Watc
       {bar}
       {tabs}
       <div {...panel}>
+        {tab === 'stats' && moneyball ? (
+          <div className="segmented moneyball-toggle" role="group" aria-label="スタッツの種類">
+            <button type="button" aria-pressed={!elo} onClick={() => setEloChosen(false)}>
+              公式スタッツ
+            </button>
+            <button type="button" aria-pressed={elo} onClick={() => setEloChosen(true)}>
+              Elo+
+            </button>
+          </div>
+        ) : null}
         {seasons.kind === 'error' ? <Retry message={seasons.message} onRetry={() => setRefresh((n) => n + 1)} /> : null}
         {data.kind === 'loading' && seasons.kind !== 'error' ? (
           <p className="muted small-text" role="status">
@@ -671,7 +699,7 @@ export default function WatchPage({ initialTab, onNavigate }: { initialTab: Watc
             {tab === 'standings' ? <StandingsTab data={data.value} registered={registered} onTeam={setTeam} /> : null}
             </>
             )}
-            {tab === 'stats' ? <StatsTab data={data.value} registered={registered} api={api} onTeam={setTeam} onPlayer={openPlayer} view={statsView} onView={setStatsView} /> : null}
+            {tab === 'stats' && !elo ? <StatsTab data={data.value} registered={registered} api={api} onTeam={setTeam} onPlayer={openPlayer} view={statsView} onView={setStatsView} /> : null}
             {sheetTeam ? (
               <TeamSheet
                 teamId={sheetTeam}
@@ -705,10 +733,13 @@ export default function WatchPage({ initialTab, onNavigate }: { initialTab: Watc
                 }}
                 onClose={() => setPlayer(null)}
                 onPage={() => openPlayerPage(player.oid, player.teamId)}
+                extra={moneyball ? <MoneyballSection view={moneyballView} oid={player.oid} /> : null}
               />
             ) : null}
           </>
         ) : null}
+        {/* 読み込み中・取得エラーでも保存済みの結果を出すので、上の分岐の外に置く。 */}
+        {tab === 'stats' && elo ? <MoneyballStats view={moneyballView} onPlayer={data.kind === 'ready' ? openPlayer : undefined} /> : null}
       </div>
       <BrowseLinks onBrowse={openBrowse} onFollowed={openFollowed} />
       </WatchShown>

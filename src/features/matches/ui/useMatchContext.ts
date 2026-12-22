@@ -72,6 +72,8 @@ export interface SeasonData {
   truncated: boolean;
   /** A page boundary of the game list fell on equal start times (`GameList.unsure`). */
   unsureGames?: boolean;
+  /** `games` を n01 へ取りに行った時刻 (`GameList.readAt`)。 */
+  gamesReadAt?: number;
   /** 日程・試合一覧・順位をまだ読んでいる (シーズン本体だけ読めた)。 */
   pending?: boolean;
   /** 試合一覧 (古い順) を取得できなかった理由。`games` は空。 */
@@ -136,6 +138,7 @@ export function useSeasonData(api: MatchesApi | null, tournamentId: string | nul
             unreadableGames: 'ok' in games ? games.ok.unreadable : 0,
             truncated: 'ok' in games ? games.ok.truncated : false,
             unsureGames: 'ok' in games ? games.ok.unsure : false,
+            gamesReadAt: 'ok' in games ? games.ok.readAt : undefined,
             pending: false,
             // 途中のページで止まった一覧: 読めた試合は個々に見せ、理由は取得失敗として出す (集計・予測はしない)。
             gamesError: 'error' in games ? games.error : games.ok.failedAfter ? `${games.ok.failedAfter} (${games.ok.games.length.toLocaleString('ja-JP')} 件まで取得)` : null,

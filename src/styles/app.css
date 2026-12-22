@@ -11422,3 +11422,75 @@ html:has(.sheet.watch-picker) body {
   font-size: 12px;
   letter-spacing: 0.04em;
 }
+
+/* Elo+: 順位・名前と内訳・値の 1 行。 */
+.moneyball-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+
+.moneyball-list li {
+  display: flex;
+  gap: 8px;
+  align-items: flex-start;
+  padding: 8px 0;
+  border-bottom: 1px solid var(--color-border);
+}
+
+.moneyball-toggle button {
+  min-height: 44px;
+}
+.moneyball-filters {
+  display: flex;
+  gap: 8px;
+  margin-top: 8px;
+}
+.moneyball-filters .field {
+  flex: 1 1 0;
+  min-width: 0;
+  margin-bottom: 0;
+}
+.moneyball-filters select {
+  width: 100%;
+}
+.moneyball-name {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 6px;
+}
+.moneyball-name > :not(.badge) {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.moneyball-card .pc-top {
+  margin-bottom: 10px;
+}
+/* 値は上端、項目名は下端でそろえる (片方が 2 行になっても並びがずれない)。 */
+.moneyball-card .pc-grid > div {
+  justify-content: space-between;
+}
+
+.moneyball-rank {
+  min-width: 2.5ch;
+  text-align: right;
+  color: var(--color-text-secondary);
+  font-variant-numeric: tabular-nums;
+}
+
+.moneyball-sub {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 2px 8px;
+}
+.moneyball-sub > span {
+  white-space: nowrap;
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.moneyball-value {
+  font-variant-numeric: tabular-nums;
+}

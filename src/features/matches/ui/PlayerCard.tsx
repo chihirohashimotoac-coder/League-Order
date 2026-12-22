@@ -33,6 +33,7 @@ export function PlayerCard({
   onTeam,
   onClose,
   onPage,
+  extra,
 }: {
   oid: string;
   name: string;
@@ -46,6 +47,8 @@ export function PlayerCard({
   onClose: () => void;
   /** 選手ページ (前回の試合・推移・履歴) を開く。 */
   onPage?: () => void;
+  /** 既存の成績の下に足す欄 (Elo+ 指標)。 */
+  extra?: React.ReactNode;
 }): React.JSX.Element {
   // 試合一覧がシーズンの全試合でないあいだは、一部の試合から通算を出さない (投擲記録も読まない)。
   const gap = seasonGamesGap(data);
@@ -212,6 +215,8 @@ export function PlayerCard({
           </>
         ) : null}
 
+        {extra}
+
         {orderTeamName ? (
           <button type="button" className="btn primary" onClick={onOrder}>
             {orderTeamName} の次戦オーダーを作る
@@ -230,7 +235,7 @@ export function PlayerCard({
   );
 }
 
-export function Sparkline({ values }: { values: number[] }): React.JSX.Element | null {
+export function Sparkline({ values, label = 'Singles 01 平均の推移' }: { values: number[]; label?: string }): React.JSX.Element | null {
   if (values.length < 2) return null;
   const W = 150;
   const H = 46;
@@ -241,7 +246,7 @@ export function Sparkline({ values }: { values: number[] }): React.JSX.Element |
   const y = (v: number): number => 6 + ((H - 12) * (hi - v)) / span;
   const line = values.map((v, i) => `${x(i).toFixed(1)},${y(v).toFixed(1)}`).join(' ');
   return (
-    <svg className="pc-spark" viewBox={`0 0 ${W} ${H}`} width={W} height={H} role="img" aria-label={`Singles 01 平均の推移 (試合順): ${values[0].toFixed(2)} から ${values[values.length - 1].toFixed(2)}、最高 ${hi.toFixed(2)}`}>
+    <svg className="pc-spark" viewBox={`0 0 ${W} ${H}`} width={W} height={H} role="img" aria-label={`${label} (試合順): ${values[0].toFixed(2)} から ${values[values.length - 1].toFixed(2)}、最高 ${hi.toFixed(2)}`}>
       <polygon points={`${x(0)},${H - 2} ${line} ${x(values.length - 1)},${H - 2}`} className="area" />
       <polyline points={line} fill="none" className="stroke" />
       <circle cx={x(values.length - 1)} cy={y(values[values.length - 1])} r={3.5} className="end" />
