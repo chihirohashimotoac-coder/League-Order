@@ -24,6 +24,8 @@ export interface MoneyballView {
   loading: boolean;
   /** 読めなかった理由や、表示に欠けがあること。 */
   notice: string | null;
+  /** ランキング一覧で `notice` の代わりに出すもの (画面の再試行欄と重なる理由を除く)。 */
+  listNotice?: string | null;
 }
 
 interface Live {
@@ -134,6 +136,7 @@ export function useMoneyball({
     ].filter(Boolean);
     return { result: current.result, teams: season?.season.teams ?? NO_TEAMS, divisions: season?.season.divisions.map((d) => d.title) ?? [], isStale: false, savedAt: null, title: null, loading: false, notice: notices.join(' ') || null };
   }
+  const partial = snapshot?.partial ? PARTIAL : null;
   return {
     result: snapshot?.result ?? null,
     teams: snapshot ? new Map(snapshot.teams) : NO_TEAMS,
@@ -142,7 +145,8 @@ export function useMoneyball({
     savedAt: snapshot?.savedAt ?? null,
     title: snapshot?.title ?? null,
     loading: !problem && !(season && !season.pending && gap),
-    // `failure` は画面の再試行欄にも出る: 保存を表示できているときは重ねて出さない。
-    notice: [snapshot && failure ? null : problem, snapshot?.partial ? PARTIAL : null].filter(Boolean).join(' ') || null,
+    notice: [problem, partial].filter(Boolean).join(' ') || null,
+    // `failure` は一覧の上の再試行欄にも出る。選手カードはその欄を隠すので `notice` に残す。
+    ...(snapshot && failure ? { listNotice: partial } : {}),
   };
 }

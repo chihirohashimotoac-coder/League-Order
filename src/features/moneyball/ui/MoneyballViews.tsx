@@ -85,7 +85,7 @@ export function MoneyballStats({ view, onPlayer }: { view: MoneyballView; onPlay
         Elo+
       </h3>
       <p className="small-text muted">n01公式レートではなく独自算出した参考指標です。別ディビジョンの値は比較できません。</p>
-      <Status view={view} />
+      <Status view={view.listNotice === undefined ? view : { ...view, notice: view.listNotice }} />
       {!view.result ? (
         <p className="small-text muted" role="status">
           {view.loading ? '集計中…' : '表示できる結果がありません。'}
@@ -141,7 +141,8 @@ export function MoneyballStats({ view, onPlayer }: { view: MoneyballView; onPlay
               // ディビジョンかチームで絞っているときの順位は、その選手のディビジョン内の順位 (所属が分からなければ出さない)。
               const inside = divided && (group || chosen);
               const peers = inside ? shown.filter((other) => other.division === p.division) : shown;
-              const rank = value(p) === null || (inside && p.division === null) ? '—' : peers.filter((other) => (value(other) ?? -Infinity) > value(p)!).length + 1;
+              const placed = p.division !== null && view.divisions[p.division] !== undefined;
+              const rank = value(p) === null || (inside && !placed) ? '—' : peers.filter((other) => (value(other) ?? -Infinity) > value(p)!).length + 1;
               return (
                 <li key={p.key} data-testid="moneyball-row">
                   <span className="moneyball-rank">{rank}</span>

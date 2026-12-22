@@ -108,7 +108,14 @@ describe('保存の時刻は試合一覧を取得した時刻', () => {
     await saveSnapshot({ leagueId: 'lg', tournamentId: TDID, savedAt: 1, teams: [], players: [], result: computeMoneyball(games, []) }, games);
     const hook = renderHook((p: Props) => useMoneyball(p), { initialProps: { enabled: true, leagueId: 'lg', tournamentId: TDID, data: null, failure: '接続できません', api: new MatchesApi() } });
     await waitFor(() => expect(hook.result.current.isStale).toBe(true));
-    expect(hook.result.current.notice).toBeNull();
+    // 一覧は上の再試行欄があるので省き、選手カード (その欄が隠れる) には残す。
+    expect(hook.result.current.listNotice).toBeNull();
+    expect(hook.result.current.notice).toBe('接続できません');
+    const view = hook.result.current;
+    render(<MoneyballStats view={view} />);
+    expect(screen.getByTestId('moneyball-stats').querySelector('.notice.warn')).toBeNull();
+    render(<MoneyballSection view={view} oid="a" />);
+    expect(screen.getByTestId('moneyball-card').textContent).toContain('接続できません');
   });
 
   it('season stats that answer with no figures keep the saved ones', async () => {
@@ -216,7 +223,8 @@ describe('MoneyballStats のディビジョン', () => {
   });
 
   it('a player whose division is unknown gets no rank inside a division, and does not split a one-division season', () => {
-    const mixed = computeMoneyball([play(['a'], ['b'], 2, 0), play(['c'], ['d'], 2, 0, { division: null })], []);
+    // a は 2 勝で Elo が上。c は部門が読めない試合、e はシーズンにない部門番号の試合。
+    const mixed = computeMoneyball([play(['a'], ['b'], 2, 0), play(['a'], ['b'], 2, 0), play(['c'], ['d'], 2, 0, { division: null }), play(['e'], ['f'], 2, 0, { division: 2 })], []);
     const open = (divisions: string[]): void => {
       cleanup();
       render(<MoneyballStats view={{ result: mixed, teams: new Map(), divisions, isStale: false, savedAt: null, title: null, loading: false, notice: null }} />);
@@ -224,9 +232,9 @@ describe('MoneyballStats のディビジョン', () => {
       fireEvent.change(screen.getByRole('combobox', { name: 'チーム' }), { target: { value: 'AAAA' } });
     };
     open(['A', 'B']);
-    expect(rows()).toEqual(['1 A', '— C']);
+    expect(rows()).toEqual(['1 A', '— C', '— E']);
     open(['A']);
-    expect(rows()).toEqual(['1 A', '1 C']);
+    expect(rows()).toEqual(['1 A', '2 C', '2 E']);
   });
 
   it('a season with one division has no filter and no division names', () => {
