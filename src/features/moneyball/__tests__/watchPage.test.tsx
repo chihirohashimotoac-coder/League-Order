@@ -12,7 +12,7 @@ const ATDO = 'lg_l3hI_3397';
 const TDO = 'lg_3qgW_6619';
 
 /** n01 の応答 (合成データ)。`fail` に当たる読み取りは、その status を返す (0 = オフライン)。 */
-function stubN01(leagueId: string, fail: (path: string) => number | null = () => null, extra: Record<string, unknown> = {}, rows: () => unknown[] = c001Rows): void {
+function stubN01(leagueId: string, fail: (path: string) => number | null = () => null, extra: Record<string, unknown> = {}, rows: () => unknown[] = c001Rows, listStatus = 30): void {
   vi.stubGlobal('fetch', async (input: string) => {
     const url = new URL(input);
     const path = url.pathname.replace('/api/v1/', '');
@@ -21,7 +21,7 @@ function stubN01(leagueId: string, fail: (path: string) => number | null = () =>
     if (status) return new Response('{}', { status });
     const stats = Object.fromEntries(['a1', 'a2', 'a3', 'a4', 'b1', 'b2', 'b3', 'b4'].map((oid, i) => [oid, { score: 1000 + i * 100, darts: 60, tpid: oid[0] === 'a' ? 'AAAA' : 'BBBB', oname: oid.toUpperCase() }]));
     const body: Record<string, unknown> = {
-      'league/tournament/list': { result: 0, list: [{ tdid: TDID, title: 'Test League 1st', status: 30, t_date: 0, createTime: 1 }] },
+      'league/tournament/list': { result: 0, list: [{ tdid: TDID, title: 'Test League 1st', status: listStatus, t_date: 0, createTime: 1 }] },
       'tournament/get': tournamentDoc({}, { lgid: leagueId, ...extra }),
       'league/schedule/get': fixtures(),
       'match/list': list(rows()),
@@ -141,6 +141,43 @@ describe('Elo+ (スタッツの切替)', () => {
     expect((await loadSnapshot(ATDO, TDID))?.result.matchCount).toBe(5);
   });
 
+  it.each([
+    ['a finished game without its order', () => stubN01(ATDO, () => null, {}, () => c001Rows().map((row, i) => {
+      const game = row as { statsData: Record<string, unknown>[] };
+      return i === 0 ? { ...game, statsData: [{ ...game.statsData[0], order: [] }, game.statsData[1]] } : row;
+    })), '4試合を集計'],
+    ['a season list that still says not started (no games read)', () => stubN01(ATDO, () => null, {}, c001Rows, 10), '0試合を集計'],
+  ])('%s does not replace the complete saved result', async (_name, stubAgain, shown) => {
+    stubN01(ATDO);
+    open(ATDO, TDID);
+    await openElo();
+    await vi.waitFor(async () => expect((await loadSnapshot(ATDO, TDID))?.result.matchCount).toBe(5));
+    cleanup();
+
+    stubAgain();
+    open(ATDO, TDID);
+    await openElo();
+    await vi.waitFor(() => expect(screen.getByTestId('moneyball-stats').textContent).toContain(shown));
+    await new Promise((resolve) => setTimeout(resolve, 100));
+    expect((await loadSnapshot(ATDO, TDID))?.result.matchCount).toBe(5);
+  });
+
+  it('a stats link to another league and back starts on the official stats again', async () => {
+    stubN01(ATDO);
+    open(ATDO);
+    await openElo();
+    const follow = (hash: string): void => {
+      window.location.hash = hash;
+      fireEvent(window, new HashChangeEvent('hashchange'));
+      fireEvent(window, new PopStateEvent('popstate'));
+    };
+    follow(`#/watch?l=${TDO}&v=stats`);
+    await vi.waitFor(() => expect(screen.queryByRole('button', { name: 'Elo+' })).toBeNull());
+    follow(`#/watch?l=${ATDO}&v=stats`);
+    await screen.findByRole('button', { name: 'Elo+' });
+    expect(screen.getByRole('button', { name: '公式スタッツ' }).getAttribute('aria-pressed')).toBe('true');
+  });
+
   // 429 のあとは n01 クライアントが再取得を控えるので、この表は最後に置く。
   it.each([
     ['offline', () => 0],
@@ -162,5 +199,7 @@ describe('Elo+ (スタッツの切替)', () => {
     expect(await screen.findAllByTestId('moneyball-row')).toHaveLength(8);
     // 読み込み中の表示ではなく、同期に失敗したあとの表示であること。
     await vi.waitFor(() => expect(screen.getByTestId('moneyball-stale').textContent).toContain('最新とは限りません'));
+    // どのシーズンの保存かを示す。
+    expect(screen.getByTestId('moneyball-stale').textContent).toContain('Test League 1st');
   });
 });

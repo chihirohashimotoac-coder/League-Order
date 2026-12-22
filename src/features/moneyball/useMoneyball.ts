@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { describeN01Error } from '../../integrations/n01/client';
 import type { MatchesApi } from '../matches/api';
 import { seasonGamesGap } from '../matches/ui/useMatchContext';
@@ -15,6 +15,8 @@ export interface MoneyballView {
   /** 保存した結果を表示している (今の n01 の内容とは限らない)。 */
   isStale: boolean;
   savedAt: number | null;
+  /** 保存した結果のシーズン名。 */
+  title: string | null;
   loading: boolean;
   /** 読めなかった理由や、表示に欠けがあること。 */
   notice: string | null;
@@ -56,6 +58,8 @@ export function useMoneyball({
   const [live, setLive] = useState<Live | null>(null);
   // 保存のたびに読み直す: 同じ画面での更新に失敗しても、いま保存した結果が残る。
   const [saves, setSaves] = useState(0);
+  // `api` は読んだ応答を使い回すので、シーズンを開き直しても中身は最初に読んだときのまま。
+  const readAt = useRef(new WeakMap<MatchesApi, Map<string, number>>());
   const season = data && data.season.tournamentId === tournamentId ? data : null;
   const gap = season ? seasonGamesGap(season) : null;
 
@@ -66,7 +70,7 @@ export function useMoneyball({
     return () => {
       alive = false;
     };
-  }, [enabled, leagueId, tournamentId, key, saves]);
+  }, [enabled, leagueId, tournamentId, key, saves, failure]);
 
   useEffect(() => {
     setLive(null);
@@ -80,9 +84,14 @@ export function useMoneyball({
         const players = toBaseStats(rows);
         const result = computeMoneyball(matches, players);
         setLive({ key, result, withoutStats: null });
-        // 読めない行や、同時刻の試合がページ境界に来た一覧は、欠けがありうる。
-        const partial = incomplete(season);
-        void saveSnapshot({ leagueId, tournamentId, savedAt: fetchedAt, teams, players, result, partial }, matches).then((saved) => saved && setSaves((n) => n + 1));
+        const times = readAt.current.get(api) ?? new Map<string, number>();
+        readAt.current.set(api, times);
+        const savedAt = times.get(tournamentId) ?? fetchedAt;
+        times.set(tournamentId, savedAt);
+        // 読めない行、ゲームのない一覧、終了ゲームの項目欠けがある結果は、欠けがありうる。
+        const partial = incomplete(season) || matches.length === 0 || Object.keys(result.skipped).some((reason) => reason !== 'unfinished');
+        // 見送られた (別のタブのほうが新しい) ときも読み直す。
+        void saveSnapshot({ leagueId, tournamentId, savedAt, title: season.season.title, teams, players, result, partial }, matches).then(() => setSaves((n) => n + 1));
       },
       (error: unknown) => alive && setLive({ key, result: computeMoneyball(matches, []), withoutStats: describeN01Error(error) }),
     );
@@ -100,13 +109,14 @@ export function useMoneyball({
       current.withoutStats ? `3DA を取得できないため、勝負強さは表示できません (${current.withoutStats})。` : null,
       season && incomplete(season) ? `${PARTIAL}欠けのない保存済みの結果は上書きしません。` : null,
     ].filter(Boolean);
-    return { result: current.result, teams: season?.season.teams ?? NO_TEAMS, isStale: false, savedAt: null, loading: false, notice: notices.join(' ') || null };
+    return { result: current.result, teams: season?.season.teams ?? NO_TEAMS, isStale: false, savedAt: null, title: null, loading: false, notice: notices.join(' ') || null };
   }
   return {
     result: snapshot?.result ?? null,
     teams: snapshot ? new Map(snapshot.teams) : NO_TEAMS,
     isStale: !!snapshot,
     savedAt: snapshot?.savedAt ?? null,
+    title: snapshot?.title ?? null,
     loading: !problem && !(season && !season.pending && gap),
     notice: [problem, snapshot?.partial ? PARTIAL : null].filter(Boolean).join(' ') || null,
   };

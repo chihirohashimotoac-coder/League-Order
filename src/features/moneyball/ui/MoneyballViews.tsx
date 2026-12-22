@@ -51,7 +51,7 @@ function Status({ view }: { view: MoneyballView }): React.JSX.Element {
       ) : null}
       {view.isStale ? (
         <p className="small-text notice info" role="status" data-testid="moneyball-stale">
-          {formatClock(view.savedAt)} に保存した結果を表示しています{view.loading ? ' (最新を取得中…)' : ' (最新とは限りません)'}。
+          {view.title ? `「${view.title}」の` : ''}{formatClock(view.savedAt)} に保存した結果を表示しています{view.loading ? ' (最新を取得中…)' : ' (最新とは限りません)'}。
         </p>
       ) : null}
     </>
@@ -154,7 +154,7 @@ export function MoneyballStats({ view, onPlayer }: { view: MoneyballView; onPlay
 
 /** 選手カードの「Elo+ 指標」。 */
 export function MoneyballSection({ view, oid }: { view: MoneyballView; oid: string }): React.JSX.Element {
-  const p = view.result?.players.find((entry) => entry.playerId === oid);
+  const p = view.result?.players.find((entry) => entry.playerId === oid.trim());
   return (
     <div data-testid="moneyball-card">
       <h3 className="section-mini">

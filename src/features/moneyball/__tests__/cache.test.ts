@@ -51,6 +51,14 @@ describe('moneyball cache', () => {
     expect(loaded?.result.matchCount).toBe(2);
   });
 
+  it('a partial read replaces a saved result only when it has at least as many games', async () => {
+    await saveSnapshot(snapshot('t1', 1), matches);
+    await saveSnapshot({ ...snapshot('t1', 2, matches.slice(0, 1)), partial: true }, matches.slice(0, 1));
+    expect((await loadSnapshot('lg', 't1'))?.result.matchCount).toBe(2);
+    await saveSnapshot({ ...snapshot('t1', 3), partial: true }, matches);
+    expect((await loadSnapshot('lg', 't1'))?.savedAt).toBe(3);
+  });
+
   it('a recompute never mixes the games of one save with the season figures of another', async () => {
     const stats = (...ids: string[]) => ids.map((id) => ({ playerId: id, name: id, compositeStatsValue: 60 }));
     const before = { ...snapshot('t1', 1), players: stats('a', 'b') };

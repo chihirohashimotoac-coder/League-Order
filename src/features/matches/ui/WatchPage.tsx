@@ -205,6 +205,8 @@ export default function WatchPage({ initialTab, onNavigate }: { initialTab: Watc
   // スタッツの切替 (公式スタッツ｜Elo+)。アドレスには載せない。
   const [eloChosen, setEloChosen] = useState(false);
   const elo = moneyball && eloChosen;
+  // 別のリーグを見たあとは、公式スタッツから。
+  useEffect(() => setEloChosen(false), [league?.id]);
   const teamMap = useRegisteredTeamMap(season);
   const registered = useMemo(() => [...teamMap.keys()], [teamMap]);
   const [player, setPlayer] = useState<PlayerRef | null>(null);

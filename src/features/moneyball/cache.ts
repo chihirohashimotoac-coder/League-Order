@@ -18,8 +18,10 @@ export interface MoneyballSnapshot {
   tournamentId: string;
   /** この結果の元データを n01 から取得した時刻。 */
   savedAt: number;
-  /** 読めない行や欠けがある一覧から作った: 欠けのない保存は置き換えない。 */
+  /** 読めない行や使えないゲームがある一覧から作った: 使えたゲームが多い保存は置き換えない。 */
   partial?: boolean;
+  /** 保存表示でどのシーズンかを示す。 */
+  title?: string;
   /** 名前を出すためのチーム (`tpid`, 名前)。 */
   teams: [string, string][];
   players: PlayerBaseStats[];
@@ -54,7 +56,7 @@ const matchRange = (tournamentId: string): IDBKeyRange => IDBKeyRange.bound(`${t
 
 /**
  * そのシーズンの試合と結果を置き換える (n01 で削除された試合を残さない)。全試合そろったときだけ呼ぶ。
- * より新しく取得した保存と、欠けのない保存 (こちらが `partial` のとき) は置き換えない。
+ * より新しく取得した保存は置き換えない。`partial` は、使えたゲームが多い保存も置き換えない。
  */
 export async function saveSnapshot(snapshot: Omit<MoneyballSnapshot, 'key'>, matches: readonly MoneyballMatchInput[]): Promise<boolean> {
   const saved = await withDb(
@@ -67,7 +69,7 @@ export async function saveSnapshot(snapshot: Omit<MoneyballSnapshot, 'key'>, mat
         const held = tx.objectStore(SNAPSHOTS).get(key);
         held.onsuccess = () => {
           const kept = held.result as MoneyballSnapshot | undefined;
-          if (kept && (kept.savedAt > snapshot.savedAt || (snapshot.partial && !kept.partial))) return;
+          if (kept && (kept.savedAt > snapshot.savedAt || (snapshot.partial && snapshot.result.matchCount < kept.result.matchCount))) return;
           const store = tx.objectStore(MATCHES);
           store.delete(matchRange(snapshot.tournamentId));
           for (const match of matches) if (match.finished) store.put(match, `${snapshot.tournamentId}|${match.matchId}`);
