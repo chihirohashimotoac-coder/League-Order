@@ -43,6 +43,23 @@ describe('moneyball cache', () => {
     expect((await loadSnapshot('lg', 't1'))?.result.matchCount).toBe(1);
   });
 
+  it('an older sync that finishes later does not replace a newer one', async () => {
+    await saveSnapshot(snapshot('t1', 200), matches);
+    await saveSnapshot(snapshot('t1', 100, matches.slice(0, 1)), matches.slice(0, 1));
+    const loaded = await loadSnapshot('lg', 't1');
+    expect(loaded?.savedAt).toBe(200);
+    expect(loaded?.result.matchCount).toBe(2);
+  });
+
+  it('a recompute never mixes the games of one save with the season figures of another', async () => {
+    const stats = (...ids: string[]) => ids.map((id) => ({ playerId: id, name: id, compositeStatsValue: 60 }));
+    const before = { ...snapshot('t1', 1), players: stats('a', 'b') };
+    before.result = { ...before.result, algoVersion: '0.9.0' };
+    await saveSnapshot(before, [play(['a'], ['b'], 2, 0)]);
+    const [loaded] = await Promise.all([loadSnapshot('lg', 't1'), saveSnapshot({ ...snapshot('t1', 2), players: stats('c', 'd') }, [play(['c'], ['d'], 2, 0)])]);
+    expect(loaded?.result.players.map((p) => p.key)).toEqual(loaded?.players.map((p) => `id:${p.playerId}`));
+  });
+
   it('never throws without IndexedDB', async () => {
     vi.stubGlobal('indexedDB', undefined);
     expect(await saveSnapshot(snapshot('t1', 1), matches)).toBe(false);

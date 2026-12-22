@@ -171,3 +171,16 @@ describe('feature flag', () => {
     for (const other of ['TDO', 'TDA', 'Light League', 'lg_3qgW_6619', 'lg_Ev9v_7379', '', null, undefined]) expect(isMoneyballEnabled(other)).toBe(false);
   });
 });
+
+describe('player identity and division', () => {
+  it('a game whose division is unreadable keeps the division already known', () => {
+    const result = computeMoneyball([play(['a'], ['b'], 2, 0), play(['a'], ['b'], 2, 0, { division: null })], []);
+    expect(result.players.map((p) => p.division)).toEqual([0, 0]);
+  });
+
+  it('stores the trimmed player id, the one the player card looks up', () => {
+    const match = play(['a'], ['b'], 2, 0);
+    match.teamA.players = [{ playerId: ' a ', name: 'A' }];
+    expect(computeMoneyball([match], []).players.map((p) => p.playerId)).toEqual(['a', 'b']);
+  });
+});

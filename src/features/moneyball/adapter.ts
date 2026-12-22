@@ -1,4 +1,4 @@
-import { pprFromStats } from '../../domain/n01/effectivePpr';
+import { n01Avg3 } from '../analytics/n01Figures';
 import type { PlayerStatsRow } from '../analytics/types';
 import { parseLeagueTmid, slotOf } from '../matches/parse';
 import type { GameRow, GameSide, SeasonDocument } from '../matches/parse';
@@ -26,11 +26,11 @@ export function toMatchInputs(season: SeasonDocument, games: readonly GameRow[])
   });
 }
 
-/** 基準値は既存の 3DA (PPR)。`opid` は「助っ人」などの仮の値を別人が共有するので、識別に使わない。 */
+/** 基準値はスタッツ画面の 3DA (主催者が手入力した平均も含む)。`opid` は「助っ人」などの仮の値を別人が共有するので、識別に使わない。 */
 export function toBaseStats(rows: readonly PlayerStatsRow[]): PlayerBaseStats[] {
   return rows.map((row) => ({
     playerId: row.oid,
     name: row.name ?? '',
-    compositeStatsValue: row.line.score !== null && row.line.darts !== null ? pprFromStats(row.line.score, row.line.darts) : null,
+    compositeStatsValue: n01Avg3(row.line),
   }));
 }

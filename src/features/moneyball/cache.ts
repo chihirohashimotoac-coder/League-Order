@@ -16,7 +16,10 @@ export interface MoneyballSnapshot {
   key: string;
   leagueId: string;
   tournamentId: string;
+  /** この結果の元データを n01 から取得した時刻。 */
   savedAt: number;
+  /** 読めない行や欠けがある一覧から作った: 欠けのない保存は置き換えない。 */
+  partial?: boolean;
   /** 名前を出すためのチーム (`tpid`, 名前)。 */
   teams: [string, string][];
   players: PlayerBaseStats[];
@@ -49,17 +52,29 @@ async function withDb<T>(run: (db: IDBDatabase) => Promise<T>): Promise<T | null
 
 const matchRange = (tournamentId: string): IDBKeyRange => IDBKeyRange.bound(`${tournamentId}|`, `${tournamentId}|\uffff`);
 
-/** そのシーズンの試合と結果を置き換える (n01 で削除された試合を残さない)。全試合そろったときだけ呼ぶ。 */
+/**
+ * そのシーズンの試合と結果を置き換える (n01 で削除された試合を残さない)。全試合そろったときだけ呼ぶ。
+ * より新しく取得した保存と、欠けのない保存 (こちらが `partial` のとき) は置き換えない。
+ */
 export async function saveSnapshot(snapshot: Omit<MoneyballSnapshot, 'key'>, matches: readonly MoneyballMatchInput[]): Promise<boolean> {
   const saved = await withDb(
     (db) =>
       new Promise<boolean>((resolve, reject) => {
         const tx = db.transaction([MATCHES, SNAPSHOTS], 'readwrite');
-        const store = tx.objectStore(MATCHES);
-        store.delete(matchRange(snapshot.tournamentId));
-        for (const match of matches) if (match.finished) store.put(match, `${snapshot.tournamentId}|${match.matchId}`);
-        tx.objectStore(SNAPSHOTS).put({ ...snapshot, key: `${snapshot.leagueId}|${snapshot.tournamentId}` });
-        tx.oncomplete = () => resolve(true);
+        const key = `${snapshot.leagueId}|${snapshot.tournamentId}`;
+        let written = false;
+        // 確認と書き込みは同じトランザクション: 別のタブの保存が間に入らない。
+        const held = tx.objectStore(SNAPSHOTS).get(key);
+        held.onsuccess = () => {
+          const kept = held.result as MoneyballSnapshot | undefined;
+          if (kept && (kept.savedAt > snapshot.savedAt || (snapshot.partial && !kept.partial))) return;
+          const store = tx.objectStore(MATCHES);
+          store.delete(matchRange(snapshot.tournamentId));
+          for (const match of matches) if (match.finished) store.put(match, `${snapshot.tournamentId}|${match.matchId}`);
+          tx.objectStore(SNAPSHOTS).put({ ...snapshot, key });
+          written = true;
+        };
+        tx.oncomplete = () => resolve(written);
         tx.onabort = () => reject(tx.error);
       }),
   );
@@ -72,13 +87,15 @@ export async function saveSnapshot(snapshot: Omit<MoneyballSnapshot, 'key'>, mat
  */
 export function loadSnapshot(leagueId: string, tournamentId: string | null): Promise<MoneyballSnapshot | null> {
   return withDb(async (db) => {
-    const store = (name: string): IDBObjectStore => db.transaction(name).objectStore(name);
+    // 結果と試合は同じトランザクションで読む (別の保存の試合と混ぜない)。
+    const tx = db.transaction([MATCHES, SNAPSHOTS]);
+    const snapshots = tx.objectStore(SNAPSHOTS);
     const found: MoneyballSnapshot | undefined = tournamentId
-      ? await done(store(SNAPSHOTS).get(`${leagueId}|${tournamentId}`))
-      : ((await done(store(SNAPSHOTS).getAll())) as MoneyballSnapshot[]).filter((s) => s.leagueId === leagueId).sort((a, b) => b.savedAt - a.savedAt)[0];
+      ? await done(snapshots.get(`${leagueId}|${tournamentId}`))
+      : ((await done(snapshots.getAll())) as MoneyballSnapshot[]).filter((s) => s.leagueId === leagueId).sort((a, b) => b.savedAt - a.savedAt)[0];
     if (!found) return null;
     if (found.result.algoVersion === ALGO_VERSION) return found;
-    const matches = (await done(store(MATCHES).getAll(matchRange(found.tournamentId)))) as MoneyballMatchInput[];
-    return matches.length ? { ...found, result: computeMoneyball(matches, found.players) } : null;
+    const matches = (await done(tx.objectStore(MATCHES).getAll(matchRange(found.tournamentId)))) as MoneyballMatchInput[];
+    return { ...found, result: computeMoneyball(matches, found.players) };
   });
 }

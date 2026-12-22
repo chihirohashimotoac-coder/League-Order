@@ -28,12 +28,16 @@ interface Live {
 }
 
 const NO_TEAMS: ReadonlyMap<string, string> = new Map();
+const PARTIAL = '試合一覧に欠けがある可能性があります。';
+
+const incomplete = (season: SeasonData): boolean => !!season.unsureGames || season.unreadableGames > 0;
 
 export function useMoneyball({
   enabled,
   leagueId,
   tournamentId,
   data,
+  fetchedAt,
   failure,
   api,
 }: {
@@ -41,6 +45,8 @@ export function useMoneyball({
   leagueId: string | null;
   tournamentId: string | null;
   data: SeasonData | null;
+  /** `data` を n01 から取得した時刻。 */
+  fetchedAt: number;
   /** シーズン一覧・シーズン本体を読めなかった理由。 */
   failure: string | null;
   api: MatchesApi;
@@ -48,6 +54,8 @@ export function useMoneyball({
   const key = `${leagueId}|${tournamentId}`;
   const [cached, setCached] = useState<{ key: string; snapshot: MoneyballSnapshot | null }>({ key: '', snapshot: null });
   const [live, setLive] = useState<Live | null>(null);
+  // 保存のたびに読み直す: 同じ画面での更新に失敗しても、いま保存した結果が残る。
+  const [saves, setSaves] = useState(0);
   const season = data && data.season.tournamentId === tournamentId ? data : null;
   const gap = season ? seasonGamesGap(season) : null;
 
@@ -58,7 +66,7 @@ export function useMoneyball({
     return () => {
       alive = false;
     };
-  }, [enabled, leagueId, tournamentId, key]);
+  }, [enabled, leagueId, tournamentId, key, saves]);
 
   useEffect(() => {
     setLive(null);
@@ -72,15 +80,16 @@ export function useMoneyball({
         const players = toBaseStats(rows);
         const result = computeMoneyball(matches, players);
         setLive({ key, result, withoutStats: null });
-        // 同時刻の試合がページ境界に来た一覧は欠けがありうる: 保存済みを上書きしない。
-        if (!season.unsureGames) void saveSnapshot({ leagueId, tournamentId, savedAt: Date.now(), teams, players, result }, matches);
+        // 読めない行や、同時刻の試合がページ境界に来た一覧は、欠けがありうる。
+        const partial = incomplete(season);
+        void saveSnapshot({ leagueId, tournamentId, savedAt: fetchedAt, teams, players, result, partial }, matches).then((saved) => saved && setSaves((n) => n + 1));
       },
       (error: unknown) => alive && setLive({ key, result: computeMoneyball(matches, []), withoutStats: describeN01Error(error) }),
     );
     return () => {
       alive = false;
     };
-  }, [enabled, leagueId, tournamentId, key, season, gap, api]);
+  }, [enabled, leagueId, tournamentId, key, season, gap, fetchedAt, api]);
 
   const snapshot = cached.key === key ? cached.snapshot : null;
   const current = live?.key === key ? live : null;
@@ -89,7 +98,7 @@ export function useMoneyball({
   if (current && !(current.withoutStats && snapshot)) {
     const notices = [
       current.withoutStats ? `3DA を取得できないため、勝負強さは表示できません (${current.withoutStats})。` : null,
-      season?.unsureGames ? '試合一覧のページ境界で一部の試合が欠けている可能性があります (この結果は保存しません)。' : null,
+      season && incomplete(season) ? `${PARTIAL}欠けのない保存済みの結果は上書きしません。` : null,
     ].filter(Boolean);
     return { result: current.result, teams: season?.season.teams ?? NO_TEAMS, isStale: false, savedAt: null, loading: false, notice: notices.join(' ') || null };
   }
@@ -99,6 +108,6 @@ export function useMoneyball({
     isStale: !!snapshot,
     savedAt: snapshot?.savedAt ?? null,
     loading: !problem && !(season && !season.pending && gap),
-    notice: problem,
+    notice: [problem, snapshot?.partial ? PARTIAL : null].filter(Boolean).join(' ') || null,
   };
 }

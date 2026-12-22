@@ -1,4 +1,4 @@
-/** マネーボール指標: n01 のリーグ戦データから独自に算出する参考指標 (n01 公式レートではない)。 */
+/** Elo+ 指標 (内部名 moneyball): n01 のリーグ戦データから独自に算出する参考指標 (n01 公式レートではない)。 */
 
 export interface PlayerRef {
   playerId: string | null;
@@ -24,7 +24,7 @@ export interface MoneyballMatchInput {
 }
 
 export interface PlayerBaseStats extends PlayerRef {
-  /** Elo と比べる基準値: n01 のシーズン 3DA (score / darts × 3)。 */
+  /** Elo と比べる基準値: n01 のシーズン 3DA (`n01Avg3`)。 */
   compositeStatsValue: number | null;
 }
 

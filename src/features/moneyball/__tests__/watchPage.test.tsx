@@ -6,12 +6,13 @@ import { AppStoreProvider } from '../../../state/appStore';
 import { resetBackendCache } from '../../../storage/db';
 import { c001Rows, fixtures, list, tournamentDoc, TDID } from '../../matches/testFixtures';
 import WatchPage from '../../matches/ui/WatchPage';
+import { loadSnapshot } from '../cache';
 
 const ATDO = 'lg_l3hI_3397';
 const TDO = 'lg_3qgW_6619';
 
 /** n01 の応答 (合成データ)。`fail` に当たる読み取りは、その status を返す (0 = オフライン)。 */
-function stubN01(leagueId: string, fail: (path: string) => number | null = () => null, extra: Record<string, unknown> = {}): void {
+function stubN01(leagueId: string, fail: (path: string) => number | null = () => null, extra: Record<string, unknown> = {}, rows: () => unknown[] = c001Rows): void {
   vi.stubGlobal('fetch', async (input: string) => {
     const url = new URL(input);
     const path = url.pathname.replace('/api/v1/', '');
@@ -23,7 +24,7 @@ function stubN01(leagueId: string, fail: (path: string) => number | null = () =>
       'league/tournament/list': { result: 0, list: [{ tdid: TDID, title: 'Test League 1st', status: 30, t_date: 0, createTime: 1 }] },
       'tournament/get': tournamentDoc({}, { lgid: leagueId, ...extra }),
       'league/schedule/get': fixtures(),
-      'match/list': list(c001Rows()),
+      'match/list': list(rows()),
       'tournament/standings': { result: 0, groups: [] },
       'tournament/stats': { result: 0, stats },
       'team/player/list': { result: 0, list: [] },
@@ -32,8 +33,8 @@ function stubN01(leagueId: string, fail: (path: string) => number | null = () =>
   });
 }
 
-function open(leagueId: string): void {
-  window.location.hash = `#/watch?l=${leagueId}&v=stats`;
+function open(leagueId: string, season = ''): void {
+  window.location.hash = `#/watch?l=${leagueId}${season ? `&t=${season}` : ''}&v=stats`;
   render(
     <AppStoreProvider>
       <WatchPage initialTab="stats" />
@@ -51,15 +52,22 @@ afterEach(() => {
   window.location.hash = '';
 });
 
-const openTab = async (): Promise<void> => {
-  fireEvent.click(await screen.findByRole('tab', { name: '裏ランキング' }));
+const openElo = async (): Promise<void> => {
+  fireEvent.click(await screen.findByRole('button', { name: 'Elo+' }));
 };
 
-describe('裏ランキング', () => {
-  it('ATDO: ranks the players, opens the card with the moneyball section', async () => {
+describe('Elo+ (スタッツの切替)', () => {
+  it('ATDO: the stats screen switches to Elo+, and the card has the Elo+ section', async () => {
     stubN01(ATDO);
     open(ATDO);
-    await openTab();
+    await screen.findByTestId('stats-tab');
+    expect(screen.getAllByRole('tab').map((tab) => tab.textContent)).toEqual(['ライブ', '試合・結果', '順位', 'スタッツ']);
+    await openElo();
+    expect(screen.queryByTestId('stats-tab')).toBeNull();
+    fireEvent.click(screen.getByRole('button', { name: '公式スタッツ' }));
+    expect(await screen.findByTestId('stats-tab')).toBeTruthy();
+    expect(screen.queryByTestId('moneyball-stats')).toBeNull();
+    await openElo();
     fireEvent.click(await screen.findByRole('checkbox'));
     const rows = await screen.findAllByTestId('moneyball-row');
     expect(rows).toHaveLength(8);
@@ -72,33 +80,65 @@ describe('裏ランキング', () => {
     expect(screen.queryByTestId('moneyball-stale')).toBeNull();
   });
 
-  it('another league: no tab, and the card has no moneyball section', async () => {
+  it('another league: the four tabs as before, no switch', async () => {
     stubN01(TDO);
     open(TDO);
     await screen.findByTestId('stats-tab');
     expect(screen.getAllByRole('tab').map((tab) => tab.textContent)).toEqual(['ライブ', '試合・結果', '順位', 'スタッツ']);
-    expect(screen.queryByText(/裏ランキング|マネーボール/u)).toBeNull();
+    expect(screen.queryByText(/Elo\+|公式スタッツ|マネーボール/u)).toBeNull();
   });
 
-  it('refresh that fails right after the first load: the result just computed stays, marked as saved', async () => {
+  it.each([['', 'no season in the link'], [TDID, 'the link names the season']])('refresh that fails right after the first load (%s %s): the result just computed stays, marked as saved', async (season) => {
     let offline = false;
     stubN01(ATDO, () => (offline ? 0 : null));
-    open(ATDO);
-    await openTab();
+    open(ATDO, season);
+    await openElo();
     fireEvent.click(await screen.findByRole('checkbox'));
     await screen.findAllByTestId('moneyball-row');
     offline = true;
     fireEvent.click(screen.getByRole('button', { name: '最新の情報を取得' }));
     await vi.waitFor(() => expect(screen.getByTestId('moneyball-stale').textContent).toContain('最新とは限りません'));
-    expect(screen.getByTestId('moneyball-tab').textContent).not.toContain('表示できる結果がありません');
-    expect(screen.getByTestId('moneyball-tab').textContent).toContain('試合を集計');
+    expect(screen.getByTestId('moneyball-stats').textContent).not.toContain('表示できる結果がありません');
+    expect(screen.getByTestId('moneyball-stats').textContent).toContain('試合を集計');
   });
 
-  it('a season with no divisions (tournament views): no tab', async () => {
+  it('a season with no divisions (tournament views): no switch', async () => {
     stubN01(ATDO, () => null, { lg_table: [], lg_title: [] });
     open(ATDO);
     await screen.findByTestId('tournament-hub');
-    expect(screen.queryByRole('tab', { name: '裏ランキング' })).toBeNull();
+    expect(screen.queryByRole('button', { name: 'Elo+' })).toBeNull();
+  });
+
+  it('a season of another league named in an ATDO link: no switch', async () => {
+    stubN01(ATDO, () => null, { lgid: TDO });
+    open(ATDO, TDID);
+    await screen.findByTestId('stats-tab');
+    await vi.waitFor(() => expect(screen.getByTestId('watch-page').textContent).toContain('取得'));
+    expect(screen.queryByRole('button', { name: 'Elo+' })).toBeNull();
+  });
+
+  it('a season that has not started: no switch, nothing saved', async () => {
+    stubN01(ATDO, () => null, { status: 10 });
+    open(ATDO, TDID);
+    await vi.waitFor(() => expect(screen.queryByText(/n01 から読み込み中/u)).toBeNull());
+    await new Promise((resolve) => setTimeout(resolve, 100));
+    expect(screen.queryByRole('button', { name: 'Elo+' })).toBeNull();
+    expect(await loadSnapshot(ATDO, TDID)).toBeNull();
+  });
+
+  it('a read with an unreadable game row does not replace the complete saved result', async () => {
+    stubN01(ATDO);
+    open(ATDO);
+    await openElo();
+    await vi.waitFor(async () => expect((await loadSnapshot(ATDO, TDID))?.result.matchCount).toBe(5));
+    cleanup();
+
+    stubN01(ATDO, () => null, {}, () => c001Rows().map((row, i) => (i === 0 ? { ...(row as object), statsData: [] } : row)));
+    open(ATDO);
+    await openElo();
+    await vi.waitFor(() => expect(screen.getByTestId('moneyball-stats').textContent).toContain('4試合を集計'));
+    await new Promise((resolve) => setTimeout(resolve, 100));
+    expect((await loadSnapshot(ATDO, TDID))?.result.matchCount).toBe(5);
   });
 
   // 429 のあとは n01 クライアントが再取得を控えるので、この表は最後に置く。
@@ -108,16 +148,16 @@ describe('裏ランキング', () => {
   ])('%s: the saved result stays, marked as saved', async (_name, fail) => {
     stubN01(ATDO);
     open(ATDO);
-    await openTab();
+    await openElo();
     fireEvent.click(await screen.findByRole('checkbox'));
     await screen.findAllByTestId('moneyball-row');
     // 保存 (非同期) が終わるのを待つ。
-    await vi.waitFor(async () => expect(await (await import('../cache')).loadSnapshot(ATDO, TDID)).not.toBeNull());
+    await vi.waitFor(async () => expect(await loadSnapshot(ATDO, TDID)).not.toBeNull());
     cleanup();
 
     stubN01(ATDO, fail);
     open(ATDO);
-    await openTab();
+    await openElo();
     fireEvent.click(await screen.findByRole('checkbox'));
     expect(await screen.findAllByTestId('moneyball-row')).toHaveLength(8);
     // 読み込み中の表示ではなく、同期に失敗したあとの表示であること。

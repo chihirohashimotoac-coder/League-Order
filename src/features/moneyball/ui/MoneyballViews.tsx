@@ -58,7 +58,7 @@ function Status({ view }: { view: MoneyballView }): React.JSX.Element {
   );
 }
 
-export function MoneyballTab({ view, onPlayer }: { view: MoneyballView; onPlayer?: (player: { oid: string; name: string; teamId: string | null }) => void }): React.JSX.Element {
+export function MoneyballStats({ view, onPlayer }: { view: MoneyballView; onPlayer?: (player: { oid: string; name: string; teamId: string | null }) => void }): React.JSX.Element {
   const [sort, setSort] = useState<SortKey>('elo');
   const [showAll, setShowAll] = useState(false);
   const [team, setTeam] = useState('');
@@ -73,9 +73,9 @@ export function MoneyballTab({ view, onPlayer }: { view: MoneyballView; onPlayer
   const skipped = Object.values(view.result?.skipped ?? {}).reduce((sum, n) => sum + n, 0);
 
   return (
-    <section data-testid="moneyball-tab" aria-labelledby="moneyball-title">
+    <section data-testid="moneyball-stats" aria-labelledby="moneyball-title">
       <h3 id="moneyball-title" className="section-mini">
-        裏ランキング（Moneyball）
+        Elo+
       </h3>
       <p className="small-text muted">
         n01公式レートではなく、リーグ戦データから独自算出した参考指標です。ディビジョンをまたぐ対戦がないため、別ディビジョンの選手どうしの値は比較できません。
@@ -152,13 +152,13 @@ export function MoneyballTab({ view, onPlayer }: { view: MoneyballView; onPlayer
   );
 }
 
-/** 選手カードの「マネーボール指標」。 */
+/** 選手カードの「Elo+ 指標」。 */
 export function MoneyballSection({ view, oid }: { view: MoneyballView; oid: string }): React.JSX.Element {
   const p = view.result?.players.find((entry) => entry.playerId === oid);
   return (
     <div data-testid="moneyball-card">
       <h3 className="section-mini">
-        マネーボール指標 {p && p.matches < DEFAULT_MIN_MATCHES ? <span className="badge warn">暫定</span> : null}
+        Elo+ 指標 {p && p.matches < DEFAULT_MIN_MATCHES ? <span className="badge warn">暫定</span> : null}
       </h3>
       <Status view={view} />
       {p ? (

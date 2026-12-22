@@ -40,7 +40,7 @@ export function computeMoneyball(matches: readonly MoneyballMatchInput[], baseSt
   const stateOf = (playerId: string | null, name: string, key: string): State => {
     let state = states.get(key);
     if (!state) {
-      state = { key, playerId, name, teamId: '', division: null, matches: 0, wins: 0, draws: 0, losses: 0, elo: INITIAL_ELO, lastDelta: 0, history: [INITIAL_ELO], upsetGames: 0, upsetWins: 0, upsetPoints: 0, deciderGames: 0, deciderWins: 0, faced: [] };
+      state = { key, playerId: playerId?.trim() || null, name, teamId: '', division: null, matches: 0, wins: 0, draws: 0, losses: 0, elo: INITIAL_ELO, lastDelta: 0, history: [INITIAL_ELO], upsetGames: 0, upsetWins: 0, upsetPoints: 0, deciderGames: 0, deciderWins: 0, faced: [] };
       states.set(key, state);
     }
     return state;
@@ -49,7 +49,7 @@ export function computeMoneyball(matches: readonly MoneyballMatchInput[], baseSt
   for (const match of valid) {
     const teams = [match.teamA, match.teamB].map((team) => {
       const members = team.players.map((p) => stateOf(p.playerId, p.name, normalizePlayerKey(p)!));
-      team.players.forEach((p, i) => Object.assign(members[i], { name: p.name || members[i].name, teamId: team.teamId, division: match.division }));
+      team.players.forEach((p, i) => Object.assign(members[i], { name: p.name || members[i].name, teamId: team.teamId, division: match.division ?? members[i].division }));
       return { members, legs: team.legs!, rating: members.reduce((sum, m) => sum + m.elo, 0) / members.length };
     });
     const [a, b] = teams;

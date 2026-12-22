@@ -47,7 +47,7 @@ export function PlayerCard({
   onClose: () => void;
   /** 選手ページ (前回の試合・推移・履歴) を開く。 */
   onPage?: () => void;
-  /** 既存の成績の下に足す欄 (マネーボール指標)。 */
+  /** 既存の成績の下に足す欄 (Elo+ 指標)。 */
   extra?: React.ReactNode;
 }): React.JSX.Element {
   // 試合一覧がシーズンの全試合でないあいだは、一部の試合から通算を出さない (投擲記録も読まない)。
