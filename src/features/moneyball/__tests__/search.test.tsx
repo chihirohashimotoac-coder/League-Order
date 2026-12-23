@@ -98,8 +98,12 @@ describe('Elo+ の選手名検索', () => {
 
   it('該当がなければ、その旨を出す', () => {
     render(<MoneyballStats view={view} />);
+    // 通知の枠は検索の前からある (あとから作ると読み上げられないことがある)。
+    const status = screen.getByRole('status');
+    expect(status.textContent).toBe('');
     search('いない');
     expect(rows()).toEqual([]);
-    expect(screen.getByRole('status').textContent).toBe('条件に合う選手がいません。');
+    expect(screen.getByRole('status')).toBe(status);
+    expect(status.textContent).toBe('条件に合う選手がいません。');
   });
 });
