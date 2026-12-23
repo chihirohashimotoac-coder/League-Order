@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { act, cleanup, render, screen, within } from '@testing-library/react';
+import { act, cleanup, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { IDBFactory } from 'fake-indexeddb';
 import 'fake-indexeddb/auto';
@@ -61,7 +61,8 @@ describe('今回のアップデート', () => {
     }
     // 他の版の項目は出さない。
     expect(sheet.querySelectorAll('[data-version]').length).toBe(releaseNotes(__APP_VERSION__).length);
-    expect(sheet).toHaveFocus();
+    // フォーカスは表示の後の effect で移るので、表示された直後には移っていないことがある。
+    await waitFor(() => expect(sheet).toHaveFocus());
 
     await user.click(within(sheet).getAllByRole('button', { name: '閉じる' }).at(-1)!);
     expect(screen.queryByRole('dialog', { name: '今回のアップデート' })).toBeNull();
@@ -76,7 +77,9 @@ describe('今回のアップデート', () => {
     const user = userEvent.setup();
     await seed();
     renderApp();
-    await dialog();
+    const sheet = await dialog();
+    // Escape を受け取る処理は、フォーカスの移動と同じ effect で登録される。
+    await waitFor(() => expect(sheet).toHaveFocus());
     await user.keyboard('{Escape}');
     expect(screen.queryByRole('dialog', { name: '今回のアップデート' })).toBeNull();
     expect(window.localStorage.getItem(WHATS_NEW_STORAGE_KEY)).toBe(__APP_VERSION__);
@@ -116,7 +119,8 @@ describe('今回のアップデート', () => {
     const user = userEvent.setup();
     renderApp(); // チームも観戦の選択もない、はじめての端末
     await user.click(await screen.findByRole('button', { name: 'サンプルで試す' }));
-    expect(await dialog()).toBeInTheDocument();
+    // サンプルの保存と画面の切り替えのあとに開くので、負荷が高いと既定の 1 秒を超えることがある。
+    expect(await screen.findByRole('dialog', { name: '今回のアップデート' }, { timeout: 4000 })).toBeInTheDocument();
   });
 
   it('still works when storage cannot be written, without reopening during the same run', async () => {

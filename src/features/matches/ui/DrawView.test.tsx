@@ -251,6 +251,8 @@ describe('対戦表の検索 (表の外の対戦)', () => {
 
 describe('対戦表の更新', () => {
   it('ほかの試合の進行中も、対戦表を見ていれば大会文書を読み直して勝ち上がりを反映する。失敗しても前の表を残す', async () => {
+    // 読み直しは、前回から HUB_DRAW_MS たった後の最初の更新。更新の間隔は乱数で最大 HUB_LIVE_MS の 1.2 倍。
+    const DRAW_REREAD_MS = HUB_DRAW_MS + HUB_LIVE_MS * 1.25;
     vi.useFakeTimers();
     let doc: unknown = docOf();
     const { api, calls } = serve(() => doc);
@@ -271,7 +273,7 @@ describe('対戦表の更新', () => {
     expect(calls.filter((operation) => operation === 'tournament/get').length).toBe(reads);
     doc = new Error('down');
     await act(async () => {
-      await vi.advanceTimersByTimeAsync(HUB_DRAW_MS * 1.3);
+      await vi.advanceTimersByTimeAsync(DRAW_REREAD_MS);
     });
     await flush();
     expect(calls.filter((operation) => operation === 'tournament/get').length).toBeGreaterThan(reads);
@@ -284,7 +286,7 @@ describe('対戦表の更新', () => {
     expect(screen.getByTestId('tournament-hub').textContent).toContain('更新エラー');
     doc = docOf({ t_table: [['A', 'B', 'C', 'D'], ['A', 'D'], ['']] });
     await act(async () => {
-      await vi.advanceTimersByTimeAsync(HUB_DRAW_MS * 1.3);
+      await vi.advanceTimersByTimeAsync(DRAW_REREAD_MS);
     });
     await flush();
     expect(screen.getByTestId('tournament-hub').textContent).not.toContain('更新エラー');
