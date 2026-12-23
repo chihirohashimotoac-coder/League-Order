@@ -176,6 +176,8 @@ async function openCumulative(page: Page, { all = true, log = [] as string[] } =
     return route.fulfill(json(tournamentDoc({}, { tdid: season[0], lgid: 'lg_l3hI_3397', title: season[1], status: season[2], ...TWO_DIVISIONS })));
   });
   await page.route(/\/api\/v1\/match\/list\?.*_lg_/u, (route) => route.fulfill(json(list(seasonRows(new URL(route.request().url()).searchParams.get('tdid') ?? 't_s4')))));
+  // 通算の照合は、出場した全チームの名簿がそろったシーズンだけ (liveNight の名簿は 2 チーム分)。
+  await page.route(/\/api\/v1\/team\/player\/list\?/u, (route) => route.fulfill(json({ result: 0, list: ['AAAA', 'BBBB', 'CCCC', 'DDDD'].map((tpid) => ({ tpid, oid: `r${tpid}`, oname: `R ${tpid}` })) })));
   page.on('request', (request) => {
     const url = new URL(request.url());
     const id = url.searchParams.get('tdid');
@@ -198,9 +200,19 @@ test('通算（直近4季）が初期表示: 連結なら総合順位の注記�
   await expect(page.getByTestId('moneyball-division-averages')).toHaveText(/^A平均 \d+ \/ B平均 \d+$/u);
   const old = page.getByTestId('moneyball-row').filter({ hasText: 'OLD1' });
   await expect(old).toContainText('最終: 2026 2nd');
-  // 今期に出た選手には付かない。今期未出場の選手は名前を選手ページへのリンクにしない。
+  // 今期に出た選手には付かない。
   await expect(page.getByTestId('moneyball-row').filter({ hasText: 'B1' }).first()).not.toContainText('最終:');
-  await expect(old.getByRole('button')).toHaveCount(0);
+  // 今期未出場の選手も、名前から Elo+ のカードを開ける (今期の成績や選手ページはない)。
+  await old.getByRole('button', { name: 'OLD1' }).click();
+  const sheet = page.getByRole('dialog', { name: 'OLD1' });
+  await expect(sheet.getByTestId('moneyball-card')).toContainText('通算Elo');
+  await expect(sheet.getByTestId('moneyball-last-season')).toContainText('最終出場: 2026 2nd');
+  await expect(sheet.getByTestId('player-card')).toHaveCount(0);
+  // シートが開くアニメーションの途中は色が薄いので、終わってから検査する。
+  await page.evaluate(() => Promise.all(document.getAnimations().map((animation) => animation.finished)));
+  expect((await new AxeBuilder({ page }).analyze()).violations).toEqual([]);
+  await page.keyboard.press('Escape');
+  await expect(sheet).toHaveCount(0);
   // 今シーズン (Phase 1 の表示) に切り替える。
   await scope.getByRole('button', { name: '今シーズン' }).click();
   await expect(stats).toContainText('別ディビジョンの値は比較できません');

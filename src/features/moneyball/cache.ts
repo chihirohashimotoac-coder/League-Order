@@ -130,7 +130,7 @@ export function loadSnapshot(leagueId: string, tournamentId: string | null): Pro
 }
 
 /** 取得して整えたシーズンの入力の形が変わったら上げる (古い保存は読まない)。 */
-export const SEASON_RECORD_VERSION = 2;
+export const SEASON_RECORD_VERSION = 3;
 
 /** 通算の元になる、1 シーズン分の入力。 */
 export interface SeasonRecord extends CumulativeSeasonInput {

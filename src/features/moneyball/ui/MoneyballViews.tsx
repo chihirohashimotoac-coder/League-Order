@@ -1,4 +1,5 @@
 import { useEffect, useState } from 'react';
+import { Sheet } from '../../../components/ui';
 import { divisionLabel } from '../../../domain/n01/division';
 import { Sparkline } from '../../matches/ui/PlayerCard';
 import { formatClock } from '../../matches/ui/useMatchContext';
@@ -95,13 +96,18 @@ export function MoneyballStats({
   const [team, setTeam] = useState('');
   const [division, setDivision] = useState('');
   const [help, setHelp] = useState(false);
+  /** 今期未出場の選手の Elo+ カード (今期の成績がないので、選手カードは開かない)。 */
+  const [dormant, setDormant] = useState<{ oid: string; name: string } | null>(null);
   // 戻る・進むで一覧が隠れてもモーダルが残らないように閉じる (リーグの選択シートと同じ)。
   useEffect(() => {
-    if (!help) return;
-    const close = (): void => setHelp(false);
+    if (!help && !dormant) return;
+    const close = (): void => {
+      setHelp(false);
+      setDormant(null);
+    };
     window.addEventListener('popstate', close);
     return () => window.removeEventListener('popstate', close);
-  }, [help]);
+  }, [help, dormant]);
   // 通算と今シーズンではディビジョン・チームの並びが違うので、絞り込みは持ち越さない (並び替え・全選手は保つ)。
   const pickScope = (next: EloScope): void => {
     if (next !== scope) {
@@ -149,6 +155,11 @@ export function MoneyballStats({
         </button>
       </div>
       {help ? <EloHelpSheet onClose={() => setHelp(false)} /> : null}
+      {dormant ? (
+        <Sheet title={dormant.name} onClose={() => setDormant(null)}>
+          <MoneyballSection view={view} oid={dormant.oid} />
+        </Sheet>
+      ) : null}
       <p className="small-text muted">
         {scope === 'cumulative' && info?.connected
           ? `直近${info.seasons.length}シーズン通算（昇降格連動・参考指標）。n01公式レートではなく独自算出した指標です。`
@@ -222,7 +233,11 @@ export function MoneyballStats({
                   <span className="moneyball-rank">{rank}</span>
                   <span className="grow">
                     <span className="moneyball-name">
-                      {onPlayer && p.playerId && (!latest || p.lastSeasonId === latest.id) ? (
+                      {p.playerId && latest && p.lastSeasonId !== latest.id ? (
+                        <button type="button" className="linklike" aria-haspopup="dialog" onClick={() => setDormant({ oid: p.playerId!, name: p.name })}>
+                          {p.name}
+                        </button>
+                      ) : onPlayer && p.playerId ? (
                         <button type="button" className="linklike" onClick={() => onPlayer({ oid: p.playerId!, name: p.name, teamId: p.lastTeamId ?? p.teamId })}>
                           {p.name}
                         </button>

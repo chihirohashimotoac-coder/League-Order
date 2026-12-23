@@ -2,7 +2,16 @@ import { ALGO_VERSION, BRIDGE_MIN_MATCHES, CUMULATIVE_ALGO_VERSION, CUMULATIVE_B
 import { applyMatch, finalizePlayers, sortedValid } from './eloEngine';
 import type { State } from './eloEngine';
 import { normalizePlayerKey } from './normalize';
-import type { CumulativeInfo, MoneyballLeagueResult, MoneyballMatchInput, PlayerBaseStats } from './types';
+import { samePersonOids } from './samePerson';
+import type { CumulativeInfo, MoneyballLeagueResult, MoneyballMatchInput, PlayerBaseStats, PlayerRef } from './types';
+
+/** 名簿と個人成績の 1 行 (シーズンをまたぐ同一人物の照合に使う)。 */
+export interface SeasonMember {
+  oid: string;
+  opid: string | null;
+  name: string;
+  teamId: string;
+}
 
 /** 1 シーズン分の入力 (`teams` は n01 の ID → 名前、`divisions` は添字がゲームの `division`)。 */
 export interface CumulativeSeasonInput {
@@ -12,6 +21,8 @@ export interface CumulativeSeasonInput {
   divisions: readonly string[];
   matches: readonly MoneyballMatchInput[];
   players: readonly PlayerBaseStats[];
+  /** `null`: 出場チームの名簿を読めていないので、このシーズンは照合しない。 */
+  members: readonly SeasonMember[] | null;
 }
 
 /** 通算の結果の版: 通算の式と、1 試合の式 (`ALGO_VERSION`) のどちらを変えても上がる。 */
@@ -35,7 +46,7 @@ function components(nodes: readonly number[], edges: readonly [number, number][]
 
 /**
  * 純粋関数。`seasons`: 古い順。Elo はシーズンをまたいで持ち越し、シーズンの切れ目で全選手 (休会中も)
- * ソフトリセットする。選手は n01 の `oid` で同じ人とみなす (`normalizePlayerKey`)。
+ * ソフトリセットする。選手は n01 の `oid` (シーズンで変わった人は `samePersonOids`) で同じ人とみなす。
  * 通し順位は、ディビジョン間で選手が行き来して Elo がつながっているとき (`cumulative.connected`) だけ総合順位。
  */
 export function computeCumulative(seasons: readonly CumulativeSeasonInput[], baseline: 'weighted' | 'latest' = CUMULATIVE_BASELINE): MoneyballLeagueResult {
@@ -55,6 +66,12 @@ export function computeCumulative(seasons: readonly CumulativeSeasonInput[], bas
   // ゲームの部門が部門表にない (表の欠け): つながりを確かめられない。
   let missingDivision = false;
 
+  const alias = samePersonOids(seasons);
+  const same = <T extends PlayerRef>(player: T): T => {
+    const to = alias.get(player.playerId?.trim() ?? '');
+    return to ? { ...player, playerId: to } : player;
+  };
+
   seasons.forEach((season, index) => {
     if (index > 0) {
       for (const state of states.values()) {
@@ -72,6 +89,8 @@ export function computeCumulative(seasons: readonly CumulativeSeasonInput[], bas
     missingDivision ||= identified.some((match) => match.division !== null && season.divisions[match.division] === undefined);
     const mapped = identified.map((match) => ({
       ...match,
+      teamA: { ...match.teamA, players: match.teamA.players.map(same) },
+      teamB: { ...match.teamB, players: match.teamB.players.map(same) },
       division: match.division === null || season.divisions[match.division] === undefined ? null : divisionOf(season.divisions[match.division]),
     }));
     const valid = sortedValid(mapped, skipped);
@@ -119,7 +138,7 @@ export function computeCumulative(seasons: readonly CumulativeSeasonInput[], bas
     let weight = 0;
     seasons.forEach((season, index) => {
       if (baseline === 'latest' && index !== seasons.length - 1) return;
-      const value = season.players.find((p) => normalizePlayerKey(p) === key)?.compositeStatsValue ?? null;
+      const value = season.players.find((p) => p.compositeStatsValue !== null && normalizePlayerKey(same(p)) === key)?.compositeStatsValue ?? null;
       if (value !== null && counts[index] > 0) {
         sum += value * counts[index];
         weight += counts[index];

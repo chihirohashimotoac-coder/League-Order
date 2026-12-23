@@ -11,6 +11,7 @@ const season = (id: string, matches: MoneyballMatchInput[], over: Partial<Cumula
   divisions: ['Aディビジョン', 'Bディビジョン'],
   matches,
   players: [],
+  members: [],
   ...over,
 });
 /** 同じ 2 人が n ゲーム (勝者は交互にせず a 側)。 */
@@ -204,5 +205,69 @@ describe('勝負強さの基準 3DA', () => {
     const result = computeCumulative(seasons(), 'latest');
     expect(find(result, 'p').statsValue).toBe(80);
     expect(find(result, 'r').statsValue).toBeNull();
+  });
+});
+
+describe('シーズンで oid が変わった同じ人 (分析画面と同じ照合)', () => {
+  const row = (oid: string, name: string, opid: string | null = null, teamId = 'AAAA') => ({ oid, opid, name, teamId });
+  const two = (first: ReturnType<typeof row>, second: ReturnType<typeof row>, over: Partial<CumulativeSeasonInput> = {}) =>
+    computeCumulative([
+      season('s1', games(first.oid, 'z', 1), { members: [first, row('z', 'Z', null, 'BBBB')] }),
+      season('s2', games(second.oid, 'z', 1), { members: [second, row('z', 'Z', null, 'BBBB')], ...over }),
+    ]);
+  const ids = (r: ReturnType<typeof computeCumulative>) => r.players.map((p) => p.playerId).filter((id) => id !== 'z').sort();
+
+  it('会員ID (opid) が同じなら 1 人にまとめ、oid は新しいほう', () => {
+    const r = two(row('old', '岩本 拓馬', '02-0123'), row('new', '岩本　拓馬', '02-0123'));
+    expect(ids(r)).toEqual(['new']);
+    expect(find(r, 'new').matches).toBe(2);
+    expect(find(r, 'new').history).toHaveLength(4);
+  });
+
+  it('会員IDがなければ、同じチーム・同じ氏名・隣り合う季で 1 人 (助っ人の表記は見ない)', () => {
+    expect(ids(two(row('old', '堤　由貴雄【助っ人】'), row('new', '堤由貴雄')))).toEqual(['new']);
+    expect(ids(two(row('old', '駒田 寛'), row('new', '駒田　寛（助っ人）')))).toEqual(['new']);
+  });
+
+  it('氏名・チームが違う、または名簿を読めていない季は、まとめない', () => {
+    expect(ids(two(row('old', '篠原 和寿', '02-0107'), row('new', '大重 久', '02-0107')))).toEqual(['new', 'old']);
+    // 付記だけの名前は、付記を除くと空になるので一致させない。
+    expect(ids(two(row('old', '【助っ人】'), row('new', '（助っ人）')))).toEqual(['new', 'old']);
+    expect(ids(two(row('old', '重里 恵一郎'), row('new', '重里 恵一郎', null, 'BBBB')))).toEqual(['new', 'old']);
+    expect(ids(two(row('old', '岩本 拓馬', '02-0123'), row('new', '岩本 拓馬', '02-0123'), { members: null }))).toEqual(['new', 'old']);
+  });
+
+  it('同じ季に両方の oid が出場していれば、まとめない', () => {
+    const r = two(row('old', '福本 剛', '02-0056'), row('new', '福本 剛', '02-0056'), { matches: [...games('new', 'z', 1), ...games('old', 'z', 1)] });
+    expect(ids(r)).toEqual(['new', 'old']);
+  });
+
+  it('姓が違えば、会員IDが同じでもまとめない (使い回しと区別できない)', () => {
+    expect(ids(two(row('old', '田中 健', '02-0001'), row('new', '佐藤 健', '02-0001')))).toEqual(['new', 'old']);
+    expect(ids(two(row('old', '【助っ人】'), row('new', '【助っ人】')))).toEqual(['new', 'old']);
+  });
+
+  it('同じ季の成績と名簿で付記の有無だけが違っても、会員IDは 1 人のもの', () => {
+    const r = computeCumulative([
+      season('s1', games('old', 'z', 1), { members: [row('old', '堤由貴雄【助っ人】', '02-0167'), row('old', '堤由貴雄', '02-0167')] }),
+      season('s2', games('new', 'z', 1), { members: [row('new', '堤由貴雄', '02-0167', 'BBBB')] }),
+    ]);
+    expect(ids(r)).toEqual(['new']);
+  });
+
+  it('代表の oid は、最新の季に出場したほう (名簿に残るだけの古い oid にしない)', () => {
+    const me = (oid: string) => row(oid, '岩本 拓馬', '02-0123');
+    const r = computeCumulative([
+      season('s1', games('old', 'z', 1), { members: [me('old')] }),
+      season('s2', games('new', 'z', 1), { members: [me('new')] }),
+      season('s3', games('new', 'z', 1), { members: [me('old'), me('new')] }),
+    ]);
+    expect(ids(r)).toEqual(['new']);
+  });
+
+  it('全角の角括弧の付記も無視し、未終了のゲームに名前があるだけの oid は出場に数えない', () => {
+    expect(ids(two(row('old', '堤由貴雄［助っ人］'), row('new', '堤由貴雄')))).toEqual(['new']);
+    const r = two(row('old', '岩本 拓馬', '02-0123'), row('new', '岩本 拓馬', '02-0123'), { matches: [...games('new', 'z', 1), ...games('old', 'z', 1).map((m) => ({ ...m, finished: false }))] });
+    expect(ids(r)).toEqual(['new']);
   });
 });

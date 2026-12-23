@@ -29,6 +29,7 @@ function fakeApi(spec: Record<string, { status?: number; league?: boolean; trunc
     return value();
   };
   const api: LoaderApi = {
+    roster: (id) => step('roster', id, () => ['AAAA', 'BBBB', 'CCCC', 'DDDD'].map((teamId, i) => ({ oid: `r${i}`, opid: null, name: `R${i}`, teamId }))),
     season: (id) =>
       step('season', id, () => {
         const league = spec[id]?.league ?? true;
@@ -55,6 +56,43 @@ beforeEach(() => {
 });
 
 describe('過去シーズンの読み込み', () => {
+  it('名簿が取れない・出場チームが欠けるシーズンは、照合に使わず確定もしない', async () => {
+    for (const roster of [() => Promise.reject(new Error('offline')), async () => [{ oid: 'r0', opid: null, name: 'R0', teamId: 'AAAA' }]]) {
+      const fake = fakeApi();
+      fake.api.roster = roster;
+      const [past] = (await run(fake.api, memoryStore(), ['s2'], [], 1))!;
+      expect([past.complete, past.record.final, past.record.members]).toEqual([false, false, null]);
+    }
+    const [past] = (await run(fakeApi().api, memoryStore(), ['s2'], [], 1))!;
+    expect(past.record.final).toBe(true);
+    expect(past.record.members).toContainEqual({ oid: 'r1', opid: null, name: 'R1', teamId: 'BBBB' });
+  });
+
+  it('試合に出たチームが大会の登録にも名簿にもなければ、照合に使わない。氏名のない成績行は名簿の氏名を隠さない', async () => {
+    const fake = fakeApi();
+    fake.api.roster = async () => [{ oid: 'a1', opid: null, name: 'A1', teamId: 'AAAA' }];
+    const season = fake.api.season;
+    fake.api.season = async (id) => {
+      const doc = await season(id);
+      return { ...doc, teams: new Map([...doc.teams].filter(([teamId]) => teamId !== 'BBBB')) };
+    };
+    const [past] = (await run(fake.api, memoryStore(), ['s2'], [], 1))!;
+    expect([past.record.final, past.record.members]).toEqual([false, null]);
+    const named = fakeApi();
+    named.api.playerStats = async () => [{ oid: 'r0', opid: null, name: null, teamId: 'AAAA', divisionIndex: 0, line: { darts: 60, score: 1000, n01: { manualAvg: 0, manualAvgCount: 0 } } }] as never;
+    const [other] = (await run(named.api, memoryStore(), ['s2'], [], 1))!;
+    expect(other.record.members).toContainEqual({ oid: 'r0', opid: null, name: 'R0', teamId: 'AAAA' });
+    expect(other.record.members?.some((m) => !m.name)).toBe(false);
+  });
+
+  it('同じ oid の成績と名簿は 1 行にまとめ、欠けた会員IDと氏名は名簿で補う', async () => {
+    const fake = fakeApi();
+    fake.api.playerStats = async () => [{ oid: 'r0', opid: null, name: 'R　0', teamId: 'AAAA', divisionIndex: 0, line: { darts: 60, score: 1000, n01: { manualAvg: 0, manualAvgCount: 0 } } }] as never;
+    fake.api.roster = async () => ['AAAA', 'BBBB'].map((teamId, i) => ({ oid: `r${i}`, opid: `02-000${i}`, name: `R${i}`, teamId }));
+    const [past] = (await run(fake.api, memoryStore(), ['s2'], [], 1))!;
+    expect(past.record.members?.filter((m) => m.oid === 'r0')).toEqual([{ oid: 'r0', opid: '02-0000', name: 'R　0', teamId: 'AAAA' }]);
+  });
+
   it('探索の上限まで調べても必要な数がそろわなければ capped (短い通算を完全な結果にしない)', async () => {
     const ids = Array.from({ length: 14 }, (_, i) => `n${i}`);
     const spec = Object.fromEntries(ids.map((id) => [id, { league: false }]));
@@ -107,7 +145,7 @@ describe('過去シーズンの読み込み', () => {
     const fake = fakeApi();
     await run(fake.api, memoryStore(), ['s3', 's2', 's1'], waits);
     expect(fake.overlap()).toBe(1);
-    expect(fake.calls).toEqual(['season:s3', 'games:s3', 'stats:s3', 'season:s2', 'games:s2', 'stats:s2', 'season:s1', 'games:s1', 'stats:s1']);
+    expect(fake.calls).toEqual(['season:s3', 'games:s3', 'stats:s3', 'roster:s3', 'season:s2', 'games:s2', 'stats:s2', 'roster:s2', 'season:s1', 'games:s1', 'stats:s1', 'roster:s1']);
     expect(waits).toEqual([PAST_SEASON_WAIT_MS, PAST_SEASON_WAIT_MS]);
     expect(PAST_SEASON_WAIT_MS).toBe(300);
   });

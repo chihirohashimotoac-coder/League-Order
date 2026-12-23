@@ -2,7 +2,7 @@ import 'fake-indexeddb/auto';
 import { IDBFactory } from 'fake-indexeddb';
 import { useState } from 'react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { cleanup, fireEvent, render, renderHook, screen, waitFor } from '@testing-library/react';
+import { cleanup, fireEvent, render, renderHook, screen, waitFor, within } from '@testing-library/react';
 import { N01Error } from '../../../integrations/n01/client';
 import type { N01TournamentSummary } from '../../../integrations/n01/types';
 import type { MatchesApi } from '../../matches/api';
@@ -32,6 +32,7 @@ function fakeApi(over: { failing?: Set<string>; statsFailing?: Set<string>; stat
     season: async (id: string) => (await gate('season', id), doc(id)),
     seasonGames: async (id: string) => (await gate('games', id), { ...rows(id), truncated: false, unsure: false }),
     playerStats: async (id: string) => (over.statsFailing?.has(id) ? Promise.reject(new N01Error('http', 'too many requests', 'stats', 429)) : (await gate('stats', id), [{ oid: 'a1', opid: null, name: 'A1', teamId: 'AAAA', divisionIndex: 0, line: { darts: 60, score: 1000, n01: { manualAvg: 0, manualAvgCount: 0 } } }] as never)),
+    roster: async (id: string) => (await gate('roster', id), [{ oid: 'a1', opid: null, name: 'A1', teamId: 'AAAA' }, { oid: 'b1', opid: null, name: 'B1', teamId: 'BBBB' }]),
     documentsReadAt: () => 100,
   } as unknown as MatchesApi;
   return { api, calls, doc, rows };
@@ -191,6 +192,18 @@ describe('通算の表示', () => {
     render(<MoneyballStats view={await connectedView()} />);
     fireEvent.click(screen.getByRole('button', { name: 'Elo算出定義' }));
     expect(screen.getByRole('dialog', { name: 'Elo算出定義' })).toBeTruthy();
+    fireEvent.popState(window);
+    expect(screen.queryByRole('dialog')).toBeNull();
+  });
+
+  it('今期未出場の選手の名前から Elo+ のカードを開き、履歴の移動で閉じる', async () => {
+    const view = await connectedView();
+    const players = view.result!.players.map((p) => (p.playerId === 'a1' ? { ...p, lastSeasonId: 's1' } : p));
+    render(<MoneyballStats view={{ ...view, result: { ...view.result!, players } }} />);
+    fireEvent.click(screen.getByRole('checkbox', { name: /全選手を表示/u }));
+    const name = players.find((p) => p.playerId === 'a1')!.name;
+    fireEvent.click(screen.getByRole('button', { name }));
+    expect(within(screen.getByRole('dialog', { name })).getByTestId('moneyball-card').textContent).toContain('通算Elo');
     fireEvent.popState(window);
     expect(screen.queryByRole('dialog')).toBeNull();
   });

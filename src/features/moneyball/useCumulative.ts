@@ -81,8 +81,11 @@ export function useCumulativeMoneyball({
     let alive = true;
     const run = async (): Promise<void> => {
       const rows = await api.playerStats(tournamentId).catch(() => null);
+      if (!alive) return;
+      const roster = await api.roster(tournamentId).catch(() => null);
+      if (!alive) return;
       const savedAt = Math.min(season.gamesReadAt ?? 0, api.documentsReadAt(tournamentId));
-      const latest = buildRecord(leagueId, { season: season.season, games: season.games, unsureGames: season.unsureGames, unreadableGames: season.unreadableGames, listComplete: !season.truncated }, rows, savedAt);
+      const latest = buildRecord(leagueId, { season: season.season, games: season.games, unsureGames: season.unsureGames, unreadableGames: season.unreadableGames, listComplete: !season.truncated }, rows, roster, savedAt);
       setProgress({ key, loaded: 1 });
       const past = await loadPastSeasons({
         leagueId,

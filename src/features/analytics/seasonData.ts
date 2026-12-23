@@ -215,7 +215,7 @@ export interface TeamAliasMap {
  * season's registered teams; renames, merges and namesakes stay separate until the user
  * confirms an alias (design §3, 季間のチーム).
  */
-export function teamKeys(seasons: readonly SeasonData[], aliases: TeamAliasMap = {}): Map<string, string> {
+export function teamKeys(seasons: readonly { tournamentId: string; teams: readonly { teamId: string; name: string }[] }[], aliases: TeamAliasMap = {}): Map<string, string> {
   const keys = new Map<string, string>();
   for (const season of seasons) {
     const counts = new Map<string, number>();
