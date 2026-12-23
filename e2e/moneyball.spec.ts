@@ -260,3 +260,53 @@ test('過去シーズンは端末に残り、二度目の表示では n01 に聞
   await expect(page.getByTestId('moneyball-stats').locator('.notice.warn')).toHaveCount(0);
   await expect(page.getByTestId('moneyball-row')).not.toHaveCount(0);
 });
+
+test('Elo算出定義: かんたん解説と計算式を出し、閉じる・Escape・背景で閉じる (360px は縦積み、768px 以上は 2 列)', async ({ page }) => {
+  await page.setViewportSize({ width: 360, height: 800 });
+  await openCumulative(page, { all: false });
+  const button = page.getByRole('button', { name: 'Elo算出定義' });
+  await expect(button).toHaveAttribute('aria-haspopup', 'dialog');
+  const box = (await button.boundingBox())!;
+  expect(box.height).toBeGreaterThanOrEqual(44);
+  // 切替と同じ行にある (行を増やさない)。
+  expect(box.y).toBe((await page.getByRole('button', { name: '今シーズン' }).boundingBox())!.y);
+
+  const dialog = page.getByRole('dialog', { name: 'Elo算出定義' });
+  const easy = dialog.getByRole('region', { name: 'かんたん解説', exact: true });
+  const formula = dialog.getByRole('region', { name: '計算式', exact: true });
+  const overflow = (): Promise<number[]> =>
+    page.evaluate(() => [document.documentElement.scrollWidth - window.innerWidth, ...[...document.querySelectorAll('.sheet.elo-help .sheet-body')].map((el) => el.scrollWidth - el.clientWidth)]);
+  // 開くアニメーション中でもずれないように、2 つの枠は同時に測る。
+  const boxes = (): Promise<DOMRect[]> => dialog.locator('section').evaluateAll((els) => els.map((el) => el.getBoundingClientRect().toJSON() as DOMRect));
+  await button.click();
+  await expect(easy).toContainText('+24');
+  await expect(formula).toContainText('K_eff = 32 / N');
+  const stacked = await boxes();
+  expect(stacked[1].y).toBeGreaterThanOrEqual(stacked[0].y + stacked[0].height);
+  expect(Math.max(...(await overflow()))).toBeLessThanOrEqual(0);
+  expect(await page.evaluate(() => getComputedStyle(document.body).overflow)).toBe('hidden');
+  const { violations } = await new AxeBuilder({ page }).withTags(['wcag2a', 'wcag2aa', 'wcag21a', 'wcag21aa']).analyze();
+  expect(violations).toEqual([]);
+  // 最後まで中でスクロールして読める。
+  await formula.getByText('重み付けした平均。').last().scrollIntoViewIfNeeded();
+  await expect(formula.getByText('重み付けした平均。').last()).toBeInViewport();
+
+  await dialog.getByRole('button', { name: '閉じる' }).click();
+  await expect(dialog).toHaveCount(0);
+  await expect(button).toBeFocused();
+  await button.click();
+  await page.keyboard.press('Escape');
+  await expect(dialog).toHaveCount(0);
+  await button.click();
+  await page.mouse.click(4, 4);
+  await expect(dialog).toHaveCount(0);
+  await fitsAndPassesAxe(page);
+
+  await page.setViewportSize({ width: 1024, height: 800 });
+  await button.click();
+  await expect(formula).toBeVisible();
+  const columns = await boxes();
+  expect(columns[1].x).toBeGreaterThanOrEqual(columns[0].x + columns[0].width);
+  expect(columns[1].y).toBe(columns[0].y);
+  expect(Math.max(...(await overflow()))).toBeLessThanOrEqual(0);
+});

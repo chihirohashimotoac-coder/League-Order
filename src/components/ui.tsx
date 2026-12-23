@@ -387,6 +387,7 @@ export function Sheet({
   yieldToOthers?: boolean;
 }): React.JSX.Element {
   const ref = useRef<HTMLDivElement>(null);
+  const titleId = useId();
   const closeRef = useRef(onClose);
   closeRef.current = onClose;
   // Where the current press started and ended. A `click` is dispatched on the nearest
@@ -483,13 +484,13 @@ export function Sheet({
         className={['sheet', variant === 'sheet' ? '' : variant, className ?? ''].filter(Boolean).join(' ')}
         role="dialog"
         aria-modal="true"
-        aria-label={title}
+        aria-labelledby={titleId}
         tabIndex={-1}
         ref={ref}
       >
         <div className="sheet-head">
           {variant === 'sheet' ? <span className="sheet-grabber" aria-hidden="true" /> : null}
-          <h2>{title}</h2>
+          <h2 id={titleId}>{title}</h2>
           <button type="button" className="btn icon ghost sheet-close" onClick={onClose} aria-label="閉じる">
             <Icon name="close" />
           </button>

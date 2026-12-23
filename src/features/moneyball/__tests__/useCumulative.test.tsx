@@ -165,6 +165,17 @@ describe('通算の表示', () => {
     expect(picked).toEqual(['season']);
   });
 
+  it('範囲を切り替えるとディビジョンの絞り込みは戻し、「全選手を表示」は保つ', async () => {
+    const view = await connectedView();
+    render(<MoneyballStats view={{ ...view, divisions: ['Aディビジョン', 'Bディビジョン'] }} scope="cumulative" onScope={() => {}} />);
+    const division = screen.getByRole('combobox', { name: 'ディビジョン' }) as HTMLSelectElement;
+    fireEvent.change(division, { target: { value: '0' } });
+    fireEvent.click(screen.getByRole('checkbox', { name: /全選手を表示/u }));
+    fireEvent.click(screen.getByRole('button', { name: '今シーズン' }));
+    expect(division.value).toBe('');
+    expect((screen.getByRole('checkbox', { name: /全選手を表示/u }) as HTMLInputElement).checked).toBe(true);
+  });
+
   it('選手カードに、最後に出たシーズン・チームと、推移の境界線がある', async () => {
     const view = await connectedView();
     render(<MoneyballSection view={view} oid="a1" />);

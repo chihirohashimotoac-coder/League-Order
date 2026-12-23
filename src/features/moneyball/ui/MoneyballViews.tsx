@@ -5,6 +5,7 @@ import { formatClock } from '../../matches/ui/useMatchContext';
 import { DEFAULT_MIN_MATCHES, UPSET_ELO_DIFF_THRESHOLD } from '../config';
 import type { MoneyballTag, PlayerMoneyballMetrics } from '../types';
 import type { MoneyballView } from '../useMoneyball';
+import { EloHelpSheet } from './EloHelpSheet';
 
 const TAG_LABEL: Record<MoneyballTag, string> = {
   giant_killer: 'ジャイアントキラー',
@@ -93,6 +94,15 @@ export function MoneyballStats({
   const [showAll, setShowAll] = useState(false);
   const [team, setTeam] = useState('');
   const [division, setDivision] = useState('');
+  const [help, setHelp] = useState(false);
+  // 通算と今シーズンではディビジョン・チームの並びが違うので、絞り込みは持ち越さない (並び替え・全選手は保つ)。
+  const pickScope = (next: EloScope): void => {
+    if (next !== scope) {
+      setTeam('');
+      setDivision('');
+    }
+    onScope?.(next);
+  };
   const players = view.result?.players ?? [];
   const divided = view.divisions.length > 1;
   // 今の季にないディビジョン・チームを選んでいたら「すべて」にする。
@@ -115,16 +125,23 @@ export function MoneyballStats({
       <h3 id="moneyball-title" className="visually-hidden">
         Elo+
       </h3>
-      {onScope ? (
-        <div className="chip-row moneyball-scope" role="group" aria-label="集計の範囲">
-          <button type="button" className="chip" aria-pressed={scope === 'cumulative'} onClick={() => onScope('cumulative')}>
-            通算（直近4季）
-          </button>
-          <button type="button" className="chip" aria-pressed={scope === 'season'} onClick={() => onScope('season')}>
-            今シーズン
-          </button>
-        </div>
-      ) : null}
+      {/* 説明のボタンは切替と同じ行に置く: 行を増やさない (360×800 で 1 位を画面内に)。 */}
+      <div className="moneyball-scope-row">
+        {onScope ? (
+          <div className="chip-row moneyball-scope" role="group" aria-label="集計の範囲">
+            <button type="button" className="chip" aria-pressed={scope === 'cumulative'} onClick={() => pickScope('cumulative')}>
+              通算（直近4季）
+            </button>
+            <button type="button" className="chip" aria-pressed={scope === 'season'} onClick={() => pickScope('season')}>
+              今シーズン
+            </button>
+          </div>
+        ) : null}
+        <button type="button" className="btn small outline moneyball-help" aria-haspopup="dialog" onClick={() => setHelp(true)}>
+          Elo算出定義
+        </button>
+      </div>
+      {help ? <EloHelpSheet onClose={() => setHelp(false)} /> : null}
       <p className="small-text muted">
         {scope === 'cumulative' && info?.connected
           ? `直近${info.seasons.length}シーズン通算（昇降格連動・参考指標）。n01公式レートではなく独自算出した指標です。`
