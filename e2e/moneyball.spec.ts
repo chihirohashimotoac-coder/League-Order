@@ -261,7 +261,7 @@ test('過去シーズンは端末に残り、二度目の表示では n01 に聞
   await expect(page.getByTestId('moneyball-row')).not.toHaveCount(0);
 });
 
-test('Elo算出定義: かんたん解説と計算式を出し、閉じる・Escape・背景で閉じる (320px・360px・390px は縦積み、768px 以上は 2 列)', async ({ page }) => {
+test('Elo算出定義: 解説と計算式を出し、閉じる・Escape・背景で閉じる (320px・360px・390px は縦積み、768px 以上は 2 列)', async ({ page }) => {
   await page.setViewportSize({ width: 360, height: 800 });
   await openCumulative(page, { all: false });
   const button = page.getByRole('button', { name: 'Elo算出定義' });
@@ -272,7 +272,7 @@ test('Elo算出定義: かんたん解説と計算式を出し、閉じる・Esc
   expect(box.y).toBe((await page.getByRole('button', { name: '今シーズン' }).boundingBox())!.y);
 
   const dialog = page.getByRole('dialog', { name: 'Elo算出定義' });
-  const easy = dialog.getByRole('region', { name: 'かんたん解説', exact: true });
+  const easy = dialog.getByRole('region', { name: '解説', exact: true });
   const formula = dialog.getByRole('region', { name: '計算式', exact: true });
   const overflow = (): Promise<number[]> =>
     page.evaluate(() => [document.documentElement.scrollWidth - window.innerWidth, ...[...document.querySelectorAll('.sheet.elo-help .sheet-body')].map((el) => el.scrollWidth - el.clientWidth)]);

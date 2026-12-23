@@ -10,7 +10,7 @@ function singles(diff: number): { win: number; loss: number } {
 const kEff = (size: number): string => (BASE_K / size).toFixed(2).replace(/\.00$/u, '');
 const percent = (rate: number): string => `${Math.round(rate * 100)}%`;
 
-/** 「Elo算出定義」: かんたん解説と計算式。数値は計算に使う定数 (`config.ts`) から出す。 */
+/** 「Elo算出定義」: 解説と計算式。数値は計算に使う定数 (`config.ts`) から出す。 */
 export function EloHelpSheet({ onClose }: { onClose: () => void }): React.JSX.Element {
   const even = singles(0);
   const stronger = singles(200);
@@ -21,7 +21,7 @@ export function EloHelpSheet({ onClose }: { onClose: () => void }): React.JSX.El
       {/* 本文はスクロールするので、キーボードでも読めるようにフォーカスできるようにする。 */}
       <div className="elo-help-columns" tabIndex={0}>
         <section aria-labelledby="elo-help-easy">
-          <h3 id="elo-help-easy">かんたん解説</h3>
+          <h3 id="elo-help-easy">解説</h3>
           <p>
             全員が <strong>{INITIAL_ELO}点</strong>からスタートします。勝つと相手から点をもらい、負けると相手へ渡します。
           </p>
