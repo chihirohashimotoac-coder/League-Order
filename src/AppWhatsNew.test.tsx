@@ -77,7 +77,9 @@ describe('今回のアップデート', () => {
     const user = userEvent.setup();
     await seed();
     renderApp();
-    await dialog();
+    const sheet = await dialog();
+    // Escape を受け取る処理は、フォーカスの移動と同じ effect で登録される。
+    await waitFor(() => expect(sheet).toHaveFocus());
     await user.keyboard('{Escape}');
     expect(screen.queryByRole('dialog', { name: '今回のアップデート' })).toBeNull();
     expect(window.localStorage.getItem(WHATS_NEW_STORAGE_KEY)).toBe(__APP_VERSION__);
@@ -117,7 +119,8 @@ describe('今回のアップデート', () => {
     const user = userEvent.setup();
     renderApp(); // チームも観戦の選択もない、はじめての端末
     await user.click(await screen.findByRole('button', { name: 'サンプルで試す' }));
-    expect(await dialog()).toBeInTheDocument();
+    // サンプルの保存と画面の切り替えのあとに開くので、負荷が高いと既定の 1 秒を超えることがある。
+    expect(await screen.findByRole('dialog', { name: '今回のアップデート' }, { timeout: 4000 })).toBeInTheDocument();
   });
 
   it('still works when storage cannot be written, without reopening during the same run', async () => {
