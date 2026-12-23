@@ -7,6 +7,7 @@ import { parseGameRows, parseSeasonDocument } from '../../matches/parse';
 import type { LoaderApi, LoaderStore } from '../cumulativeLoader';
 import { CUMULATIVE_RESULT_VERSION } from '../cumulative';
 import { PAST_SEASON_WAIT_MS, loadPastSeasons } from '../cumulativeLoader';
+import { latestRows } from '../completeness';
 import { loadCumulative, loadSeasonRecord, saveCumulative, saveSeasonRecord } from '../cache';
 import { c001Rows, list, tournamentDoc, TDID } from '../../matches/testFixtures';
 
@@ -33,7 +34,7 @@ function fakeApi(spec: Record<string, { status?: number; league?: boolean; trunc
         const league = spec[id]?.league ?? true;
         return { ...parseSeasonDocument(tournamentDoc({}, league ? {} : { lg_title: [], lg_table: [] }), id), tournamentId: id, title: `T ${id}`, status: spec[id]?.status ?? 40 };
       }),
-    seasonGames: (id) => step('games', id, () => ({ ...parseGameRows(list(JSON.parse(JSON.stringify(c001Rows()).replaceAll(TDID, id)))), truncated: spec[id]?.truncated ?? false, unsure: false })),
+    seasonGames: (id) => step('games', id, () => ({ ...parseGameRows(list(spec[id]?.league === false ? [] : JSON.parse(JSON.stringify(c001Rows()).replaceAll(TDID, id)))), truncated: spec[id]?.truncated ?? false, unsure: false })),
     playerStats: (id) => step('stats', id, () => [{ oid: 'a1', opid: null, name: 'A1', teamId: 'AAAA', divisionIndex: 0, line: { darts: 60, score: 1000, n01: { manualAvg: 0, manualAvgCount: 0 } } }] as never),
   };
   return { api, calls, overlap: () => overlap };
@@ -157,7 +158,58 @@ describe('過去シーズンの読み込み', () => {
   });
 });
 
+describe('欠けた応答を確定にしない', () => {
+  it('oid のない参加者がいる終了ゲームがあれば final にしない (通算から除かれるゲームがあるため)', async () => {
+    const fake = fakeApi();
+    const seasonGames = fake.api.seasonGames;
+    fake.api.seasonGames = async (id) => {
+      const loaded = await seasonGames(id);
+      return { ...loaded, games: loaded.games.map((g, i) => (i ? g : { ...g, sides: g.sides.map((side) => ({ ...side, members: side.members.map((m) => ({ ...m, oid: '' })) })) as typeof g.sides })) };
+    };
+    const seasons = await run(fake.api, memoryStore(), ['s2'], [], 1);
+    expect(seasons?.[0].record).toMatchObject({ complete: false, final: false });
+  });
+
+  it('ゲームがあるのにディビジョンが空 (lg_table の欠け) は、リーグ外とせず、欠けとして final にしない', async () => {
+    const fake = fakeApi();
+    const season = fake.api.season;
+    fake.api.season = async (id) => ({ ...(await season(id)), divisions: [] });
+    const seasons = await run(fake.api, memoryStore(), ['s2'], [], 1);
+    expect(seasons?.[0].record).toMatchObject({ league: true, complete: false, final: false });
+  });
+
+  it('ゲームもディビジョンもない大会は、リーグ外と確かめて final にする (二度と読まない)', async () => {
+    const store = memoryStore();
+    await run(fakeApi({ champ: { league: false } }).api, store, ['champ'], [], 1);
+    expect(await store.load('champ')).toMatchObject({ league: false, final: true });
+  });
+
+  it('同じカードの同じ枠に複数の行があれば、開始時刻の新しい行だけを通算に使う (再試合)', async () => {
+    const fake = fakeApi();
+    const { games } = await fake.api.seasonGames('s2');
+    const first = games[0];
+    const replay = { ...first, mid: `${first.mid}-replay`, startTime: (first.startTime ?? 0) + 5000 };
+    const season = await fake.api.season('s2');
+    const kept = latestRows(season, [first, replay, ...games.slice(1)]);
+    expect(kept).toHaveLength(games.length);
+    expect(kept.map((g) => g.mid)).toContain(replay.mid);
+    expect(kept.map((g) => g.mid)).not.toContain(first.mid);
+  });
+});
+
 describe('保存の上書き', () => {
+  it('取得を始めた順や時刻より、欠けのない保存を優先する (後から来た欠けた保存が、先の完全な保存を拒まない)', async () => {
+    const store = { load: (id: string) => loadSeasonRecord('lg', id), save: saveSeasonRecord };
+    await run(fakeApi({ s2: { status: 30 } }).api, store, ['s2'], [], 1, 30);
+    const kept = (await loadSeasonRecord('lg', 's2'))!;
+    await saveSeasonRecord({ ...kept, complete: false, savedAt: kept.savedAt + 10 });
+    await saveSeasonRecord({ ...kept, title: '古い取得', savedAt: kept.savedAt - 10 });
+    expect((await loadSeasonRecord('lg', 's2'))).toMatchObject({ complete: true, title: kept.title });
+    await saveSeasonRecord({ ...kept, complete: false, savedAt: kept.savedAt + 20 });
+    await saveSeasonRecord({ ...kept, complete: true, title: '完全な取得', savedAt: kept.savedAt + 5 });
+    expect((await loadSeasonRecord('lg', 's2'))?.title).toBe('完全な取得');
+  });
+
   it('欠けのない保存済みのシーズンを、欠けた取得 (429 の途中など) で置き換えない', async () => {
     const store = { load: (id: string) => loadSeasonRecord('lg', id), save: saveSeasonRecord };
     await run(fakeApi({ s2: { status: 30 } }).api, store, ['s2'], [], 1, 30);

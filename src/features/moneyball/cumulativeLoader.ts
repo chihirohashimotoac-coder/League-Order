@@ -6,7 +6,8 @@ import { toBaseStats, toMatchInputs } from './adapter';
 import { validateMatch } from './normalize';
 import { SEASON_RECORD_VERSION, seasonKey } from './cache';
 import type { SeasonRecord } from './cache';
-import { incomplete } from './completeness';
+import { incomplete, latestRows } from './completeness';
+import { isIdentified } from './cumulative';
 import type { SeasonGames } from './completeness';
 
 /** 取得していない過去シーズンを読む間隔: n01 へ一度に何シーズンも送らない (HTTP 429 を避ける)。 */
@@ -38,11 +39,12 @@ export interface LoadedSeason {
  */
 export function buildRecord(leagueId: string, input: SeasonGames & { listComplete: boolean }, rows: readonly PlayerStatsRow[] | null, savedAt: number): LoadedSeason {
   const { season } = input;
-  const matches = toMatchInputs(season, input.games);
-  const league = season.divisions.length > 0;
+  const matches = toMatchInputs(season, latestRows(season, input.games));
+  // ディビジョンの情報が欠けた (空の) 応答と、リーグ戦でない大会を区別する: ゲームがあるのに部門がなければ欠け。
+  const league = season.divisions.length > 0 || input.games.length > 0;
   // 終了したゲームに開始時刻・参加者の欠けがある、または 3DA が空のときは、欠けた応答かもしれないので確定 (final) にしない。
-  const damaged = matches.some((match) => match.finished && ['invalid_time', 'unidentified_player'].includes(validateMatch(match) ?? ''));
-  const complete = !league || (input.listComplete && !incomplete(input) && rows !== null && rows.length > 0 && matches.length > 0 && !damaged);
+  const damaged = matches.some((match) => match.finished && (!isIdentified(match) || ['invalid_time', 'unidentified_player', 'empty_team'].includes(validateMatch(match) ?? '')));
+  const complete = league ? season.divisions.length > 0 && input.listComplete && !incomplete(input) && rows !== null && rows.length > 0 && matches.length > 0 && !damaged : input.listComplete;
   return {
     complete,
     record: {
@@ -97,10 +99,9 @@ export async function loadPastSeasons(o: {
     const season = await o.api.season(candidate.tournamentId);
     let list: Awaited<ReturnType<LoaderApi['seasonGames']>> = { games: [], truncated: false, unreadable: 0, unsure: false };
     let rows: PlayerStatsRow[] | null = [];
-    if (season.divisions.length > 0) {
-      list = await o.api.seasonGames(candidate.tournamentId);
-      rows = await o.api.playerStats(candidate.tournamentId).catch(() => null);
-    }
+    // リーグ戦でないと確かめるため、ディビジョンがなくてもゲームの有無を読む (確かめたら二度と読まない)。
+    list = await o.api.seasonGames(candidate.tournamentId);
+    if (season.divisions.length > 0) rows = await o.api.playerStats(candidate.tournamentId).catch(() => null);
     if (o.cancelled()) return null;
     const loaded = buildRecord(o.leagueId, { season, games: list.games, unreadableGames: list.unreadable, unsureGames: list.unsure, listComplete: !list.truncated }, rows, o.now());
     await o.store.save(loaded.record);

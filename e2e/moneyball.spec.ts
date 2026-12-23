@@ -62,6 +62,8 @@ async function fitsAndPassesAxe(page: Page): Promise<void> {
   await page.setViewportSize({ width: 360, height: 800 });
   const { violations } = await new AxeBuilder({ page }).withTags(['wcag2a', 'wcag2aa', 'wcag21a', 'wcag21aa']).analyze();
   expect(violations).toEqual([]);
+  // 呼び出し側の続きの確認 (最後に 320px) のために、幅を戻す。
+  await page.setViewportSize({ width: 320, height: 780 });
 }
 
 test('ディビジョンが 2 つ: 絞り込むとそのディビジョン内の順位になる (360px / 320px)', async ({ page }) => {

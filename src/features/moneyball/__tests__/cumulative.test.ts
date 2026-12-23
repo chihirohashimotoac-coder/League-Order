@@ -36,6 +36,14 @@ describe('選手の同一性と最終所属', () => {
   });
 });
 
+describe('最終所属が不明な選手', () => {
+  it('非連結のときも、部門が不明な選手を以前の部門の百分位に入れない', () => {
+    const only = computeCumulative([season('s1', [...games('a', 'b', 6, 0), ...games('c', 'd', 6, 0)]), season('s2', games('a', 'b', 6, 0).map((m) => ({ ...m, division: null })))]);
+    expect(find(only, 'a').division).toBeNull();
+    expect(find(only, 'c').division).toBe(0);
+  });
+});
+
 describe('ソフトリセット', () => {
   it('1500 との差を 75 % にする', () => {
     expect(softReset(1516)).toBe(1512);

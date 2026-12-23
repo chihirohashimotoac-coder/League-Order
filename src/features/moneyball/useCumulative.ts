@@ -10,7 +10,7 @@ import type { CumulativeSnapshot } from './cache';
 import { PARTIAL } from './completeness';
 import { CUMULATIVE_SEASONS } from './config';
 import { computeCumulative } from './cumulative';
-import { PAST_SEASON_SCAN, buildRecord, loadPastSeasons } from './cumulativeLoader';
+import { buildRecord, loadPastSeasons } from './cumulativeLoader';
 import type { MoneyballLeagueResult } from './types';
 import type { MoneyballView } from './useMoneyball';
 
@@ -86,7 +86,8 @@ export function useCumulativeMoneyball({
       setProgress({ key, loaded: 1 });
       const past = await loadPastSeasons({
         leagueId,
-        candidates: previousSeasons(seasons, tournamentId, PAST_SEASON_SCAN),
+        // 探索の上限 (`PAST_SEASON_SCAN`) はローダーが一度だけ適用する (ここで切ると、上限に達したことを見落とす)。
+        candidates: previousSeasons(seasons, tournamentId, seasons.length),
         want: CUMULATIVE_SEASONS - 1,
         api,
         store: { load: (id) => loadSeasonRecord(leagueId, id), save: saveSeasonRecord },

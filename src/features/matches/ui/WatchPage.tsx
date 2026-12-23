@@ -759,7 +759,7 @@ export default function WatchPage({ initialTab, onNavigate }: { initialTab: Watc
           </>
         ) : null}
         {/* 読み込み中・取得エラーでも保存済みの結果を出すので、上の分岐の外に置く。 */}
-        {tab === 'stats' && elo ? <MoneyballStats view={cumulative ? cumulativeView : moneyballView} scope={eloScope} onScope={setEloScope} onPlayer={data.kind === 'ready' ? openPlayer : undefined} /> : null}
+        {tab === 'stats' && elo ? <MoneyballStats key={eloScope} view={cumulative ? cumulativeView : moneyballView} scope={eloScope} onScope={setEloScope} onPlayer={data.kind === 'ready' ? openPlayer : undefined} /> : null}
       </div>
       <BrowseLinks onBrowse={openBrowse} onFollowed={openFollowed} />
       </WatchShown>

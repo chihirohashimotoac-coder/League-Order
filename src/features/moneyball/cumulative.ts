@@ -17,6 +17,9 @@ export interface CumulativeSeasonInput {
 /** 通算の結果の版: 通算の式と、1 試合の式 (`ALGO_VERSION`) のどちらを変えても上がる。 */
 export const CUMULATIVE_RESULT_VERSION = `${CUMULATIVE_ALGO_VERSION}/${ALGO_VERSION}`;
 
+/** 通算に使えるゲーム: 全参加者に `oid` がある (名前だけでは、別シーズンの同名の別人と混ざる)。 */
+export const isIdentified = (match: MoneyballMatchInput): boolean => [...match.teamA.players, ...match.teamB.players].every((p) => !!p.playerId?.trim());
+
 const divisionKey = (title: string): string => title.normalize('NFKC').trim().replace(/\s+/gu, ' ');
 
 /** シーズン前のソフトリセット: 1500 との差を一定の割合だけ残す (差の合計が 0 なら 0 のまま)。 */
@@ -60,7 +63,7 @@ export function computeCumulative(seasons: readonly CumulativeSeasonInput[], bas
     }
     // シーズンをまたぐ同一人物は `oid` だけで決める。`oid` のない参加者は名前で別シーズンの別人と混ざるので、そのゲームは使わない。
     const identified = season.matches.filter((match) => {
-      const known = [...match.teamA.players, ...match.teamB.players].every((p) => !!p.playerId?.trim());
+      const known = isIdentified(match);
       if (!known) skipped.unidentified_player = (skipped.unidentified_player ?? 0) + 1;
       return known;
     });
@@ -122,11 +125,13 @@ export function computeCumulative(seasons: readonly CumulativeSeasonInput[], bas
     stats.set(key, weight > 0 ? sum / weight : null);
   }
 
+  // 最後に出たゲームの部門 (不明なら不明): 非連結のときの百分位・タグも、表示と同じ所属で数える。
+  for (const [key, state] of states) state.division = lastDivision.get(key) ?? null;
   const players = finalizePlayers(states, [], connected, stats).map((player) => {
     const lastIndex = last.get(player.key)!;
     const name = seasons[lastIndex].teams.find(([id]) => id === player.teamId)?.[1];
     // チームは名前で絞る (シーズンごとに ID が変わる)。`lastTeamId` はそのシーズンの ID。
-    return { ...player, division: lastDivision.get(player.key) ?? null, teamId: name ?? player.teamId, lastTeamId: player.teamId, seasonBreaks: breaks.get(player.key) ?? [], lastSeasonId: seasons[lastIndex].tournamentId, lastSeasonTitle: seasons[lastIndex].title };
+    return { ...player, teamId: name ?? player.teamId, lastTeamId: player.teamId, seasonBreaks: breaks.get(player.key) ?? [], lastSeasonId: seasons[lastIndex].tournamentId, lastSeasonTitle: seasons[lastIndex].title };
   });
 
   const sums = new Map<number, { total: number; players: number }>();

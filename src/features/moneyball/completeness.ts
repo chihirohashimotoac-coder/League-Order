@@ -32,3 +32,15 @@ export function checkCards({ season, games }: SeasonGames): { gap: boolean; sett
 }
 
 export const incomplete = (season: SeasonGames): boolean => !!season.unsureGames || season.unreadableGames > 0 || checkCards(season).gap;
+
+/**
+ * 通算に使うゲーム行: 同じカードの同じ枠 (`schid`) に複数あれば、開始時刻の新しい行だけ (`buildCards` と同じ。
+ * 再試合が古い行を置き換える)。枠のない行 (`schid` なし) はそのまま。
+ */
+export function latestRows(season: SeasonDocument, games: readonly GameRow[]): GameRow[] {
+  const newest = new Map<string, GameRow>();
+  for (const game of [...games].sort((a, b) => (a.startTime ?? 0) - (b.startTime ?? 0))) {
+    if (game.schid) newest.set(`${cardKey(game.tmid, season.tournamentId)}|${game.schid}`, game);
+  }
+  return games.filter((game) => !game.schid || newest.get(`${cardKey(game.tmid, season.tournamentId)}|${game.schid}`) === game);
+}

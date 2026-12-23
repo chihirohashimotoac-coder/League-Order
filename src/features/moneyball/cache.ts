@@ -130,7 +130,7 @@ export function loadSnapshot(leagueId: string, tournamentId: string | null): Pro
 }
 
 /** 取得して整えたシーズンの入力の形が変わったら上げる (古い保存は読まない)。 */
-export const SEASON_RECORD_VERSION = 1;
+export const SEASON_RECORD_VERSION = 2;
 
 /** 通算の元になる、1 シーズン分の入力。 */
 export interface SeasonRecord extends CumulativeSeasonInput {
@@ -168,7 +168,8 @@ export async function saveSeasonRecord(record: SeasonRecord): Promise<void> {
         const held = store.get(record.key);
         held.onsuccess = () => {
           const kept = held.result as SeasonRecord | undefined;
-          if (!kept || kept.version !== SEASON_RECORD_VERSION || (!kept.final && kept.savedAt <= record.savedAt && (record.complete || !kept.complete))) store.put(record);
+          // 欠けのない保存を優先する (取得を始めた順や時刻より)。同じ状態どうしなら新しいほう。
+          if (!kept || kept.version !== SEASON_RECORD_VERSION || (!kept.final && (record.complete !== kept.complete ? record.complete : kept.savedAt <= record.savedAt))) store.put(record);
         };
         tx.oncomplete = () => resolve();
         tx.onabort = () => reject(tx.error);
