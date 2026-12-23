@@ -42,7 +42,9 @@ import type { BrowseCategory } from '../browse';
 import { browseLabel } from '../browse';
 import { isMoneyballEnabled } from '../../moneyball/config';
 import { useMoneyball } from '../../moneyball/useMoneyball';
+import { useCumulativeMoneyball } from '../../moneyball/useCumulative';
 import { MoneyballSection, MoneyballStats } from '../../moneyball/ui/MoneyballViews';
+import type { EloScope } from '../../moneyball/ui/MoneyballViews';
 
 /**
  * 観戦 (WATCH): one page for any n01 league, with or without a team. Four tabs —
@@ -205,8 +207,14 @@ export default function WatchPage({ initialTab, onNavigate }: { initialTab: Watc
   // スタッツの切替 (公式スタッツ｜Elo+)。アドレスには載せない。
   const [eloChosen, setEloChosen] = useState(false);
   const elo = moneyball && eloChosen;
+  // Elo+ の範囲: 初めは通算 (直近 4 シーズン)。アドレスには載せない。
+  const [eloScope, setEloScope] = useState<EloScope>('cumulative');
+  const cumulative = elo && tab === 'stats' && eloScope === 'cumulative';
   // 別のリーグを見たあとは、公式スタッツから。
-  useEffect(() => setEloChosen(false), [league?.id]);
+  useEffect(() => {
+    setEloChosen(false);
+    setEloScope('cumulative');
+  }, [league?.id]);
   const teamMap = useRegisteredTeamMap(season);
   const registered = useMemo(() => [...teamMap.keys()], [teamMap]);
   const [player, setPlayer] = useState<PlayerRef | null>(null);
@@ -220,14 +228,27 @@ export default function WatchPage({ initialTab, onNavigate }: { initialTab: Watc
     setPlayer(null);
     setStatsView(STATS_VIEW);
   }, [tdid]);
-  const moneyballView = useMoneyball({
-    enabled: moneyball && ((tab === 'stats' && elo) || player !== null),
+  const failure = seasons.kind === 'error' ? seasons.message : data.kind === 'error' ? data.message : null;
+  const cumulativeView = useCumulativeMoneyball({
+    enabled: moneyball && cumulative,
     leagueId: league?.id ?? null,
     tournamentId: tdid,
     data: data.kind === 'ready' ? data.value : null,
-    failure: seasons.kind === 'error' ? seasons.message : data.kind === 'error' ? data.message : null,
+    seasons: seasons.kind === 'ready' ? seasons.value : null,
+    failure,
     api,
   });
+  const moneyballView = useMoneyball({
+    // 通算を見ているあいだは、今シーズン分は読まない (選手カードを別の画面から開いたときだけ読む)。
+    enabled: moneyball && ((tab === 'stats' && elo && !cumulative) || (player !== null && !cumulative)),
+    leagueId: league?.id ?? null,
+    tournamentId: tdid,
+    data: data.kind === 'ready' ? data.value : null,
+    failure,
+    api,
+  });
+  // Elo+ で保存した結果を出せている間は、取得エラー (赤) を重ねない: 保存日時の案内 1 本にする (再取得は上の更新ボタン)。
+  const restored = tab === 'stats' && elo && (cumulative ? cumulativeView : moneyballView).isStale;
   // アドレスのチーム (`e`、選手ページでないとき): 次戦の相手などをリンクで開いたチーム。
   const linkedTeam = league && link?.team && !link.player && !link.mid ? link.team : null;
   const sheetTeam = linkedTeam ?? team;
@@ -651,13 +672,13 @@ export default function WatchPage({ initialTab, onNavigate }: { initialTab: Watc
             </button>
           </div>
         ) : null}
-        {seasons.kind === 'error' ? <Retry message={seasons.message} onRetry={() => setRefresh((n) => n + 1)} /> : null}
+        {seasons.kind === 'error' && !restored ? <Retry message={seasons.message} onRetry={() => setRefresh((n) => n + 1)} /> : null}
         {data.kind === 'loading' && seasons.kind !== 'error' ? (
           <p className="muted small-text" role="status">
             <span className="spinner" aria-hidden="true" /> n01 から読み込み中…
           </p>
         ) : null}
-        {data.kind === 'error' ? <Retry message={data.message} onRetry={() => setRefresh((n) => n + 1)} /> : null}
+        {data.kind === 'error' && !restored ? <Retry message={data.message} onRetry={() => setRefresh((n) => n + 1)} /> : null}
         {/* 開催前のシーズン: n01 が公開しているシーズンの情報だけ (日程・試合・順位・成績は確定していないので出さない)。 */}
         {notStarted && season ? (
           <PreStartSeason season={season} listed={listed} />
@@ -675,7 +696,8 @@ export default function WatchPage({ initialTab, onNavigate }: { initialTab: Watc
           />
         ) : data.kind === 'ready' ? (
           <>
-            {tab !== 'live' ? (
+            {/* Elo+ は n01 公式データではなく独自算出: 「公式データ」の行は出さず、画面の高さを残す (360×800 で 1 位を画面内に)。 */}
+            {tab !== 'live' && !(tab === 'stats' && elo) ? (
               <p className="muted small-text matches-meta">
                 n01 公式データ ・ 取得 {formatClock(data.fetchedAt)}
                 {registered.length ? ` ・ 登録チーム ${registered.map((id) => data.value.season.teams.get(id)).join('・')}` : ''}
@@ -733,13 +755,13 @@ export default function WatchPage({ initialTab, onNavigate }: { initialTab: Watc
                 }}
                 onClose={() => setPlayer(null)}
                 onPage={() => openPlayerPage(player.oid, player.teamId)}
-                extra={moneyball ? <MoneyballSection view={moneyballView} oid={player.oid} /> : null}
+                extra={moneyball ? <MoneyballSection view={cumulative ? cumulativeView : moneyballView} oid={player.oid} /> : null}
               />
             ) : null}
           </>
         ) : null}
         {/* 読み込み中・取得エラーでも保存済みの結果を出すので、上の分岐の外に置く。 */}
-        {tab === 'stats' && elo ? <MoneyballStats view={moneyballView} onPlayer={data.kind === 'ready' ? openPlayer : undefined} /> : null}
+        {tab === 'stats' && elo ? <MoneyballStats view={cumulative ? cumulativeView : moneyballView} scope={eloScope} onScope={setEloScope} onPlayer={data.kind === 'ready' ? openPlayer : undefined} /> : null}
       </div>
       <BrowseLinks onBrowse={openBrowse} onFollowed={openFollowed} />
       </WatchShown>

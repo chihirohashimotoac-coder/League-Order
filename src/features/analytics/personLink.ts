@@ -29,6 +29,12 @@ import { teamKeys } from './seasonData';
  * automatic rules. Matching a person's figures with n01's totals (`reconstruct.ts`) is a separate step.
  */
 
+/** `linkPeople` が読むシーズンの項目 (`SeasonData` はそのまま渡せる)。 */
+export type LinkSeason = Pick<SeasonData, 'tournamentId' | 'title' | 'roster' | 'coverage' | 'sharedOpidSet'> & {
+  teams: readonly Pick<SeasonData['teams'][number], 'teamId' | 'name'>[];
+  players: readonly Pick<SeasonData['players'][number], 'oid' | 'opid' | 'name' | 'teamId'>[];
+};
+
 export type LinkBasis = 'id' | 'rename' | 'guest' | 'id-variant' | 'confirmed';
 
 /**
@@ -129,10 +135,10 @@ interface Person {
 
 const seasonsOf = (p: Person): Set<number> => new Set(p.rows.map((r) => r.seasonIndex));
 const newest = (p: Person): PersonRow => p.rows.reduce((a, b) => (b.seasonIndex < a.seasonIndex ? b : a));
-const usableId = (row: PersonRow, season: SeasonData): boolean => isUsableOpid(row.opid, season.sharedOpidSet);
+const usableId = (row: PersonRow, season: LinkSeason): boolean => isUsableOpid(row.opid, season.sharedOpidSet);
 
 /** The rows of the period: stats rows and registered roster rows, one per `(season, oid)`. */
-export function periodRows(seasons: readonly SeasonData[], positions?: ReadonlyMap<string, number>): PersonRow[] {
+export function periodRows(seasons: readonly LinkSeason[], positions?: ReadonlyMap<string, number>): PersonRow[] {
   const teams = teamKeys(seasons);
   const rows: PersonRow[] = [];
   seasons.forEach((season, seasonIndex) => {
@@ -152,7 +158,7 @@ export function periodRows(seasons: readonly SeasonData[], positions?: ReadonlyM
  * Links the rows of a period's seasons (newest first, one league) into people. Seasons whose roster
  * does not prove ids keep each row on its own.
  */
-export function linkPeople(seasons: readonly SeasonData[], decisions: IdentityDecisions = NO_DECISIONS, positions?: ReadonlyMap<string, number>): PeriodLinks {
+export function linkPeople(seasons: readonly LinkSeason[], decisions: IdentityDecisions = NO_DECISIONS, positions?: ReadonlyMap<string, number>): PeriodLinks {
   const rows = periodRows(seasons, positions);
   const loadedPositions = new Set(rows.map((r) => r.position));
   /** Next / previous season; a season between them that could not be read makes them not adjacent. */
@@ -190,7 +196,7 @@ export function linkPeople(seasons: readonly SeasonData[], decisions: IdentityDe
   // (rule 2); an explicit id that its season cannot prove (roster not read) or that two rows of its
   // season share is never treated as a shared label.
   const kindOf = new Map<string, IdKind>();
-  const rosterRead = (season: SeasonData): boolean => season.coverage?.complete === true;
+  const rosterRead = (season: LinkSeason): boolean => season.coverage?.complete === true;
   for (const row of rows) {
     const season = seasonOf.get(row.seasonIndex)!;
     const guestLike = !row.opid || isSharedLabel(row.opid);

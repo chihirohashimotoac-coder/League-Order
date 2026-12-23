@@ -15,6 +15,16 @@ export const TAG_RULES = {
   topPercentile: 80,
 } as const;
 
+/** 通算 (直近 4 季): ソフトリセットは前のシーズンの Elo の差を 75 % 残す。 */
+export const CUMULATIVE_SEASONS = 4;
+export const SOFT_RESET_KEEP = 0.75;
+/** ディビジョン間の橋渡しとみなす最低出場ゲーム数 (両方のディビジョンで)。 */
+export const BRIDGE_MIN_MATCHES = 3;
+/** 通算の計算式を変えたら上げる: 保存した通算は保存した試合から作り直す。 */
+export const CUMULATIVE_ALGO_VERSION = '1.1.0';
+/** 通算の勝負強さの基準 3DA (実データでの比較は PR の報告)。 */
+export const CUMULATIVE_BASELINE: 'weighted' | 'latest' = 'weighted';
+
 /** 空にすると機能全体が無効になる (ロールバック用)。 */
 export const MONEYBALL_ENABLED_LEAGUES: ReadonlySet<string> = new Set(['ATDO']);
 

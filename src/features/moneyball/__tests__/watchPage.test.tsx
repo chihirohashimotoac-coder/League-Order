@@ -56,8 +56,10 @@ afterEach(() => {
   window.location.hash = '';
 });
 
+/** Phase 1 の確認は 1 シーズンの Elo+ (今シーズン)。通算は `cumulativeWatch.test.tsx`。 */
 const openElo = async (): Promise<void> => {
   fireEvent.click(await screen.findByRole('button', { name: 'Elo+' }));
+  fireEvent.click(await screen.findByRole('button', { name: '今シーズン' }));
 };
 
 describe('Elo+ (スタッツの切替)', () => {

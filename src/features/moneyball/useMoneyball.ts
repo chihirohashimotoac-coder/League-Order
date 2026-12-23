@@ -1,12 +1,11 @@
 import { useEffect, useState } from 'react';
 import { describeN01Error } from '../../integrations/n01/client';
-import { gameWinner } from '../matches/cards';
-import type { GameRow } from '../matches/parse';
 import type { MatchesApi } from '../matches/api';
 import { seasonGamesGap } from '../matches/ui/useMatchContext';
 import type { SeasonData } from '../matches/ui/useMatchContext';
-import { cardKey, toBaseStats, toMatchInputs } from './adapter';
+import { toBaseStats, toMatchInputs } from './adapter';
 import { loadSnapshot, saveSnapshot } from './cache';
+import { PARTIAL, checkCards, incomplete } from './completeness';
 import type { MoneyballSnapshot } from './cache';
 import { computeMoneyball } from './eloEngine';
 import type { MoneyballLeagueResult } from './types';
@@ -26,6 +25,10 @@ export interface MoneyballView {
   notice: string | null;
   /** ランキング一覧で `notice` の代わりに出すもの (画面の再試行欄と重なる理由を除く)。 */
   listNotice?: string | null;
+  /** 通算で、過去シーズンを読み込んでいる間の進み具合。 */
+  progress?: string | null;
+  /** 通算で、読み込みに失敗したときにもう一度読む。 */
+  retry?: () => void;
 }
 
 interface Live {
@@ -36,29 +39,6 @@ interface Live {
 }
 
 const NO_TEAMS: ReadonlyMap<string, string> = new Map();
-const PARTIAL = '試合一覧に欠けがある可能性があります。';
-
-/**
- * 公式結果・`endSchedule` とゲーム行の突き合わせ (同じ枠は新しい行だけ。`buildCards` と同じ)。
- * `gap`: 終了したカードに未終了のゲームがある (`endMatch` の欠けなど)、または終了したゲームが公式結果の
- * 勝ち数の合計より少ない (行の欠け。不戦・手入力の結果でも当たる)。
- * `settled`: 勝敗の付いた行の数が公式結果の合計と一致するカード。
- */
-function checkCards({ season, games }: SeasonData): { gap: boolean; settled: string[] } {
-  const latest = new Map(games.map((game) => [`${cardKey(game.tmid, season.tournamentId)}|${game.schid ?? game.mid}`, game]));
-  const cards = new Map<string | null, GameRow[]>();
-  for (const game of latest.values()) {
-    const card = cardKey(game.tmid, season.tournamentId);
-    cards.set(card, [...(cards.get(card) ?? []), game]);
-  }
-  const official = [...season.results].map(([card, sides]) => ({ card, rows: cards.get(card) ?? [], total: [...sides.values()].reduce((sum, side) => sum + side.r, 0) }));
-  const gap =
-    [...cards].some(([card, rows]) => (season.results.has(card ?? '') || rows.some((game) => game.cardFinished)) && rows.some((game) => !game.finished)) ||
-    official.some(({ rows, total }) => rows.filter((game) => game.finished).length < total);
-  return { gap, settled: official.filter(({ rows, total }) => rows.filter((game) => gameWinner(game) !== null).length === total).map(({ card }) => card) };
-}
-
-const incomplete = (season: SeasonData): boolean => !!season.unsureGames || season.unreadableGames > 0 || checkCards(season).gap;
 
 export function useMoneyball({
   enabled,

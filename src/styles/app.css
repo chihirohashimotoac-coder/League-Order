@@ -11292,7 +11292,9 @@ html:has(.arrange-page:not([hidden])) body {
 
 /* 開いている間は、後ろの画面をスクロールさせない (選択画面の中の一覧はスクロールする)。 */
 html:has(.sheet.watch-picker),
-html:has(.sheet.watch-picker) body {
+html:has(.sheet.watch-picker) body,
+html:has(.sheet.elo-help),
+html:has(.sheet.elo-help) body {
   overflow: hidden;
 }
 
@@ -11440,6 +11442,74 @@ html:has(.sheet.watch-picker) body {
 
 .moneyball-toggle button {
   min-height: 44px;
+}
+/* 360×800: 1 位の内訳が 2 行に折り返しても固定ナビに隠れないように、説明の段落の上下を詰める。 */
+.moneyball-stats > p {
+  margin-block: 8px;
+}
+/* 通算 / 今シーズンの切替: 1 行に収める。 */
+.moneyball-scope-row {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  align-items: center;
+  gap: 6px;
+}
+.moneyball-scope {
+  flex: 1 1 200px;
+  flex-wrap: nowrap;
+  margin: 0;
+}
+.moneyball-scope-row .moneyball-help {
+  flex: 0 0 auto;
+  padding-inline: 6px;
+  white-space: nowrap;
+}
+/* 360px で切替と「Elo算出定義」を 1 行に収める: 幅は文字の長さに合わせ、左右の余白を詰める。 */
+.moneyball-scope .chip {
+  flex: 1 1 auto;
+  min-width: 0;
+  min-height: 44px;
+  padding-inline: 6px;
+  white-space: nowrap;
+}
+/* 「Elo算出定義」: 狭い画面は縦に、768px 以上は 2 列。 */
+.sheet.elo-help {
+  max-width: 880px;
+}
+.elo-help-columns {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 20px;
+  font-size: 14px;
+  line-height: 1.7;
+  overflow-wrap: anywhere;
+}
+@media (min-width: 768px) {
+  .elo-help-columns {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+.elo-help-columns h3 {
+  margin: 0 0 8px;
+  font-size: 15px;
+}
+.elo-help-columns :is(p, ul, dl) {
+  margin: 0 0 10px;
+}
+.elo-help-columns ul {
+  padding-left: 1.2em;
+}
+.elo-help-columns dt {
+  margin-top: 10px;
+  font-weight: 800;
+}
+.elo-help-columns dd {
+  margin: 0;
+}
+.pc-spark .break {
+  stroke: var(--color-border);
+  stroke-width: 1;
 }
 .moneyball-filters {
   display: flex;

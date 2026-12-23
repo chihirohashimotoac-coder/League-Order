@@ -4,7 +4,7 @@ import type { MoneyballLeagueResult, MoneyballMatchInput, MoneyballTag, PlayerBa
 
 const EPSILON = 1e-9;
 
-interface State extends Omit<PlayerMoneyballMetrics, 'sos' | 'statsValue' | 'overperformance' | 'tags'> {
+export interface State extends Omit<PlayerMoneyballMetrics, 'sos' | 'statsValue' | 'overperformance' | 'tags'> {
   faced: { weight: number; rating: number }[];
 }
 
@@ -26,17 +26,18 @@ export function percentiles(values: readonly number[]): (number | null)[] {
   });
 }
 
-/** 純粋関数 (入力は変更しない)。1 シーズン分のゲームを渡す: Elo はここで毎回初期値から始まる。 */
-export function computeMoneyball(matches: readonly MoneyballMatchInput[], baseStats: readonly PlayerBaseStats[]): MoneyballLeagueResult {
-  const skipped: MoneyballLeagueResult['skipped'] = {};
+/** 計算に使えるゲームだけを、開始時刻 → matchId の順に並べる (理由別の除外数は `skipped` に足す)。 */
+export function sortedValid(matches: readonly MoneyballMatchInput[], skipped: MoneyballLeagueResult['skipped']): MoneyballMatchInput[] {
   const valid = matches.filter((match) => {
     const reason = validateMatch(match);
     if (reason) skipped[reason] = (skipped[reason] ?? 0) + 1;
     return !reason;
   });
-  valid.sort((a, b) => a.startTimeMs! - b.startTimeMs! || (a.matchId < b.matchId ? -1 : a.matchId > b.matchId ? 1 : 0));
+  return valid.sort((a, b) => a.startTimeMs! - b.startTimeMs! || (a.matchId < b.matchId ? -1 : a.matchId > b.matchId ? 1 : 0));
+}
 
-  const states = new Map<string, State>();
+/** 1 ゲームを `states` に反映する (初出場の選手は初期値から)。ゼロサム。 */
+export function applyMatch(states: Map<string, State>, match: MoneyballMatchInput): void {
   const stateOf = (playerId: string | null, name: string, key: string): State => {
     let state = states.get(key);
     if (!state) {
@@ -45,55 +46,66 @@ export function computeMoneyball(matches: readonly MoneyballMatchInput[], baseSt
     }
     return state;
   };
+  const teams = [match.teamA, match.teamB].map((team) => {
+    const members = team.players.map((p) => stateOf(p.playerId, p.name, normalizePlayerKey(p)!));
+    team.players.forEach((p, i) => Object.assign(members[i], { name: p.name || members[i].name, teamId: team.teamId, division: match.division ?? members[i].division }));
+    return { members, legs: team.legs!, rating: members.reduce((sum, m) => sum + m.elo, 0) / members.length };
+  });
+  const [a, b] = teams;
+  const { weight } = resolveFormatAndWeight(a.members.length)!;
+  const expectedA = 1 / (1 + 10 ** ((b.rating - a.rating) / 400));
+  const scoreA = a.legs > b.legs ? 1 : a.legs < b.legs ? 0 : 0.5;
+  const deltaA = BASE_K * weight * (scoreA - expectedA);
+  const decider = Math.abs(a.legs - b.legs) === 1 && Math.max(a.legs, b.legs) >= 2;
 
-  for (const match of valid) {
-    const teams = [match.teamA, match.teamB].map((team) => {
-      const members = team.players.map((p) => stateOf(p.playerId, p.name, normalizePlayerKey(p)!));
-      team.players.forEach((p, i) => Object.assign(members[i], { name: p.name || members[i].name, teamId: team.teamId, division: match.division ?? members[i].division }));
-      return { members, legs: team.legs!, rating: members.reduce((sum, m) => sum + m.elo, 0) / members.length };
-    });
-    const [a, b] = teams;
-    const { weight } = resolveFormatAndWeight(a.members.length)!;
-    const expectedA = 1 / (1 + 10 ** ((b.rating - a.rating) / 400));
-    const scoreA = a.legs > b.legs ? 1 : a.legs < b.legs ? 0 : 0.5;
-    const deltaA = BASE_K * weight * (scoreA - expectedA);
-    const decider = Math.abs(a.legs - b.legs) === 1 && Math.max(a.legs, b.legs) >= 2;
-
-    teams.forEach((team, index) => {
-      const opponent = teams[1 - index];
-      const score = index === 0 ? scoreA : 1 - scoreA;
-      const expected = index === 0 ? expectedA : 1 - expectedA;
-      const delta = index === 0 ? deltaA : -deltaA;
-      const underdog = isUpsetChance(team.rating, opponent.rating);
-      for (const m of team.members) {
-        m.matches += 1;
-        if (score === 1) m.wins += 1;
-        else if (score === 0) m.losses += 1;
-        else m.draws += 1;
-        m.elo += delta;
-        m.lastDelta = delta;
-        m.history.push(m.elo);
-        m.faced.push({ weight, rating: opponent.rating });
-        if (underdog) {
-          m.upsetGames += 1;
-          if (score === 1) {
-            m.upsetWins += 1;
-            m.upsetPoints += weight * (1 - expected);
-          }
-        }
-        if (decider) {
-          m.deciderGames += 1;
-          if (score === 1) m.deciderWins += 1;
+  teams.forEach((team, index) => {
+    const opponent = teams[1 - index];
+    const score = index === 0 ? scoreA : 1 - scoreA;
+    const expected = index === 0 ? expectedA : 1 - expectedA;
+    const delta = index === 0 ? deltaA : -deltaA;
+    const underdog = isUpsetChance(team.rating, opponent.rating);
+    for (const m of team.members) {
+      m.matches += 1;
+      if (score === 1) m.wins += 1;
+      else if (score === 0) m.losses += 1;
+      else m.draws += 1;
+      m.elo += delta;
+      m.lastDelta = delta;
+      m.history.push(m.elo);
+      m.faced.push({ weight, rating: opponent.rating });
+      if (underdog) {
+        m.upsetGames += 1;
+        if (score === 1) {
+          m.upsetWins += 1;
+          m.upsetPoints += weight * (1 - expected);
         }
       }
-    });
-  }
+      if (decider) {
+        m.deciderGames += 1;
+        if (score === 1) m.deciderWins += 1;
+      }
+    }
+  });
+}
 
-  const statsByKey = new Map(baseStats.map((s) => [normalizePlayerKey(s), s.compositeStatsValue]));
+/**
+ * 集計後の指標。`leagueWide`: 勝負強さの母集団を全選手にする (別ディビジョンの Elo が橋渡しで比べられるとき)。
+ * そうでなければディビジョン内 (ディビジョンがなければ全体)。タグの百分位は常にディビジョン内。
+ */
+export function finalizePlayers(states: ReadonlyMap<string, State>, baseStats: readonly PlayerBaseStats[], leagueWide = false, statsOverride?: ReadonlyMap<string, number | null>): PlayerMoneyballMetrics[] {
+  const statsByKey = statsOverride ?? new Map(baseStats.map((s) => [normalizePlayerKey(s), s.compositeStatsValue]));
   const players: PlayerMoneyballMetrics[] = [...states.values()]
     .sort((a, b) => (a.key < b.key ? -1 : 1))
     .map(({ faced, ...state }) => ({ ...state, sos: strengthOfSchedule(faced), statsValue: statsByKey.get(state.key) ?? null, overperformance: null, tags: [] }));
 
+  const overperformance = (pool: PlayerMoneyballMetrics[]): void => {
+    const rated = pool.filter((p) => p.statsValue !== null);
+    const elo = percentiles(rated.map((p) => p.elo));
+    const stats = percentiles(rated.map((p) => p.statsValue!));
+    rated.forEach((p, i) => {
+      if (elo[i] !== null) p.overperformance = elo[i]! - stats[i]!;
+    });
+  };
   // ディビジョンをまたぐ対戦がないので、順位はディビジョン内で付ける (ディビジョンがなければ全体)。
   const groups = new Map<number | null, PlayerMoneyballMetrics[]>();
   for (const player of players) {
@@ -102,15 +114,13 @@ export function computeMoneyball(matches: readonly MoneyballMatchInput[], baseSt
     group.push(player);
     groups.set(player.division, group);
   }
+  if (leagueWide) overperformance([...groups.values()].flat());
   for (const group of groups.values()) {
+    if (!leagueWide) overperformance(group);
     const rated = group.filter((p) => p.statsValue !== null);
-    const elo = percentiles(rated.map((p) => p.elo));
     const stats = percentiles(rated.map((p) => p.statsValue!));
     const sos = percentiles(group.map((p) => p.sos));
     const statsPercentile = new Map(rated.map((p, i) => [p, stats[i]]));
-    rated.forEach((p, i) => {
-      if (elo[i] !== null) p.overperformance = elo[i]! - stats[i]!;
-    });
     group.forEach((p, i) => {
       const tags: MoneyballTag[] = [];
       if (p.upsetGames >= TAG_RULES.giantKiller.minUpsetGames && p.upsetWins / p.upsetGames >= TAG_RULES.giantKiller.minWinRate) tags.push('giant_killer');
@@ -120,6 +130,14 @@ export function computeMoneyball(matches: readonly MoneyballMatchInput[], baseSt
       p.tags = tags;
     });
   }
+  return players;
+}
 
-  return { algoVersion: ALGO_VERSION, players, matchCount: valid.length, skipped };
+/** 純粋関数 (入力は変更しない)。1 シーズン分のゲームを渡す: Elo はここで毎回初期値から始まる。 */
+export function computeMoneyball(matches: readonly MoneyballMatchInput[], baseStats: readonly PlayerBaseStats[]): MoneyballLeagueResult {
+  const skipped: MoneyballLeagueResult['skipped'] = {};
+  const valid = sortedValid(matches, skipped);
+  const states = new Map<string, State>();
+  for (const match of valid) applyMatch(states, match);
+  return { algoVersion: ALGO_VERSION, players: finalizePlayers(states, baseStats), matchCount: valid.length, skipped };
 }
