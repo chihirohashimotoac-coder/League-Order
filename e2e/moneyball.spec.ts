@@ -137,6 +137,8 @@ test('オフライン: 保存した結果の案内だけを出し、エラーの
   const stats = page.getByTestId('moneyball-stats');
   await expect(page.getByTestId('moneyball-stale')).toContainText('最新とは限りません');
   await expect(stats.locator('.notice.warn')).toHaveCount(0);
+  // 画面側の取得エラー (赤) も重ねない。ほかのタブでは出す。
+  await expect(page.locator('.notice.danger')).toHaveCount(0);
   await expect(page.getByTestId('moneyball-row')).not.toHaveCount(0);
 });
 
@@ -241,6 +243,10 @@ test('360×800: 通算でも 1 位がスクロールなしで画面内にあり�
       return box.bottom <= window.innerHeight && row.contains(document.elementFromPoint(box.left + box.width / 2, box.bottom - 2));
     }),
   ).toBe(true);
+  // 実機は字幅が広く、1 位の内訳が 2 行に折り返す: 固定ナビの上に 1 行分 (20px) の余裕を残す。
+  const navTop = (await page.locator('.tab-bar').boundingBox())!.y;
+  const rowBox = (await first.boundingBox())!;
+  expect(navTop - (rowBox.y + rowBox.height), `row bottom ${rowBox.y + rowBox.height}, nav top ${navTop}`).toBeGreaterThanOrEqual(20);
   const buttons = await Promise.all(['通算（直近4季）', '今シーズン'].map(async (name) => (await page.getByRole('group', { name: '集計の範囲' }).getByRole('button', { name }).boundingBox())!));
   expect(buttons[0].y).toBe(buttons[1].y);
   expect(buttons[0].height).toBeGreaterThanOrEqual(44);
@@ -270,6 +276,10 @@ test('過去シーズンは端末に残り、二度目の表示では n01 に聞
   await page.getByRole('button', { name: '最新の情報を取得' }).click();
   await expect(page.getByTestId('moneyball-stale')).toContainText('最新とは限りません');
   await expect(page.getByTestId('moneyball-stats').locator('.notice.warn')).toHaveCount(0);
+  await expect(page.locator('.notice.danger')).toHaveCount(0);
+  await page.getByRole('tab', { name: '順位' }).click();
+  await expect(page.locator('.notice.danger')).not.toHaveCount(0);
+  await page.getByRole('tab', { name: 'スタッツ' }).click();
   await expect(page.getByTestId('moneyball-row')).not.toHaveCount(0);
 });
 

@@ -125,7 +125,9 @@ export function useCumulativeMoneyball({
   const retry = failed || partial ? () => setAttempt((n) => n + 1) : undefined;
 
   if (current && !(partial && snapshot)) {
+    const mismatched = current.result.skipped.size_mismatch;
     const notices = [
+      mismatched ? `人数の合わないゲーム ${mismatched} 件を除いて集計しています。` : null,
       current.withoutStats ? `3DA を取得できないため、勝負強さは表示できません (${current.withoutStats})。` : null,
       !current.complete ? `${current.short ? '直近4シーズン分を探し切れませんでした。' : PARTIAL}欠けのない保存済みの結果は上書きしません。` : null,
     ].filter(Boolean);

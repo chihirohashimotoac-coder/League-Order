@@ -236,9 +236,10 @@ describe('欠けた応答を確定にしない', () => {
   });
 
   it.each([
-    ['片側の人数が欠けた', (side: { members: unknown[] }) => ({ ...side, members: side.members.slice(1) })],
-    ['勝ちレッグ数が欠けた', (side: { members: unknown[] }) => ({ ...side, legsWon: null })],
-  ])('%s終了ゲームがあれば final にしない', async (_name, damage) => {
+    // 人数の不一致は集計から除くだけ (`complete`)。どちらも確定はしない。
+    ['片側の人数が欠けた', (side: { members: unknown[] }) => ({ ...side, members: side.members.slice(1) }), true],
+    ['勝ちレッグ数が欠けた', (side: { members: unknown[] }) => ({ ...side, legsWon: null }), false],
+  ])('%s終了ゲームがあれば final にしない', async (_name, damage, complete) => {
     const fake = fakeApi();
     const seasonGames = fake.api.seasonGames;
     fake.api.seasonGames = async (id) => {
@@ -246,7 +247,19 @@ describe('欠けた応答を確定にしない', () => {
       return { ...loaded, games: loaded.games.map((g, i) => (i ? g : { ...g, sides: [damage(g.sides[0]), g.sides[1]] as typeof g.sides })) };
     };
     const seasons = await run(fake.api, memoryStore(), ['s2'], [], 1);
-    expect(seasons?.[0].record).toMatchObject({ complete: false, final: false });
+    expect(seasons?.[0].record).toMatchObject({ complete, final: false });
+  });
+
+  it('人数の合わないゲーム (不戦の入力など) がある終了シーズンは、通算の保存は止めず、final にはしない', async () => {
+    const fake = fakeApi();
+    const seasonGames = fake.api.seasonGames;
+    fake.api.seasonGames = async (id) => {
+      const loaded = await seasonGames(id);
+      const extra = (side: (typeof loaded.games)[number]['sides'][number]) => ({ ...side, members: [...side.members, { ...side.members[0], oid: 'extra' }] });
+      return { ...loaded, games: loaded.games.map((g, i) => (i ? g : { ...g, sides: [extra(g.sides[0]), g.sides[1]] as typeof g.sides })) };
+    };
+    const seasons = await run(fake.api, memoryStore(), ['s2'], [], 1);
+    expect(seasons?.[0].record).toMatchObject({ complete: true, final: false });
   });
 
   it('ディビジョン表が一部欠けた (ゲームの部門が表にない) ときは final にしない', async () => {

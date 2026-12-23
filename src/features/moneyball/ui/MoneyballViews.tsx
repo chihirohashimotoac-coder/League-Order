@@ -133,7 +133,7 @@ export function MoneyballStats({
   const latest = info?.seasons[info.seasons.length - 1];
 
   return (
-    <section data-testid="moneyball-stats" aria-labelledby="moneyball-title">
+    <section className="moneyball-stats" data-testid="moneyball-stats" aria-labelledby="moneyball-title">
       {/* 見出しは上の切替ボタンと同じ文字なので、読み上げ用だけにする。 */}
       <h3 id="moneyball-title" className="visually-hidden">
         Elo+

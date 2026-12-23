@@ -19,10 +19,17 @@ const summary = (id: string, status: number): N01TournamentSummary => ({ tournam
 const LIST = [summary('s4', 40), summary('s3', 40), summary('s2', 40), summary('s1', 40)];
 
 /** 偽の n01: `calls` は読み取りの記録、`failing` に入れたシーズンは HTTP 429。 */
-function fakeApi(over: { failing?: Set<string>; statsFailing?: Set<string>; status?: Record<string, number>; hold?: Promise<void> } = {}) {
+function fakeApi(over: { failing?: Set<string>; statsFailing?: Set<string>; status?: Record<string, number>; hold?: Promise<void>; mismatch?: string } = {}) {
   const calls: string[] = [];
   const doc = (id: string) => ({ ...parseSeasonDocument(tournamentDoc({}, { lgid: 'lg' }), id), tournamentId: id, title: `2026 ATDO DARTS LEAGUE ${id}`, status: over.status?.[id] ?? 40 });
-  const rows = (id: string) => parseGameRows(list(JSON.parse(JSON.stringify(c001Rows()).replaceAll(TDID, id))));
+  const rows = (id: string) => {
+    const parsed = parseGameRows(list(JSON.parse(JSON.stringify(c001Rows()).replaceAll(TDID, id))));
+    if (over.mismatch !== id) return parsed;
+    // 1 件目の片側だけ 1 人多い (人数の合わないゲーム)。
+    const [first, ...rest] = parsed.games;
+    const side = { ...first.sides[0], members: [...first.sides[0].members, { ...first.sides[0].members[0], oid: 'extra' }] };
+    return { ...parsed, games: [{ ...first, sides: [side, first.sides[1]] as typeof first.sides }, ...rest] };
+  };
   const gate = async (name: string, id: string): Promise<void> => {
     calls.push(`${name}:${id}`);
     if (over.failing?.has(id)) throw new N01Error('http', 'too many requests', 'tournament/get', 429);
@@ -116,6 +123,25 @@ describe('useCumulativeMoneyball', () => {
     expect(hook.result.current.notice).toBeTruthy();
     render(<MoneyballStats view={hook.result.current} scope="cumulative" />);
     expect(screen.getAllByRole('button', { name: '再試行' })).toHaveLength(1);
+  });
+
+  it('今季に人数の合わないゲームがあっても保存済みで固定せず、最新の集計を警告つきで出し、シーズンは確定しない', async () => {
+    const status = { s4: 30 };
+    const fake = fakeApi({ status });
+    renderHook((p: Props) => useCumulativeMoneyball(p), { initialProps: base(fake.api, await latest(fake)) });
+    const before = await waitFor(async () => {
+      const snapshot = await loadCumulative('lg', 's4');
+      expect(snapshot).not.toBeNull();
+      return snapshot!;
+    }, { timeout: 5000 });
+    cleanup();
+    const odd = fakeApi({ status, mismatch: 's4' });
+    const hook = renderHook((p: Props) => useCumulativeMoneyball(p), { initialProps: base(odd.api, await latest(odd)) });
+    await waitFor(() => expect(hook.result.current.notice).toContain('人数の合わないゲーム 1 件'), { timeout: 5000 });
+    expect(hook.result.current.isStale).toBe(false);
+    expect(hook.result.current.result?.matchCount).toBe(before.result.matchCount - 1);
+    await waitFor(async () => expect((await loadCumulative('lg', 's4'))?.result.matchCount).toBe(before.result.matchCount - 1));
+    expect((await loadSeasonRecord('lg', 's4'))?.final).toBe(false);
   });
 
   it('過去シーズンの 3DA だけ 429: 欠けた集計より保存した通算を優先し、再試行を出す', async () => {

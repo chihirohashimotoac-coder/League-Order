@@ -45,12 +45,14 @@ export function buildRecord(leagueId: string, input: SeasonGames & { listComplet
   const matches = toMatchInputs(season, latestRows(season, input.games));
   // リーグ戦でないと言えるのは、部門・公式結果・ゲーム・読めない行がどれもなく、一覧を読み切れたときだけ。ほかは欠けとして扱う。
   const league = season.divisions.length > 0 || season.results.size > 0 || input.games.length > 0 || input.unreadableGames > 0 || !!input.unsureGames || !input.listComplete;
-  // 終了したゲームに欠け (開始時刻・参加者・人数・勝敗、部門表にない部門) がある、または 3DA が空なら、確定 (final) にしない。
+  // 終了したゲームに欠け (開始時刻・参加者・勝敗、部門表にない部門) がある、または 3DA が空なら、欠けとして扱う。
   const damaged = matches.some(
     (match) =>
       (match.division !== null && match.division >= season.divisions.length) ||
-      (match.finished && (!isIdentified(match) || ['invalid_time', 'unidentified_player', 'empty_team', 'size_mismatch', 'no_result'].includes(validateMatch(match) ?? ''))),
+      (match.finished && (!isIdentified(match) || ['invalid_time', 'unidentified_player', 'empty_team', 'no_result'].includes(validateMatch(match) ?? ''))),
   );
+  // 人数の合わないゲーム (不戦の入力など) は集計から除くだけ: 通算の保存は止めず、確定はしない (次も n01 から読み直す)。
+  const mismatched = matches.some((match) => validateMatch(match) === 'size_mismatch');
   // 名簿は、出場したチーム (成績か試合がある) がすべて含まれるときだけ照合に使う。登録だけの空の枠は数えない。
   const inPlay = new Set([...(rows ?? []).map((row) => row.teamId ?? ''), ...matches.flatMap((match) => [match.teamA.teamId, match.teamB.teamId])].filter(Boolean));
   const proven = roster !== null && rosterCoverage(roster, inPlay).complete;
@@ -71,7 +73,7 @@ export function buildRecord(leagueId: string, input: SeasonGames & { listComplet
       title: season.title,
       league,
       complete,
-      final: season.status === N01_STATUS.FINISHED && complete,
+      final: season.status === N01_STATUS.FINISHED && complete && !mismatched,
       savedAt,
       version: SEASON_RECORD_VERSION,
       teams: [...season.teams.entries()],

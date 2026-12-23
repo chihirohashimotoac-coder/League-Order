@@ -247,6 +247,8 @@ export default function WatchPage({ initialTab, onNavigate }: { initialTab: Watc
     failure,
     api,
   });
+  // Elo+ で保存した結果を出せている間は、取得エラー (赤) を重ねない: 保存日時の案内 1 本にする (再取得は上の更新ボタン)。
+  const restored = tab === 'stats' && elo && (cumulative ? cumulativeView : moneyballView).isStale;
   // アドレスのチーム (`e`、選手ページでないとき): 次戦の相手などをリンクで開いたチーム。
   const linkedTeam = league && link?.team && !link.player && !link.mid ? link.team : null;
   const sheetTeam = linkedTeam ?? team;
@@ -670,13 +672,13 @@ export default function WatchPage({ initialTab, onNavigate }: { initialTab: Watc
             </button>
           </div>
         ) : null}
-        {seasons.kind === 'error' ? <Retry message={seasons.message} onRetry={() => setRefresh((n) => n + 1)} /> : null}
+        {seasons.kind === 'error' && !restored ? <Retry message={seasons.message} onRetry={() => setRefresh((n) => n + 1)} /> : null}
         {data.kind === 'loading' && seasons.kind !== 'error' ? (
           <p className="muted small-text" role="status">
             <span className="spinner" aria-hidden="true" /> n01 から読み込み中…
           </p>
         ) : null}
-        {data.kind === 'error' ? <Retry message={data.message} onRetry={() => setRefresh((n) => n + 1)} /> : null}
+        {data.kind === 'error' && !restored ? <Retry message={data.message} onRetry={() => setRefresh((n) => n + 1)} /> : null}
         {/* 開催前のシーズン: n01 が公開しているシーズンの情報だけ (日程・試合・順位・成績は確定していないので出さない)。 */}
         {notStarted && season ? (
           <PreStartSeason season={season} listed={listed} />
