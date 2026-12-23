@@ -60,7 +60,7 @@ export function EloHelpSheet({ onClose }: { onClose: () => void }): React.JSX.El
             <dt>変動量</dt>
             <dd>
               <code>ΔR = K_eff × (S_A - E_A)</code>
-              <br />S は勝ち 1 / 引き分け 0.5 / 負け 0。A チーム全員に +ΔR、B チーム全員に -ΔR を加えます (勝った側が増え、負けた側が同じだけ減るゼロサム)。試合は開始時刻の順に計算します。
+              <br />S は勝ち 1 / 引き分け 0.5 / 負け 0。A チーム全員に +ΔR、B チーム全員に -ΔR を加えます (勝った側が増え、負けた側が同じだけ減るゼロサム)。試合は開始時刻の順 (同時刻は試合 ID 順) に計算します。通算は古いシーズンから順に計算します。
             </dd>
             <dt>シーズン切替のソフトリセット (通算のみ)</dt>
             <dd>
@@ -75,13 +75,13 @@ export function EloHelpSheet({ onClose }: { onClose: () => void }): React.JSX.El
               ジャイアントキラー: 相手の平均 Elo が {UPSET_ELO_DIFF_THRESHOLD} 以上高い対戦が {TAG_RULES.giantKiller.minUpsetGames} 戦以上で、勝率 {percent(TAG_RULES.giantKiller.minWinRate)} 以上。Upset pt は、その勝ちの <code>Σ w × (1 - E)</code> (w = 1 / N)。
             </dd>
             <dd>
-              接戦に強い: 最後の 1 Leg で決まった試合 (ディサイダー) が {TAG_RULES.clutchWinner.minDeciders} 戦以上で、勝率 {percent(TAG_RULES.clutchWinner.minWinRate)} 以上。
+              接戦に強い: 勝った側が 2 Leg 以上を取り、1 Leg 差で決まった試合 (ディサイダー。例: 2-1、3-2) が {TAG_RULES.clutchWinner.minDeciders} 戦以上で、勝率 {percent(TAG_RULES.clutchWinner.minWinRate)} 以上。
             </dd>
             <dt>勝負強さ</dt>
             <dd>
               <code>Elo のパーセンタイル順位 − 3DA のパーセンタイル順位</code>
               <br />
-              {DEFAULT_MIN_MATCHES}試合以上で 3DA のある選手が対象。同じディビジョン内で比べます (通算でディビジョンがつながっているときはリーグ全体)。通算の 3DA は、各シーズンの値を出場ゲーム数で重み付けした平均です。
+              {DEFAULT_MIN_MATCHES}試合以上で 3DA のある選手が対象 (比べる相手がいないときは出ません。同じ値は中間の順位)。同じディビジョン内で比べます (通算でディビジョンがつながっているときはリーグ全体)。通算の 3DA は、各シーズンの値を出場ゲーム数で重み付けした平均です。
             </dd>
             <dt>対戦強度 (SoS)</dt>
             <dd>対戦相手チームの平均 Elo (対戦前) の、w = 1 / N で重み付けした平均。</dd>

@@ -261,7 +261,7 @@ test('過去シーズンは端末に残り、二度目の表示では n01 に聞
   await expect(page.getByTestId('moneyball-row')).not.toHaveCount(0);
 });
 
-test('Elo算出定義: かんたん解説と計算式を出し、閉じる・Escape・背景で閉じる (360px は縦積み、768px 以上は 2 列)', async ({ page }) => {
+test('Elo算出定義: かんたん解説と計算式を出し、閉じる・Escape・背景で閉じる (360px・390px は縦積み、768px 以上は 2 列)', async ({ page }) => {
   await page.setViewportSize({ width: 360, height: 800 });
   await openCumulative(page, { all: false });
   const button = page.getByRole('button', { name: 'Elo算出定義' });
@@ -302,7 +302,15 @@ test('Elo算出定義: かんたん解説と計算式を出し、閉じる・Esc
   await expect(dialog).toHaveCount(0);
   await fitsAndPassesAxe(page);
 
-  await page.setViewportSize({ width: 1024, height: 800 });
+  await page.setViewportSize({ width: 390, height: 844 });
+  await button.click();
+  await expect(formula).toBeVisible();
+  const narrow = await boxes();
+  expect(narrow[1].y).toBeGreaterThanOrEqual(narrow[0].y + narrow[0].height);
+  expect(Math.max(...(await overflow()))).toBeLessThanOrEqual(0);
+  await page.keyboard.press('Escape');
+
+  await page.setViewportSize({ width: 768, height: 800 });
   await button.click();
   await expect(formula).toBeVisible();
   const columns = await boxes();

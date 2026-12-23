@@ -1,5 +1,6 @@
 import 'fake-indexeddb/auto';
 import { IDBFactory } from 'fake-indexeddb';
+import { useState } from 'react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { cleanup, fireEvent, render, renderHook, screen, waitFor } from '@testing-library/react';
 import { N01Error } from '../../../integrations/n01/client';
@@ -11,6 +12,7 @@ import type { SeasonData } from '../../matches/ui/useMatchContext';
 import { loadCumulative, loadSeasonRecord, saveCumulative } from '../cache';
 import { CUMULATIVE_RESULT_VERSION } from '../cumulative';
 import { MoneyballSection, MoneyballStats, seasonShortLabel } from '../ui/MoneyballViews';
+import type { EloScope } from '../ui/MoneyballViews';
 import { useCumulativeMoneyball } from '../useCumulative';
 
 const summary = (id: string, status: number): N01TournamentSummary => ({ tournamentId: id, title: `2026 ATDO DARTS LEAGUE ${id}`, status, startedAt: null, createdAt: 1, listIndex: 0 }) as N01TournamentSummary;
@@ -165,15 +167,24 @@ describe('通算の表示', () => {
     expect(picked).toEqual(['season']);
   });
 
-  it('範囲を切り替えるとディビジョンの絞り込みは戻し、「全選手を表示」は保つ', async () => {
+  it('範囲を切り替えるとディビジョン・チームの絞り込みは戻し、並び替えと「全選手を表示」は保つ', async () => {
     const view = await connectedView();
-    render(<MoneyballStats view={{ ...view, divisions: ['Aディビジョン', 'Bディビジョン'] }} scope="cumulative" onScope={() => {}} />);
-    const division = screen.getByRole('combobox', { name: 'ディビジョン' }) as HTMLSelectElement;
-    fireEvent.change(division, { target: { value: '0' } });
-    fireEvent.click(screen.getByRole('checkbox', { name: /全選手を表示/u }));
+    function Page(): React.JSX.Element {
+      const [scope, setScope] = useState<EloScope>('cumulative');
+      return <MoneyballStats view={{ ...view, divisions: ['Aディビジョン', 'Bディビジョン'] }} scope={scope} onScope={setScope} />;
+    }
+    render(<Page />);
+    const select = (name: string): HTMLSelectElement => screen.getByRole('combobox', { name }) as HTMLSelectElement;
+    const all = (): HTMLInputElement => screen.getByRole('checkbox', { name: /全選手を表示/u }) as HTMLInputElement;
+    const sort = (): string | null => screen.getByRole('button', { name: '対戦強度' }).getAttribute('aria-pressed');
+    fireEvent.change(select('ディビジョン'), { target: { value: '0' } });
+    fireEvent.change(select('チーム'), { target: { value: select('チーム').options[1].value } });
+    fireEvent.click(screen.getByRole('button', { name: '対戦強度' }));
+    fireEvent.click(all());
     fireEvent.click(screen.getByRole('button', { name: '今シーズン' }));
-    expect(division.value).toBe('');
-    expect((screen.getByRole('checkbox', { name: /全選手を表示/u }) as HTMLInputElement).checked).toBe(true);
+    expect(screen.getByRole('button', { name: '今シーズン' }).getAttribute('aria-pressed')).toBe('true');
+    expect([select('ディビジョン').value, select('チーム').value]).toEqual(['', '']);
+    expect([all().checked, sort()]).toEqual([true, 'true']);
   });
 
   it('選手カードに、最後に出たシーズン・チームと、推移の境界線がある', async () => {
