@@ -1,5 +1,5 @@
 import { Sheet } from '../../../components/ui';
-import { BASE_K, DEFAULT_MIN_MATCHES, INITIAL_ELO, SOFT_RESET_KEEP, TAG_RULES, UPSET_ELO_DIFF_THRESHOLD } from '../config';
+import { BASE_K, CUMULATIVE_SEASONS, DEFAULT_MIN_MATCHES, INITIAL_ELO, SOFT_RESET_KEEP, TAG_RULES, UPSET_ELO_DIFF_THRESHOLD } from '../config';
 
 /** 相手チームの平均 Elo が `diff` 高いシングルスで、勝つと増える点 (負けると `loss` 減る)。 */
 function singles(diff: number): { win: number; loss: number } {
@@ -41,7 +41,7 @@ export function EloHelpSheet({ onClose }: { onClose: () => void }): React.JSX.El
             人数が多いゲームほど 1 人分の重みは小さくなります。シングルス 100%、ダブルス 50% (同じくらいの相手に勝つと +{even.win / 2})、ガロン 25% (同じく +{even.win / 4})。
           </p>
           <p>
-            <strong>通算 (直近4季)</strong>では、シーズンが変わるときに {INITIAL_ELO}点からの差を {percent(SOFT_RESET_KEEP)} に縮めて次を始めます (例: 1700 → {reset(1700)})。
+            <strong>通算 (直近の最大{CUMULATIVE_SEASONS}季)</strong>では、シーズンが変わるときに {INITIAL_ELO}点からの差を {percent(SOFT_RESET_KEEP)} に縮めて次を始めます (例: 1700 → {reset(1700)})。
           </p>
         </section>
         <section aria-labelledby="elo-help-detail">

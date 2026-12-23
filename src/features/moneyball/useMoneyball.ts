@@ -4,7 +4,7 @@ import type { MatchesApi } from '../matches/api';
 import { seasonGamesGap } from '../matches/ui/useMatchContext';
 import type { SeasonData } from '../matches/ui/useMatchContext';
 import { toBaseStats, toMatchInputs } from './adapter';
-import { loadSnapshot, saveSnapshot } from './cache';
+import { loadSnapshot, pruneLeagues, saveSnapshot } from './cache';
 import { PARTIAL, checkCards, incomplete } from './completeness';
 import type { MoneyballSnapshot } from './cache';
 import { computeMoneyball } from './eloEngine';
@@ -96,7 +96,10 @@ export function useMoneyball({
         // 読めない行、ゲームのない一覧、終了ゲームの項目欠けがある結果は、欠けがありうる。
         const partial = incomplete(season) || matches.length === 0 || Object.keys(result.skipped).some((reason) => reason !== 'unfinished');
         // 見送られた (別のタブのほうが新しい) ときも読み直す。
-        void saveSnapshot({ leagueId, tournamentId, savedAt, title: season.season.title, teams, divisions: season.season.divisions.map((d) => d.title), players, result, partial, settled: checkCards(season).settled }, matches).then(() => setSaves((n) => n + 1));
+        void saveSnapshot({ leagueId, tournamentId, savedAt, title: season.season.title, teams, divisions: season.season.divisions.map((d) => d.title), players, result, partial, settled: checkCards(season).settled }, matches).then(() => {
+          setSaves((n) => n + 1);
+          return pruneLeagues(leagueId);
+        });
       },
       (error: unknown) => alive && setLive({ key, result: computeMoneyball(matches, []), withoutStats: describeN01Error(error) }),
     );

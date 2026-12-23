@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { ALGO_VERSION, isMoneyballEnabled } from '../config';
+import { ALGO_VERSION } from '../config';
 import { computeMoneyball, isUpsetChance, percentiles, strengthOfSchedule } from '../eloEngine';
 import type { MoneyballMatchInput, PlayerBaseStats } from '../types';
 import { play } from './fixtures';
@@ -180,14 +180,6 @@ describe('tags', () => {
     const two = played([[0, 2], [2, 0]]);
     expect(two).toMatchObject({ upsetGames: 2, upsetWins: 1 });
     expect(two.tags).toContain('giant_killer');
-  });
-});
-
-describe('feature flag', () => {
-  it('is on for ATDO only, by key or league id', () => {
-    expect(isMoneyballEnabled('ATDO')).toBe(true);
-    expect(isMoneyballEnabled('lg_l3hI_3397')).toBe(true);
-    for (const other of ['TDO', 'TDA', 'Light League', 'lg_3qgW_6619', 'lg_Ev9v_7379', '', null, undefined]) expect(isMoneyballEnabled(other)).toBe(false);
   });
 });
 

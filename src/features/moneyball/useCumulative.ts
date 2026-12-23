@@ -5,7 +5,7 @@ import type { N01TournamentSummary } from '../../integrations/n01/types';
 import type { MatchesApi } from '../matches/api';
 import { seasonGamesGap } from '../matches/ui/useMatchContext';
 import type { SeasonData } from '../matches/ui/useMatchContext';
-import { loadCumulative, loadSeasonRecord, saveCumulative, saveSeasonRecord } from './cache';
+import { loadCumulative, loadSeasonRecord, pruneLeagues, saveCumulative, saveSeasonRecord } from './cache';
 import type { CumulativeSnapshot } from './cache';
 import { PARTIAL } from './completeness';
 import { CUMULATIVE_SEASONS } from './config';
@@ -21,7 +21,7 @@ interface Live {
   withoutStats: string | null;
   /** 全シーズンで試合一覧と 3DA がそろっている。 */
   complete: boolean;
-  /** 探索の上限まで調べても、4 シーズンそろわなかった。 */
+  /** 探索の上限まで調べても、必要な数のシーズンがそろわなかった。 */
   short: boolean;
 }
 
@@ -32,7 +32,7 @@ function viewOf(result: MoneyballLeagueResult | null): Pick<MoneyballView, 'resu
 }
 
 /**
- * 通算 (直近 4 シーズン) の Elo+。画面で選んだシーズンを最後に、それより前の過去シーズンを足す。
+ * 通算 (直近の最大 4 シーズン) の Elo+。画面で選んだシーズンを最後に、それより前の過去シーズンを足す。
  * 過去シーズンは、終了していて欠けなく読めたものを端末に残し (`final`)、二度目からは n01 に聞かない。
  * 読んでいない過去シーズンは 1 シーズンずつ読む。読めなかったとき・オフラインのときは、保存した通算を表示する。
  */
@@ -79,6 +79,7 @@ export function useCumulativeMoneyball({
     setProgress(null);
     if (!enabled || !leagueId || !tournamentId || !season || gap || !seasons) return;
     let alive = true;
+    const controller = new AbortController();
     const run = async (): Promise<void> => {
       const rows = await api.playerStats(tournamentId).catch(() => null);
       if (!alive) return;
@@ -97,7 +98,7 @@ export function useCumulativeMoneyball({
         wait: sleep,
         now: Date.now,
         onProgress: (loaded) => alive && setProgress({ key, loaded: 1 + loaded }),
-        cancelled: () => !alive,
+        signal: controller.signal,
       });
       if (!past || !alive) return;
       const records = [...past.seasons.map((p) => p.record).reverse(), latest.record];
@@ -109,10 +110,12 @@ export function useCumulativeMoneyball({
         await saveCumulative({ leagueId, tournamentId, seasonIds: records.map((r) => r.tournamentId), savedAt: Math.min(savedAt, ...past.seasons.filter((p) => !p.record.final).map((p) => p.record.savedAt)), result });
         setSaves((n) => n + 1);
       }
+      await pruneLeagues(leagueId);
     };
     run().catch((e: unknown) => alive && setError({ key, message: describeN01Error(e) }));
     return () => {
       alive = false;
+      controller.abort();
     };
   }, [enabled, leagueId, tournamentId, key, season, gap, seasons, api, attempt]);
 
@@ -120,7 +123,10 @@ export function useCumulativeMoneyball({
   const current = live?.key === key ? live : null;
   const failed = error?.key === key ? error.message : null;
   // 取得の途中で止まった (429 など) ときも、保存済みの欠けのない結果があればそちらを優先する。
-  const partial = current && !current.complete ? (current.withoutStats ? `3DA を取得できないため、勝負強さは表示できません (${current.withoutStats})。` : current.short ? '直近4シーズン分を探し切れませんでした。' : PARTIAL) : null;
+  // 読み込みで目指すシーズン数 (リーグの過去シーズンが少なければ、その数)。
+  const want = seasons && tournamentId ? 1 + previousSeasons(seasons, tournamentId, CUMULATIVE_SEASONS - 1).length : CUMULATIVE_SEASONS;
+  const short = `直近${want}シーズン分を探し切れませんでした。`;
+  const partial = current && !current.complete ? (current.withoutStats ? `3DA を取得できないため、勝負強さは表示できません (${current.withoutStats})。` : current.short ? short : PARTIAL) : null;
   const problem = failure ?? (season && !season.pending ? gap : null) ?? failed ?? partial;
   const retry = failed || partial ? () => setAttempt((n) => n + 1) : undefined;
 
@@ -129,7 +135,7 @@ export function useCumulativeMoneyball({
     const notices = [
       mismatched ? `人数の合わないゲーム ${mismatched} 件を除いて集計しています。` : null,
       current.withoutStats ? `3DA を取得できないため、勝負強さは表示できません (${current.withoutStats})。` : null,
-      !current.complete ? `${current.short ? '直近4シーズン分を探し切れませんでした。' : PARTIAL}欠けのない保存済みの結果は上書きしません。` : null,
+      !current.complete ? `${current.short ? short : PARTIAL}欠けのない保存済みの結果は上書きしません。` : null,
     ].filter(Boolean);
     return { ...viewOf(current.result), isStale: false, savedAt: null, title: null, loading: false, notice: notices.join(' ') || null, retry };
   }
@@ -138,10 +144,10 @@ export function useCumulativeMoneyball({
     ...viewOf(snapshot?.result ?? null),
     isStale: !!snapshot,
     savedAt: snapshot?.savedAt ?? null,
-    title: snapshot ? '直近4シーズン通算' : null,
+    title: snapshot ? `直近${snapshot.seasonIds.length}シーズン通算` : null,
     loading: !problem && !(season && !season.pending && gap),
     notice: problem,
-    progress: !problem && loaded !== null ? `過去シーズン読込中 ${loaded}/${CUMULATIVE_SEASONS}...` : null,
+    progress: !problem && loaded !== null ? `過去シーズン読込中 ${loaded}/${want}...` : null,
     retry,
     // `failure` は一覧の上の再試行欄にも出る。選手カードはその欄を隠すので `notice` に残す。
     ...(snapshot && failure ? { listNotice: null } : {}),

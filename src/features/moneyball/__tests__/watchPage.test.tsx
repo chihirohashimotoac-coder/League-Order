@@ -56,10 +56,14 @@ afterEach(() => {
   window.location.hash = '';
 });
 
-/** Phase 1 の確認は 1 シーズンの Elo+ (今シーズン)。通算は `cumulativeWatch.test.tsx`。 */
+/** 合成データのリーグは 1 シーズンだけなので、通算の切替はなく、今シーズンの Elo+ が出る。 */
 const openElo = async (): Promise<void> => {
   fireEvent.click(await screen.findByRole('button', { name: 'Elo+' }));
-  fireEvent.click(await screen.findByRole('button', { name: '今シーズン' }));
+};
+/** 試合一覧まで読み終えた (Elo+ を出すかどうかが決まった) 状態。 */
+const settled = async (): Promise<void> => {
+  await screen.findByTestId('stats-tab');
+  await new Promise((resolve) => setTimeout(resolve, 100));
 };
 
 describe('Elo+ (スタッツの切替)', () => {
@@ -86,12 +90,83 @@ describe('Elo+ (スタッツの切替)', () => {
     expect(screen.queryByTestId('moneyball-stale')).toBeNull();
   });
 
-  it('another league: the four tabs as before, no switch', async () => {
+  it.each([['TDO', TDO], ['TDA', 'lg_Ev9v_7379'], ['検索・ID で開いた公開リーグ', 'lg_Any0_0001']])('%s: チーム戦のリーグなら、リーグ名に関係なく Elo+ を出す', async (_name, leagueId) => {
+    stubN01(leagueId);
+    open(leagueId);
+    await openElo();
+    fireEvent.click(await screen.findByRole('checkbox'));
+    expect(await screen.findAllByTestId('moneyball-row')).toHaveLength(8);
+    expect(screen.getAllByRole('tab').map((tab) => tab.textContent)).toEqual(['ライブ', '試合・結果', '順位', 'スタッツ']);
+  });
+
+  const solo = (): unknown[] => c001Rows().map((row) => ({ ...(row as object), statsData: (row as { statsData: object[] }).statsData.map((side) => ({ ...side, order: [] })) }));
+  it.each<[string, Record<string, unknown>, () => unknown[]]>([
+    ['個人戦のリーグ (order が空)', { team_games: 0 }, solo],
+    ['オーダーを使う設定でも、メンバー ID のあるゲームがないリーグ', {}, solo],
+    ['終了したゲームがまだないリーグ', {}, () => c001Rows().map((row) => ({ ...(row as object), endMatch: 0 }))],
+  ])('%s: 切替も選手カードの Elo+ 指標も出さず、エラーも出さない', async (_name, extra, rows) => {
+    stubN01(TDO, () => null, extra, rows);
+    open(TDO);
+    await settled();
+    expect(screen.queryByText(/Elo\+|公式スタッツ/u)).toBeNull();
+    expect(document.querySelector('.notice.danger')).toBeNull();
+    const [first] = within(screen.getByTestId('stats-tab')).queryAllByRole('button', { name: /^[AB]\d/u });
+    // 個人戦の一覧はエントリー単位で、選手カードを開く行はない。
+    expect(!!first).toBe(extra.team_games !== 0);
+    if (first) {
+      fireEvent.click(first);
+      await screen.findByTestId('player-card');
+      expect(screen.queryByTestId('moneyball-card')).toBeNull();
+    }
+    expect(await loadSnapshot(TDO, TDID)).toBeNull();
+  });
+
+  it('1 シーズンだけのリーグ: 通算の切替を出さず、今シーズンだけ。1 部門なら昇降格・別ディビジョンの文言も出さない', async () => {
     stubN01(TDO);
     open(TDO);
-    await screen.findByTestId('stats-tab');
-    expect(screen.getAllByRole('tab').map((tab) => tab.textContent)).toEqual(['ライブ', '試合・結果', '順位', 'スタッツ']);
-    expect(screen.queryByText(/Elo\+|公式スタッツ|マネーボール/u)).toBeNull();
+    await openElo();
+    await screen.findByText(/試合を集計/u);
+    expect(screen.queryByRole('group', { name: '集計の範囲' })).toBeNull();
+    const stats = screen.getByTestId('moneyball-stats');
+    expect(stats.textContent).not.toMatch(/昇降格|ディビジョン/u);
+    expect(screen.getByRole('button', { name: 'Elo算出定義' })).toBeTruthy();
+  });
+
+  it('過去の大会が通算に入らないリーグ (チャンピオンシップだけ): 読み終えたら今シーズンだけにする', async () => {
+    stubN01(TDO);
+    const answer = globalThis.fetch as unknown as (input: string) => Promise<Response>;
+    vi.stubGlobal('fetch', async (input: string) => {
+      if (input.includes('league/tournament/list')) return new Response(JSON.stringify({ result: 0, list: [{ tdid: TDID, title: 'L 2nd', status: 30, t_date: 0, createTime: 2 }, { tdid: 't_Cham_0001', title: 'Champ', status: 40, t_date: 0, createTime: 1 }] }));
+      if (input.includes('t_Cham_0001')) return new Response(JSON.stringify(input.includes('tournament/get') ? tournamentDoc({}, { tdid: 't_Cham_0001', lgid: TDO, status: 40, lg_table: [], lg_title: [] }) : { result: 0, list: [], stats: {} }));
+      return answer(input);
+    });
+    open(TDO);
+    await openElo();
+    await vi.waitFor(() => expect(screen.queryByRole('group', { name: '集計の範囲' })).toBeNull());
+    expect(await screen.findByText(/^5試合を集計/u)).toBeTruthy();
+  });
+
+  it('読み込み中に別のリーグへ切り替えたら、前のリーグの残りのページを読みに行かない', async () => {
+    stubN01(TDO);
+    const answer = globalThis.fetch as unknown as (input: string) => Promise<Response>;
+    const row = c001Rows()[0] as { startTime: number };
+    const pages: string[] = [];
+    let release = (): void => {};
+    const held = new Promise<void>((resolve) => (release = resolve));
+    vi.stubGlobal('fetch', async (input: string) => {
+      const url = new URL(input);
+      if (!url.pathname.endsWith('match/list') || !url.searchParams.get('tmid__regex') || url.searchParams.get('order') !== 'asc') return answer(input);
+      const skip = Number(url.searchParams.get('skip') ?? 0);
+      pages.push(String(skip));
+      if (skip === 100) await held;
+      return new Response(JSON.stringify(list(Array.from({ length: 100 }, (_, i) => ({ ...row, mid: `p${skip + i}`, startTime: row.startTime + skip + i })))));
+    });
+    open(TDO);
+    await vi.waitFor(() => expect(pages).toEqual(['0', '100']));
+    cleanup();
+    release();
+    await new Promise((resolve) => setTimeout(resolve, 50));
+    expect(pages).toEqual(['0', '100']);
   });
 
   it.each([['', 'no season in the link'], [TDID, 'the link names the season']])('refresh that fails right after the first load (%s %s): the result just computed stays, marked as saved', async (season) => {
@@ -116,7 +191,7 @@ describe('Elo+ (スタッツの切替)', () => {
     expect(screen.queryByRole('button', { name: 'Elo+' })).toBeNull();
   });
 
-  it('a season of another league named in an ATDO link: no switch', async () => {
+  it('a season of another league named in the link: no switch', async () => {
     stubN01(ATDO, () => null, { lgid: TDO });
     open(ATDO, TDID);
     await screen.findByTestId('stats-tab');
@@ -153,7 +228,6 @@ describe('Elo+ (スタッツの切替)', () => {
       const game = row as { statsData: Record<string, unknown>[] };
       return i === 0 ? { ...game, statsData: [{ ...game.statsData[0], order: [] }, game.statsData[1]] } : row;
     })), '4試合を集計'],
-    ['a season list that still says not started (no games read)', () => stubN01(ATDO, () => null, {}, c001Rows, 10), '0試合を集計'],
   ])('%s does not replace the complete saved result', async (_name, stubAgain, shown) => {
     stubN01(ATDO);
     open(ATDO, TDID);
@@ -166,6 +240,20 @@ describe('Elo+ (スタッツの切替)', () => {
     await openElo();
     await vi.waitFor(() => expect(screen.getByTestId('moneyball-stats').textContent).toContain(shown));
     await new Promise((resolve) => setTimeout(resolve, 100));
+    expect((await loadSnapshot(ATDO, TDID))?.result.matchCount).toBe(5);
+  });
+
+  it('a season list that still says not started (no games read): no switch, and the saved result stays', async () => {
+    stubN01(ATDO);
+    open(ATDO, TDID);
+    await openElo();
+    await vi.waitFor(async () => expect((await loadSnapshot(ATDO, TDID))?.result.matchCount).toBe(5));
+    cleanup();
+
+    stubN01(ATDO, () => null, {}, c001Rows, 10);
+    open(ATDO, TDID);
+    await settled();
+    expect(screen.queryByRole('button', { name: 'Elo+' })).toBeNull();
     expect((await loadSnapshot(ATDO, TDID))?.result.matchCount).toBe(5);
   });
 
@@ -240,6 +328,7 @@ describe('Elo+ (スタッツの切替)', () => {
       fireEvent(window, new HashChangeEvent('hashchange'));
       fireEvent(window, new PopStateEvent('popstate'));
     };
+    // 合成シーズンは ATDO のものなので、TDO のリンクでは Elo+ を出さない。
     follow(`#/watch?l=${TDO}&v=stats`);
     await vi.waitFor(() => expect(screen.queryByRole('button', { name: 'Elo+' })).toBeNull());
     follow(`#/watch?l=${ATDO}&v=stats`);

@@ -23,6 +23,8 @@ export interface CumulativeSeasonInput {
   players: readonly PlayerBaseStats[];
   /** `null`: 出場チームの名簿を読めていないので、このシーズンは照合しない。 */
   members: readonly SeasonMember[] | null;
+  /** 公式結果よりゲームの行が少ないカードの数 (手入力・不戦など)。 */
+  cardGaps?: number;
 }
 
 /** 通算の結果の版: 通算の式と、1 試合の式 (`ALGO_VERSION`) のどちらを変えても上がる。 */
@@ -51,10 +53,13 @@ function components(nodes: readonly number[], edges: readonly [number, number][]
  */
 export function computeCumulative(seasons: readonly CumulativeSeasonInput[], baseline: 'weighted' | 'latest' = CUMULATIVE_BASELINE): MoneyballLeagueResult {
   const skipped: MoneyballLeagueResult['skipped'] = {};
+  // どのシーズンも部門が 1 つなら、名前が季ごとに違っても同じ部門とみなす (名前は新しい季のもの)。
+  const single = seasons.every((season) => season.divisions.length <= 1);
   const names: string[] = [];
   for (const season of [...seasons].reverse()) for (const title of season.divisions) if (!names.some((n) => divisionKey(n) === divisionKey(title))) names.push(title);
+  if (single) names.splice(1);
   names.sort((a, b) => divisionKey(a).localeCompare(divisionKey(b), 'ja'));
-  const divisionOf = (title: string): number => names.findIndex((n) => divisionKey(n) === divisionKey(title));
+  const divisionOf = (title: string): number => (single ? 0 : names.findIndex((n) => divisionKey(n) === divisionKey(title)));
 
   const states = new Map<string, State>();
   const breaks = new Map<string, number[]>();
@@ -170,6 +175,7 @@ export function computeCumulative(seasons: readonly CumulativeSeasonInput[], bas
     bridgePlayers,
     divisionAverages: [...sums].sort(([a], [b]) => a - b).map(([division, { total, players: n }]) => ({ division, average: total / n, players: n })),
     baseline,
+    cardGaps: seasons.reduce((sum, season) => sum + (season.cardGaps ?? 0), 0),
   };
   return { algoVersion: CUMULATIVE_RESULT_VERSION, players, matchCount, skipped, cumulative };
 }

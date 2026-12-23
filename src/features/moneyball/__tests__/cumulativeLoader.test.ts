@@ -5,7 +5,7 @@ import { N01Error } from '../../../integrations/n01/client';
 import type { N01TournamentSummary } from '../../../integrations/n01/types';
 import { parseGameRows, parseSeasonDocument } from '../../matches/parse';
 import type { LoaderApi, LoaderStore } from '../cumulativeLoader';
-import { CUMULATIVE_RESULT_VERSION } from '../cumulative';
+import { CUMULATIVE_RESULT_VERSION, computeCumulative } from '../cumulative';
 import { PAST_SEASON_WAIT_MS, loadPastSeasons } from '../cumulativeLoader';
 import { latestRows } from '../completeness';
 import { loadCumulative, loadSeasonRecord, saveCumulative, saveSeasonRecord } from '../cache';
@@ -48,7 +48,7 @@ const memoryStore = (): LoaderStore & { saved: string[] } => {
 };
 
 const load = (api: LoaderApi, store: LoaderStore, ids: string[], waits: number[] = [], want = 3, status = 40) =>
-  loadPastSeasons({ leagueId: 'lg', candidates: ids.map((id) => summary(id, status)), want, api, store, wait: async (ms) => void waits.push(ms), now: () => 1000, onProgress: () => {}, cancelled: () => false });
+  loadPastSeasons({ leagueId: 'lg', candidates: ids.map((id) => summary(id, status)), want, api, store, wait: async (ms) => void waits.push(ms), now: () => 1000, onProgress: () => {}, signal: new AbortController().signal });
 const run = async (...args: Parameters<typeof load>) => (await load(...args))?.seasons ?? null;
 
 beforeEach(() => {
@@ -190,7 +190,7 @@ describe('過去シーズンの読み込み', () => {
 
   it('取りやめたら null を返し、保存しない', async () => {
     const store = memoryStore();
-    const result = await loadPastSeasons({ leagueId: 'lg', candidates: [summary('s1', 40)], want: 1, api: fakeApi().api, store, wait: async () => {}, now: () => 1, onProgress: () => {}, cancelled: () => true });
+    const result = await loadPastSeasons({ leagueId: 'lg', candidates: [summary('s1', 40)], want: 1, api: fakeApi().api, store, wait: async () => {}, now: () => 1, onProgress: () => {}, signal: AbortSignal.abort() });
     expect(result).toBeNull();
     expect(store.saved).toEqual([]);
   });
@@ -236,13 +236,11 @@ describe('欠けた応答を確定にしない', () => {
   });
 
   it.each([
-    // 人数の不一致は集計から除くだけ (`complete`)。どちらも確定はしない。
-    ['片側の人数が欠けた', (side: { members: unknown[] }) => ({ ...side, members: side.members.slice(1) }), true],
-    ['勝ちレッグ数が欠けた', (side: { members: unknown[] }) => ({ ...side, legsWon: null }), false],
-    ['片側の人数と勝ちレッグ数が欠けた', (side: { members: unknown[] }) => ({ ...side, members: side.members.slice(1), legsWon: null }), false],
-    ['片側の人数が欠けて勝ちレッグ数が負の', (side: { members: unknown[] }) => ({ ...side, members: side.members.slice(1), legsWon: -1 }), false],
-    ['片側の人数が欠けて勝ちレッグ数が小数の', (side: { members: unknown[] }) => ({ ...side, members: side.members.slice(1), legsWon: 1.5 }), false],
-  ])('%s終了ゲームがあれば final にしない', async (_name, damage, complete) => {
+    ['勝ちレッグ数が欠けた', (side: { members: unknown[] }) => ({ ...side, legsWon: null })],
+    ['片側の人数と勝ちレッグ数が欠けた', (side: { members: unknown[] }) => ({ ...side, members: side.members.slice(1), legsWon: null })],
+    ['片側の人数が欠けて勝ちレッグ数が負の', (side: { members: unknown[] }) => ({ ...side, members: side.members.slice(1), legsWon: -1 })],
+    ['片側の人数が欠けて勝ちレッグ数が小数の', (side: { members: unknown[] }) => ({ ...side, members: side.members.slice(1), legsWon: 1.5 })],
+  ])('%s終了ゲームがあれば final にしない', async (_name, damage) => {
     const fake = fakeApi();
     const seasonGames = fake.api.seasonGames;
     fake.api.seasonGames = async (id) => {
@@ -250,10 +248,10 @@ describe('欠けた応答を確定にしない', () => {
       return { ...loaded, games: loaded.games.map((g, i) => (i ? g : { ...g, sides: [damage(g.sides[0]), g.sides[1]] as typeof g.sides })) };
     };
     const seasons = await run(fake.api, memoryStore(), ['s2'], [], 1);
-    expect(seasons?.[0].record).toMatchObject({ complete, final: false });
+    expect(seasons?.[0].record).toMatchObject({ complete: false, final: false });
   });
 
-  it('人数の合わないゲーム (不戦の入力など) がある終了シーズンは、通算の保存は止めず、final にはしない', async () => {
+  it('人数の合わないゲーム (不戦の入力など) がある終了シーズンも、集計から除いたうえで final にする', async () => {
     const fake = fakeApi();
     const seasonGames = fake.api.seasonGames;
     fake.api.seasonGames = async (id) => {
@@ -262,7 +260,8 @@ describe('欠けた応答を確定にしない', () => {
       return { ...loaded, games: loaded.games.map((g, i) => (i ? g : { ...g, sides: [extra(g.sides[0]), g.sides[1]] as typeof g.sides })) };
     };
     const seasons = await run(fake.api, memoryStore(), ['s2'], [], 1);
-    expect(seasons?.[0].record).toMatchObject({ complete: true, final: false });
+    expect(seasons?.[0].record).toMatchObject({ complete: true, final: true });
+    expect(computeCumulative([seasons![0].record]).skipped).toEqual({ size_mismatch: 1 });
   });
 
   it('ディビジョン表が一部欠けた (ゲームの部門が表にない) ときは final にしない', async () => {
@@ -288,6 +287,75 @@ describe('欠けた応答を確定にしない', () => {
     expect(kept).toHaveLength(games.length);
     expect(kept.map((g) => g.mid)).toContain(replay.mid);
     expect(kept.map((g) => g.mid)).not.toContain(first.mid);
+  });
+});
+
+describe('終了したシーズンの、n01 側に残った軽微な不備 (TDO 2026 3rd・TDA 2026 前期 / 中期の形)', () => {
+  type Games = Awaited<ReturnType<LoaderApi['seasonGames']>>['games'];
+  const results = new Map([['0_c001', new Map([['AAAA', { r: 3, a: 2 }], ['BBBB', { r: 2, a: 3 }]])]]) as never;
+  const first = (change: (game: Games[number]) => Games[number]) => (games: Games): Games => games.map((g, i) => (i ? g : change(g)));
+  const flawed = (status: number, change: (games: Games) => Games) => {
+    const fake = fakeApi({ s2: { status } });
+    const { season, seasonGames } = fake.api;
+    fake.api.season = async (id) => ({ ...(await season(id)), results });
+    fake.api.seasonGames = async (id) => {
+      const loaded = await seasonGames(id);
+      return { ...loaded, games: change(loaded.games) };
+    };
+    return fake;
+  };
+
+  it.each<[string, (games: Games) => Games, object, number]>([
+    ['終了したカードに残った未終了の行', first((g) => ({ ...g, finished: false })), { unfinished: 1 }, 1],
+    ['片側の出場者が空の行', first((g) => ({ ...g, sides: [{ ...g.sides[0], members: [] }, g.sides[1]] })), { empty_team: 1 }, 0],
+    ['0-0 で終わった行 (不戦)', first((g) => ({ ...g, sides: g.sides.map((side) => ({ ...side, legsWon: 0 })) as typeof g.sides })), { no_result: 1 }, 0],
+    ['公式結果だけがあり行がない (手入力)', (games) => games.slice(1), {}, 1],
+  ])('%s: 通信に欠けがなければ保存を確定し、二度目は n01 を呼ばない。除いた件数は残す', async (_name, change, skipped, cardGaps) => {
+    const store = { load: (id: string) => loadSeasonRecord('lg', id), save: saveSeasonRecord };
+    const [past] = (await run(flawed(40, change).api, store, ['s2'], [], 1))!;
+    expect([past.complete, past.record.final]).toEqual([true, true]);
+    const again = flawed(40, change);
+    const [held] = (await run(again.api, store, ['s2'], [], 1))!;
+    expect(again.calls).toEqual([]);
+    const result = computeCumulative([held.record]);
+    expect(result.skipped).toEqual(skipped);
+    expect(result.cumulative?.cardGaps).toBe(cardGaps);
+  });
+
+  it('進行中のシーズンでは、同じ不備を欠けとして扱う (確定しない)', async () => {
+    const [past] = (await run(flawed(30, first((g) => ({ ...g, finished: false }))).api, memoryStore(), ['s2'], [], 1))!;
+    expect([past.complete, past.record.final]).toEqual([false, false]);
+  });
+
+  it('使えるゲームが半分以下なら軽微ではない: 確定しない', async () => {
+    const [past] = (await run(flawed(40, (games) => games.map((g, i) => (i < 3 ? { ...g, sides: [{ ...g.sides[0], members: [] }, g.sides[1]] as typeof g.sides } : g))).api, memoryStore(), ['s2'], [], 1))!;
+    expect([past.complete, past.record.final]).toEqual([false, false]);
+  });
+
+  it('公式結果のゲーム数に対して行が半分以下なら軽微ではない: 残った行がすべて使えても確定しない', async () => {
+    const [past] = (await run(flawed(40, (games) => games.slice(0, 2)).api, memoryStore(), ['s2'], [], 1))!;
+    expect([past.complete, past.record.final]).toEqual([false, false]);
+  });
+});
+
+describe('通算に入れるシーズン', () => {
+  it('個人戦のシーズン (order が空) と、ゲームも結果もない未開催のシーズンは数えず、二度と読まない', async () => {
+    const store = memoryStore();
+    const odd = () => {
+      const fake = fakeApi();
+      const { season, seasonGames } = fake.api;
+      fake.api.season = async (id) => ({ ...(await season(id)), teamGames: id !== 'solo', results: id === 'solo' ? (new Map([['0_c001', new Map()]]) as never) : new Map() });
+      fake.api.seasonGames = async (id) => {
+        const loaded = await seasonGames(id);
+        if (id === 'solo') return { ...loaded, games: loaded.games.map((g) => ({ ...g, sides: g.sides.map((side) => ({ ...side, members: [] })) as unknown as typeof g.sides })) };
+        return id === 'unplayed' ? { ...loaded, games: [] } : loaded;
+      };
+      return fake;
+    };
+    expect((await run(odd().api, store, ['solo', 'unplayed', 's1']))?.map((s) => s.record.tournamentId)).toEqual(['s1']);
+    const again = odd();
+    await run(again.api, store, ['solo', 'unplayed', 's1']);
+    expect(again.calls).toEqual([]);
   });
 });
 

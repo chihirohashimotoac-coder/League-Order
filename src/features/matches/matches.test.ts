@@ -385,7 +385,7 @@ describe('the read adapter', () => {
   });
 
   it('reads every page of a season, and stops at its request budget', async () => {
-    const page = Array.from({ length: 100 }, (_, i) => ({ ...(c001Rows()[0] as object), mid: `p${i}` }));
+    const page = Array.from({ length: 100 }, (_, i) => ({ ...(c001Rows()[0] as object), mid: `p${i}`, startTime: 1_799_999_000 + i }));
     const { transport, calls } = fake((_, params) => list(params.skip === '100' ? c001Rows() : page));
     const api = new MatchesApi({ transport });
     const result = await api.seasonGames(TDID);
@@ -470,6 +470,50 @@ describe('the read adapter', () => {
       expect(new Set(result.games.map((game) => game.mid)).size).toBe(result.games.length);
       expect(result.games).toHaveLength(2999);
       expect(result).toMatchObject({ truncated: false, unsure: true });
+    });
+
+    describe('ページの境目が同じ開始時刻 (TDO 2026 2nd の 16 ページ目で起きた形)', () => {
+      const template = c001Rows()[3] as Record<string, unknown>;
+      /** m99 と m100 が同時刻。2 ページ目だけ並びが入れ替わりうる (n01 は同時刻の順を決めていない)。 */
+      const rows = Array.from({ length: 150 }, (_, i) => ({ ...template, mid: `m${i}`, startTime: 1_800_000_000 + (i === 100 ? 99 : i) }));
+      const tied = (swapped: boolean, tie?: () => unknown) =>
+        fake((_, params) => {
+          if (params.startTime__gte) return tie ? tie() : list(rows.filter((row) => row.startTime >= Number(params.startTime__gte) && row.startTime <= Number(params.startTime__lte)));
+          const skip = Number(params.skip ?? 0);
+          return list(swapped && skip === 100 ? [rows[99], ...rows.slice(101)] : rows.slice(skip, skip + Number(params.count)));
+        });
+
+      it.each([
+        ['並びが同じ', false],
+        ['並びが入れ替わり、1 件が 2 回・1 件が抜ける', true],
+      ])('%s: その時刻だけを読み直して全試合をそろえる (重複なし・古い順)', async (_name, swapped) => {
+        const { transport, calls } = tied(swapped);
+        const result = await api(transport).seasonGames(TDID);
+        expect(result).toMatchObject({ truncated: false, unsure: false, unreadable: 0 });
+        expect(result.games.map((game) => game.mid).sort()).toEqual(rows.map((row) => row.mid).sort());
+        const starts = result.games.map((game) => game.startTime!);
+        expect(starts).toEqual([...starts].sort((a, b) => a - b));
+        expect(calls).toHaveLength(3);
+      });
+
+      it.each([
+        ['読めない', () => { throw new N01Error('network', 'down'); }],
+        ['100 件以上あって読み切れない', () => list(Array.from({ length: 100 }, (_, i) => ({ ...template, mid: `t${i}`, startTime: 1_800_000_099 })))],
+        ['読めない行を含む', () => list([{ mid: 'broken' }])],
+        ['境目の行を含まない (絞り込みが効いていない)', () => list([])],
+      ])('読み直しが%sときは、全試合とは言わない', async (_name, tie) => {
+        expect(await api(tied(true, tie).transport).seasonGames(TDID)).toMatchObject({ truncated: false, unsure: true });
+      });
+
+      it('取りやめたら、残りのページを読みに行かない', async () => {
+        const controller = new AbortController();
+        const { transport, calls } = fake((_, params) => {
+          controller.abort();
+          return list(rows.slice(Number(params.skip ?? 0), Number(params.skip ?? 0) + 100));
+        });
+        expect(await api(transport).seasonGames(TDID, { signal: controller.signal })).toMatchObject({ truncated: true });
+        expect(calls).toHaveLength(1);
+      });
     });
 
     it('the season reads 3,000 at most; the other lists keep their caps', () => {

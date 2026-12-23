@@ -6,7 +6,7 @@ import { useAppStore } from '../../../state/appStore';
 import type { WatchSettings } from '../../../domain/types';
 import type { Page } from '../../../navigation';
 import { KNOWN_LEAGUES } from '../../../integrations/n01/leagueRegistry';
-import { defaultSeasonId, isBeforeStart, seasonNote, seasonStatusLabel } from '../../../integrations/n01/seasonResolver';
+import { defaultSeasonId, isBeforeStart, previousSeasons, seasonNote, seasonStatusLabel } from '../../../integrations/n01/seasonResolver';
 import type { N01TournamentSummary } from '../../../integrations/n01/types';
 import type { SeasonDocument } from '../parse';
 import type { MatchesApi } from '../api';
@@ -40,9 +40,9 @@ import { BrowseLinks, BrowseView, startBrowse } from './BrowseView';
 import { FollowedView } from './FollowedView';
 import type { BrowseCategory } from '../browse';
 import { browseLabel } from '../browse';
-import { isMoneyballEnabled } from '../../moneyball/config';
 import { useMoneyball } from '../../moneyball/useMoneyball';
 import { useCumulativeMoneyball } from '../../moneyball/useCumulative';
+import { isTeamLeague, useEloAvailable } from '../../moneyball/useEloAvailable';
 import { MoneyballSection, MoneyballStats } from '../../moneyball/ui/MoneyballViews';
 import type { EloScope } from '../../moneyball/ui/MoneyballViews';
 
@@ -202,13 +202,20 @@ export default function WatchPage({ initialTab, onNavigate }: { initialTab: Watc
   // シーズン本体の状態を優先し、欠けていれば一覧の状態 (どちらも n01 の値、推測で補わない)。
   const notStarted = league !== null && season !== null && isBeforeStart(season.status ?? listed?.status ?? null);
   const bracketEvent = league !== null && season !== null && !notStarted && season.divisions.length === 0 ? season : null;
-  // Elo+ は対象リーグのリーグ戦だけ: 開催前・ディビジョンのない大会・別のリーグのシーズン (リンクで指定) には出さない。
-  const moneyball = league !== null && !notStarted && !bracketEvent && (season === null || season.leagueId === league.id) && isMoneyballEnabled(league.id);
+  // Elo+ はチーム戦のリーグ戦だけ (リーグ名でなくデータで判定): 開催前・個人戦・ディビジョンのない大会・別のリーグのシーズンには出さない。
+  const { available: moneyball, saved: savedElo } = useEloAvailable(league?.id ?? null, tdid, !league || notStarted || bracketEvent ? false : data.kind === 'ready' ? isTeamLeague(data.value, league.id) : null);
   // スタッツの切替 (公式スタッツ｜Elo+)。アドレスには載せない。
   const [eloChosen, setEloChosen] = useState(false);
   const elo = moneyball && eloChosen;
-  // Elo+ の範囲: 初めは通算 (直近 4 シーズン)。アドレスには載せない。
-  const [eloScope, setEloScope] = useState<EloScope>('cumulative');
+  const failure = seasons.kind === 'error' ? seasons.message : data.kind === 'error' ? data.message : null;
+  // 通算に入るシーズンの数 (読み終えるまで分からない)。1 つだけなら通算は出さず、今シーズンだけにする。
+  const seasonKey = `${league?.id}|${tdid}`;
+  const [counted, setCounted] = useState<{ key: string; n: number } | null>(null);
+  const onlySeason = (seasons.kind === 'ready' && tdid !== null && previousSeasons(seasons.value, tdid, 1).length === 0) || (failure !== null && savedElo.season && !savedElo.cumulative);
+  const seasonCount = counted?.key === seasonKey ? counted.n : onlySeason ? 1 : null;
+  // Elo+ の範囲: 初めは通算 (直近の最大 4 シーズン)。アドレスには載せない。
+  const [chosenScope, setEloScope] = useState<EloScope>('cumulative');
+  const eloScope = seasonCount === 1 ? 'season' : chosenScope;
   const cumulative = elo && tab === 'stats' && eloScope === 'cumulative';
   // 別のリーグを見たあとは、公式スタッツから。
   useEffect(() => {
@@ -228,7 +235,6 @@ export default function WatchPage({ initialTab, onNavigate }: { initialTab: Watc
     setPlayer(null);
     setStatsView(STATS_VIEW);
   }, [tdid]);
-  const failure = seasons.kind === 'error' ? seasons.message : data.kind === 'error' ? data.message : null;
   const cumulativeView = useCumulativeMoneyball({
     enabled: moneyball && cumulative,
     leagueId: league?.id ?? null,
@@ -238,6 +244,10 @@ export default function WatchPage({ initialTab, onNavigate }: { initialTab: Watc
     failure,
     api,
   });
+  const shownSeasons = cumulativeView.result?.cumulative?.seasons.length;
+  useEffect(() => {
+    if (shownSeasons) setCounted({ key: seasonKey, n: shownSeasons });
+  }, [seasonKey, shownSeasons]);
   const moneyballView = useMoneyball({
     // 通算を見ているあいだは、今シーズン分は読まない (選手カードを別の画面から開いたときだけ読む)。
     enabled: moneyball && ((tab === 'stats' && elo && !cumulative) || (player !== null && !cumulative)),
@@ -761,7 +771,7 @@ export default function WatchPage({ initialTab, onNavigate }: { initialTab: Watc
           </>
         ) : null}
         {/* 読み込み中・取得エラーでも保存済みの結果を出すので、上の分岐の外に置く。 */}
-        {tab === 'stats' && elo ? <MoneyballStats view={cumulative ? cumulativeView : moneyballView} scope={eloScope} onScope={setEloScope} onPlayer={data.kind === 'ready' ? openPlayer : undefined} /> : null}
+        {tab === 'stats' && elo ? <MoneyballStats view={cumulative ? cumulativeView : moneyballView} scope={eloScope} onScope={seasonCount === 1 ? undefined : setEloScope} seasonCount={seasonCount} onPlayer={data.kind === 'ready' ? openPlayer : undefined} /> : null}
       </div>
       <BrowseLinks onBrowse={openBrowse} onFollowed={openFollowed} />
       </WatchShown>

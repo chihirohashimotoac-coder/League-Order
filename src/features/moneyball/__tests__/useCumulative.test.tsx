@@ -172,6 +172,38 @@ describe('useCumulativeMoneyball', () => {
   });
 });
 
+describe('シーズンが少ない・部門が 1 つのリーグ', () => {
+  it.each([2, 3])('%i 季のリーグ: その数だけを通算して保存し、切替と説明に実際の季数を出す', async (n) => {
+    const fake = fakeApi();
+    const seasons = LIST.slice(0, n);
+    const hook = renderHook((p: Props) => useCumulativeMoneyball(p), { initialProps: base(fake.api, await latest(fake), { seasons }) });
+    await waitFor(() => expect(hook.result.current.result?.cumulative?.seasons).toHaveLength(n), { timeout: 5000 });
+    expect(hook.result.current.notice).toBeNull();
+    await waitFor(async () => expect((await loadCumulative('lg', 's4'))?.seasonIds).toHaveLength(n));
+    render(<MoneyballStats view={hook.result.current} scope="cumulative" onScope={() => {}} seasonCount={n} />);
+    expect(screen.getByRole('button', { name: `通算（直近${n}季）` })).toBeTruthy();
+    const text = screen.getByTestId('moneyball-stats').textContent;
+    expect(text).toContain(`直近${n}シーズン通算（参考指標）`);
+    // 部門が 1 つ: 昇降格・ディビジョンの文言、絞り込み、平均の行を出さない。
+    expect(text).not.toMatch(/昇降格|ディビジョン/u);
+    expect(screen.queryByTestId('moneyball-division-averages')).toBeNull();
+  });
+
+  it('取りやめたら (別のリーグへの切替)、過去シーズンの残りを読みに行かない', async () => {
+    let release = (): void => {};
+    const fake = fakeApi({ hold: new Promise<void>((resolve) => (release = resolve)) });
+    const hook = renderHook((p: Props) => useCumulativeMoneyball(p), { initialProps: base(fake.api, await latest(fake)) });
+    await waitFor(() => expect(fake.calls).toContain('season:s3'), { timeout: 5000 });
+    hook.rerender(base(fake.api, null, { leagueId: 'other', tournamentId: 'x1', seasons: null }));
+    const sent = fake.calls.length;
+    release();
+    await new Promise((resolve) => setTimeout(resolve, 400));
+    expect(fake.calls.slice(sent).filter((call) => /:s[123]$/u.test(call) && call !== 'games:s3')).toEqual([]);
+    expect(await loadSeasonRecord('lg', 's3')).toBeNull();
+    expect(hook.result.current.result).toBeNull();
+  });
+});
+
 describe('通算の表示', () => {
   const connectedView = async () => {
     const fake = fakeApi();
@@ -182,13 +214,16 @@ describe('通算の表示', () => {
 
   it('シーズン名を短くする', () => {
     expect(seasonShortLabel('2026 ATDO DARTS LEAGUE 2nd')).toBe('2026 2nd');
+    expect(seasonShortLabel('東京ダーツ協会（TDA） 2026年度 中期リーグ戦')).toBe('2026 中期');
+    expect(seasonShortLabel('千葉リーグ（ハード部門）２０２６年度後期')).toBe('2026 後期');
+    expect(seasonShortLabel('TDO 2026/3rd')).toBe('2026 3rd');
     expect(seasonShortLabel('名前のないシーズン')).toBe('名前のないシーズン');
   });
 
   it('切替を出し、選んだ範囲を押された状態にする', async () => {
     const view = await connectedView();
     const picked: string[] = [];
-    render(<MoneyballStats view={view} scope="cumulative" onScope={(s) => picked.push(s)} />);
+    render(<MoneyballStats view={view} scope="cumulative" onScope={(s) => picked.push(s)} seasonCount={4} />);
     expect(screen.getByRole('button', { name: '通算（直近4季）' }).getAttribute('aria-pressed')).toBe('true');
     fireEvent.click(screen.getByRole('button', { name: '今シーズン' }));
     expect(picked).toEqual(['season']);

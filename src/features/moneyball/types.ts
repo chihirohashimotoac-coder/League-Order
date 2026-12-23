@@ -91,6 +91,8 @@ export interface CumulativeInfo {
   divisionAverages: { division: number; average: number; players: number }[];
   /** 勝負強さの基準 3DA: シーズン試合数の加重平均か、最新シーズンのみ。 */
   baseline: 'weighted' | 'latest';
+  /** 公式結果よりゲームの行が少ないカードの数 (古い保存にはない)。 */
+  cardGaps?: number;
 }
 
 export interface MoneyballLeagueResult {

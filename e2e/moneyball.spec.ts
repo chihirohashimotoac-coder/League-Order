@@ -3,7 +3,7 @@ import { expect, test, type Page } from '@playwright/test';
 import { c001Rows, gameRow, list, side, tournamentDoc, TDID } from '../src/features/matches/testFixtures';
 import { serveNight } from './liveNight';
 
-/** ATDO の観戦: タブは 4 つのまま、スタッツの最上部で「公式スタッツ｜Elo+」を切り替える。 */
+/** チーム戦リーグの観戦: タブは 4 つのまま、スタッツの最上部で「公式スタッツ｜Elo+」を切り替える。 */
 test.use({ serviceWorkers: 'block' });
 
 /** 2 つ目のディビジョンの試合: c001 と同じ中身で、ID・チーム・選手を別にする。 */
@@ -32,7 +32,7 @@ function taggedRows(): unknown[] {
   );
 }
 
-async function openElo(page: Page, extra: Record<string, unknown>, rows: unknown[], { all = true, scope = 'season' }: { all?: boolean; scope?: 'season' | 'cumulative' } = {}): Promise<void> {
+async function openElo(page: Page, extra: Record<string, unknown>, rows: unknown[], { all = true }: { all?: boolean } = {}): Promise<void> {
   await serveNight(page);
   // Elo+ はシーズン本体のリーグ ID が開いているリーグと同じときだけ出る (liveNight の合成シーズンは別の ID)。
   const json = (body: unknown) => ({ contentType: 'application/json', headers: { 'access-control-allow-origin': '*' }, body: JSON.stringify(body) });
@@ -45,8 +45,8 @@ async function openElo(page: Page, extra: Record<string, unknown>, rows: unknown
   await page.getByRole('group', { name: 'スタッツの種類' }).getByRole('button', { name: 'Elo+' }).click();
   await expect(page.getByTestId('moneyball-stats')).toBeVisible();
   await expect(page.getByTestId('stats-tab')).toHaveCount(0);
-  // 初期表示は通算 (直近 4 季)。1 シーズンの確認は今シーズンへ切り替える。
-  if (scope === 'season') await page.getByRole('group', { name: '集計の範囲' }).getByRole('button', { name: '今シーズン' }).click();
+  // 前のシーズンがないリーグ (1 季だけ) なので、通算への切替は出ない。
+  await expect(page.getByRole('group', { name: '集計の範囲' })).toHaveCount(0);
   if (all) await page.getByRole('checkbox', { name: /全選手を表示/u }).check();
 }
 
@@ -395,3 +395,127 @@ test('Elo算出定義: 解説と計算式を出し、閉じる・Escape・背景
   expect(columns[1].y).toBe(columns[0].y);
   expect(Math.max(...(await overflow()))).toBeLessThanOrEqual(0);
 });
+
+/** よく使われるリーグ以外 (検索・リンクで開いたリーグ) の `lgid`。 */
+const OTHER_LEAGUE = 'lg_Any0_0001';
+
+interface OtherSeason {
+  id: string;
+  title: string;
+  status: number;
+  rows: unknown[];
+  doc?: Record<string, unknown>;
+}
+
+/** 任意のリーグをリンクで開き、スタッツまで進む。戻り値は n01 に聞いたシーズンごとの記録。 */
+async function openLeague(page: Page, seasons: OtherSeason[]): Promise<string[]> {
+  const log: string[] = [];
+  await serveNight(page);
+  const json = (body: unknown) => ({ contentType: 'application/json', headers: { 'access-control-allow-origin': '*' }, body: JSON.stringify(body) });
+  const seasonOf = (url: string) => {
+    const id = new URL(url).searchParams.get('tdid');
+    const season = seasons.find((entry) => entry.id === id) ?? seasons[0];
+    log.push(`${new URL(url).pathname.split('/').pop()}:${season.id}`);
+    return season;
+  };
+  await page.route(/\/api\/v1\/league\/tournament\/list\?/u, (route) =>
+    route.fulfill(json({ result: 0, league: { lgid: OTHER_LEAGUE, title: 'Any League' }, list: seasons.map(({ id, title, status }, i) => ({ tdid: id, lgid: OTHER_LEAGUE, title, status, t_date: 0, createTime: 1_790_000_900 - i * 100 })) })),
+  );
+  await page.route(/\/api\/v1\/tournament\/get\?/u, (route) => {
+    const { id, title, status, doc } = seasonOf(route.request().url());
+    return route.fulfill(json(tournamentDoc({}, { tdid: id, lgid: OTHER_LEAGUE, title, status, ...doc })));
+  });
+  await page.route(/\/api\/v1\/match\/list\?.*_lg_/u, (route) => route.fulfill(json(list(seasonOf(route.request().url()).rows))));
+  await page.route(/\/api\/v1\/team\/player\/list\?/u, (route) => {
+    const { doc } = seasonOf(route.request().url());
+    const teams = (doc?.entry_list as { tpid: string }[] | undefined)?.map(({ tpid }) => tpid) ?? ['AAAA', 'BBBB', 'CCCC', 'DDDD'];
+    return route.fulfill(json({ result: 0, list: teams.map((tpid) => ({ tpid, oid: `r${tpid}`, oname: `R ${tpid}` })) }));
+  });
+  await page.route(/\/api\/v1\/tournament\/stats\?/u, (route) => {
+    const { doc } = seasonOf(route.request().url());
+    const teams = doc?.entry_list as { tpid: string }[] | undefined;
+    // 出場チームを差し替えたときは、個人成績もそのチームのものにする (既定は liveNight の値)。
+    return teams ? route.fulfill(json({ result: 0, stats: Object.fromEntries(teams.map(({ tpid }) => [`r${tpid}`, { tpid, score: 6600, darts: 330, leg: 24, winLeg: 12 }])) })) : route.fallback();
+  });
+  await page.goto(`/#/watch?l=${OTHER_LEAGUE}`);
+  await page.getByRole('tab', { name: 'スタッツ' }).click();
+  return log;
+}
+
+const rowsOf = (id: string, rows: unknown[] = c001Rows()): unknown[] => JSON.parse(JSON.stringify(rows).replaceAll(TDID, id));
+/** 終了したシーズンに残る、未終了のゲームと、片側のメンバーがいないゲーム (不戦・公式手入力)。 */
+const leftovers = [
+  gameRow('c002', 'CCCC', 'DDDD', 'sg01', [side('CCCC', [['c1', 'C1']], 0, 100, 6), side('DDDD', [['d1', 'D1']], 0, 100, 6)], { start: 1_800_000_500, finished: false }),
+  gameRow('c002', 'CCCC', 'DDDD', 'sg02', [side('CCCC', [['c1', 'C1']], 2, 1002, 60), side('DDDD', [], 0, 0, 0)], { start: 1_800_000_600 }),
+];
+
+test('任意のチーム戦リーグ (3 季・部門 1 つ): 実際の季数で通算し、軽微な欠けのある終了済みの季も保存して二度目は聞かない', async ({ page }) => {
+  await page.setViewportSize({ width: 360, height: 800 });
+  const log = await openLeague(page, [
+    { id: 't_o3', title: '2026 Any League 後期', status: 30, rows: rowsOf('t_o3') },
+    { id: 't_o2', title: '2026 Any League 中期', status: 40, rows: rowsOf('t_o2', [...c001Rows(), leftovers[0]]) },
+    { id: 't_o1', title: '2026 Any League 前期', status: 40, rows: rowsOf('t_o1', [...c001Rows(), ...leftovers]) },
+  ]);
+  const elo = page.getByRole('group', { name: 'スタッツの種類' }).getByRole('button', { name: 'Elo+' });
+  await elo.click();
+  const stats = page.getByTestId('moneyball-stats');
+  await expect(stats).toContainText('直近3シーズン通算（参考指標）', { timeout: 30_000 });
+  await expect(page.getByRole('group', { name: '集計の範囲' }).getByRole('button')).toHaveText(['通算（直近3季）', '今シーズン']);
+  // 部門が 1 つ: 昇降格の説明・部門の絞り込み・平均の行は出さない。
+  await expect(stats).not.toContainText('昇降格連動');
+  await expect(page.getByRole('combobox', { name: 'ディビジョン' })).toHaveCount(0);
+  await expect(page.getByTestId('moneyball-division-averages')).toHaveCount(0);
+  await expect(page.getByTestId('moneyball-row').first()).toBeInViewport();
+  await fitsAndPassesAxe(page);
+
+  for (const id of ['t_o2', 't_o1']) expect(log.filter((entry) => entry.endsWith(id)).length, id).toBeGreaterThan(0);
+  await page.waitForTimeout(500);
+  log.length = 0;
+  await page.reload();
+  await page.getByRole('tab', { name: 'スタッツ' }).click();
+  await elo.click();
+  await expect(stats).toContainText('直近3シーズン通算（参考指標）', { timeout: 30_000 });
+  await expect.poll(() => log.some((entry) => entry.endsWith('t_o3'))).toBe(true);
+  expect(log.filter((entry) => !entry.endsWith('t_o3'))).toEqual([]);
+});
+
+test('360×800: ディビジョンが 9 つ (TDO の形) でタグが折り返しても、1 位は固定ナビの上に収まる', async ({ page }) => {
+  await page.setViewportSize({ width: 360, height: 800 });
+  // 部門ごとに c001 と同じ中身の試合を置く。a1 は次の季に隣の部門でも出る (昇降格の橋渡し)。
+  const letters = ['AA (水)', 'AB (水)', 'AC (水)', 'AD (火)', 'AE (火)', 'AF (火)', 'BA (月)', 'BB (月)', 'BC (月)'];
+  const doc = {
+    lg_title: letters.map((name) => `Division ${name}`),
+    lg_table: letters.map((_, d) => [`A${d}`, `B${d}`]),
+    entry_list: letters.flatMap((_, d) => [`A${d}`, `B${d}`].map((tpid) => ({ tpid, name: tpid }))),
+  };
+  const rows = (id: string, shift: number) =>
+    letters.flatMap((_, d) => rowsOf(id, JSON.parse(JSON.stringify(c001Rows()).replaceAll('_lg_0_c001_', `_lg_${d}_c${d}01_`).replaceAll('AAAA', `A${d}`).replaceAll('BBBB', `B${d}`).replace(/"oid":"/gu, `"oid":"p${(d + shift) % letters.length}`).replace(/"mid":"/gu, `"mid":"m${d}`))));
+  await openLeague(page, [
+    { id: 't_n2', title: 'TDO 2026/2nd', status: 30, rows: rows('t_n2', 0), doc },
+    { id: 't_n1', title: 'TDO 2026/1st', status: 40, rows: rows('t_n1', 1), doc },
+  ]);
+  await page.getByRole('group', { name: 'スタッツの種類' }).getByRole('button', { name: 'Elo+' }).click();
+  await expect(page.getByTestId('moneyball-division-averages')).toContainText('BC (月)平均', { timeout: 30_000 });
+  // タグが 2 行になる 1 位 (実データの TDA・TDO と同じ高さ)。
+  await page.addStyleTag({ content: '.moneyball-list li:first-child { min-height: 66px; }' });
+  await page.evaluate(() => window.scrollTo(0, 0));
+  const row = (await page.getByTestId('moneyball-row').first().boundingBox())!;
+  const nav = (await page.locator('.tab-bar').boundingBox())!;
+  expect(row.y + row.height, `row bottom ${row.y + row.height}, nav top ${nav.y}`).toBeLessThanOrEqual(nav.y);
+});
+
+for (const [name, season] of [
+  ['個人戦のリーグ', { rows: [gameRow('c001', 'AAAA', 'BBBB', 'sg01', [side('AAAA', [], 2, 1002, 60), side('BBBB', [], 1, 900, 60)])], doc: { team_games: 0 } }],
+  ['開催前のチーム戦リーグ', { rows: [] }],
+] as const)
+  test(`${name}: 「公式スタッツ｜Elo+」の切替を出さず、エラーも出さない`, async ({ page }) => {
+    const errors: string[] = [];
+    page.on('pageerror', (error) => errors.push(error.message));
+    const log = await openLeague(page, [{ id: 't_p1', title: '2026 Any League', status: 30, rows: rowsOf('t_p1', [...season.rows]), ...('doc' in season ? { doc: season.doc } : {}) }]);
+    await expect(page.getByTestId('stats-tab')).toBeVisible();
+    await expect.poll(() => log.includes('list:t_p1')).toBe(true);
+    await expect(page.getByRole('group', { name: 'スタッツの種類' })).toHaveCount(0);
+    await expect(page.getByTestId('moneyball-stats')).toHaveCount(0);
+    await expect(page.locator('.notice.danger')).toHaveCount(0);
+    expect(errors).toEqual([]);
+  });

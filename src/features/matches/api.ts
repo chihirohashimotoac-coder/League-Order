@@ -40,7 +40,8 @@ import { LEAGUE_LIST_PARAMS, LIGHT_LEAGUE_LIST_PARAMS, ONLINE_LIST_PARAMS, TOURN
  * polling one game every 1.5 s is 40 per minute.
  */
 
-export const MATCHES_DEFAULT_MAX_REQUESTS = 120;
+/** 大きいリーグ (TDO: 1 シーズン 25 ページ) の Elo+ 通算 4 シーズンを、1 回で読み切れる数。 */
+export const MATCHES_DEFAULT_MAX_REQUESTS = 200;
 export const MATCHES_TIMEOUT_MS = 12_000;
 /** `match/list` の 1 ページの行数と、大会・チームの一覧で読む最大ページ数。 */
 export const MATCH_ROWS_PAGE = 100;
@@ -273,16 +274,31 @@ export class MatchesApi {
    * 読んで終端を確かめる (その先があれば `truncated`)。読み込みの失敗 (通信回数の上限・タイムアウト・
    * 中断など) は、1 ページ目なら例外、2 ページ目以降 (終端の確認を含む) なら読めた分を `truncated` と
    * `failedAfter` (理由) 付きで返す: 個々の試合は見せ、全試合としては扱わない。
+   *
+   * ページの境目が同じ開始時刻のときは、n01 が同時刻の並びを決めていないので、その時刻の試合だけを
+   * 1 回で読み直してそろえる。確かめられなければ `unsure`。`signal` は次のページから先を止める
+   * (送信済みの 1 件は、使い回す応答なので中断しない)。
    */
-  async seasonGames(tournamentId: string, options: { live?: boolean } = {}): Promise<GameList & { failedAfter?: string }> {
-    const params = (skip: number, count: number): Record<string, string> => {
+  async seasonGames(tournamentId: string, options: { live?: boolean; signal?: AbortSignal } = {}): Promise<GameList & { failedAfter?: string }> {
+    const params = (skip: number, count: number, at?: number): Record<string, string> => {
       const out: Record<string, string> = { tdid: tournamentId, tmid__regex: '_lg_', sort: 'startTime', order: 'asc', count: String(count), fields: GAME_FIELDS };
       if (options.live) out.live = '1';
       if (skip > 0) out.skip = String(skip);
+      if (at !== undefined) out.startTime__gte = out.startTime__lte = String(at);
       return out;
     };
-    const readPage = (skip: number, count: number): Promise<RowsPage> =>
-      this.read('match/list', options.live ? this.fresh('match/list', params(skip, count)) : this.memoised('match/list', params(skip, count)), parseGameRows);
+    const readPage = async (skip: number, count: number, at?: number): Promise<RowsPage> => {
+      if (options.signal?.aborted) throw new N01Error('aborted', N01_ERROR_MESSAGES.aborted, 'match/list');
+      const query = params(skip, count, at);
+      return this.read('match/list', options.live ? this.fresh('match/list', query) : this.memoised('match/list', query), parseGameRows);
+    };
+    /** 開始時刻が `at` の試合すべて。`known` (その時刻と分かっている試合) を含む 1 ページに収まらなければ `null`。 */
+    const sameStart = async (at: number, known: readonly GameRow[]): Promise<GameRow[] | null> => {
+      const tie = await readPage(0, MATCH_ROWS_PAGE, at).catch(() => null);
+      if (!tie || tie.rows >= MATCH_ROWS_PAGE || tie.unreadable > 0) return null;
+      const mids = new Set(tie.games.map((game) => game.mid));
+      return known.every((game) => mids.has(game.mid)) ? tie.games : null;
+    };
     const games: GameRow[] = [];
     let unreadable = 0;
     let unsure = false;
@@ -300,13 +316,18 @@ export class MatchesApi {
       }
       // 後のページは後で読むので、最初のページの時刻が一覧のいちばん古い時刻。
       if (page === 0) readAt = this.memoAt.get(this.key('match/list', params(0, MATCH_ROWS_PAGE)));
-      if (page > 0 && tiedAtBoundary(previous, result.games)) unsure = true;
+      // 前のページの試合がまた来たときも、ページ間で並びが入れ替わり、別の試合が抜けた可能性がある。
+      const repeated = result.games.filter((game) => seen.has(game.mid));
+      let rows = result.games;
+      if (repeated.length > 0 || (page > 0 && tiedAtBoundary(previous, result.games))) {
+        const at = previous[previous.length - 1]?.startTime ?? null;
+        const tie = at !== null && repeated.every((game) => game.startTime === at) ? await sameStart(at, [...previous, ...result.games].filter((game) => game.startTime === at)) : null;
+        if (tie) rows = [...tie, ...result.games];
+        else unsure = true;
+      }
       previous = result.games;
-      for (const game of result.games) {
-        // 古い順の一覧で前のページの試合がまた来た: ページ間で並びが入れ替わり、別の試合が抜けた可能性がある。
-        // 二重には数えず、全試合とは言わない (unsure)。
-        if (seen.has(game.mid)) unsure = true;
-        else games.push(game);
+      for (const game of rows) {
+        if (!seen.has(game.mid)) games.push(game);
         seen.add(game.mid);
       }
       unreadable += result.unreadable;
