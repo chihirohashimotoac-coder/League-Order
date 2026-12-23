@@ -5,8 +5,9 @@ import { N01Error } from '../../../integrations/n01/client';
 import type { N01TournamentSummary } from '../../../integrations/n01/types';
 import { parseGameRows, parseSeasonDocument } from '../../matches/parse';
 import type { LoaderApi, LoaderStore } from '../cumulativeLoader';
+import { CUMULATIVE_RESULT_VERSION } from '../cumulative';
 import { PAST_SEASON_WAIT_MS, loadPastSeasons } from '../cumulativeLoader';
-import { loadSeasonRecord, saveSeasonRecord } from '../cache';
+import { loadCumulative, loadSeasonRecord, saveCumulative, saveSeasonRecord } from '../cache';
 import { c001Rows, list, tournamentDoc, TDID } from '../../matches/testFixtures';
 
 const summary = (id: string, status: number): N01TournamentSummary => ({ tournamentId: id, title: id, status, startedAt: null, createdAt: 1, listIndex: 0 }) as N01TournamentSummary;
@@ -33,7 +34,7 @@ function fakeApi(spec: Record<string, { status?: number; league?: boolean; trunc
         return { ...parseSeasonDocument(tournamentDoc({}, league ? {} : { lg_title: [], lg_table: [] }), id), tournamentId: id, title: `T ${id}`, status: spec[id]?.status ?? 40 };
       }),
     seasonGames: (id) => step('games', id, () => ({ ...parseGameRows(list(JSON.parse(JSON.stringify(c001Rows()).replaceAll(TDID, id)))), truncated: spec[id]?.truncated ?? false, unsure: false })),
-    playerStats: (id) => step('stats', id, () => [] as never[]),
+    playerStats: (id) => step('stats', id, () => [{ oid: 'a1', opid: null, name: 'A1', teamId: 'AAAA', divisionIndex: 0, line: { darts: 60, score: 1000, n01: { manualAvg: 0, manualAvgCount: 0 } } }] as never),
   };
   return { api, calls, overlap: () => overlap };
 }
@@ -44,14 +45,39 @@ const memoryStore = (): LoaderStore & { saved: string[] } => {
   return { saved, load: async (id) => records.get(id) ?? null, save: async (r) => void (saved.push(r.tournamentId), records.set(r.tournamentId, r)) };
 };
 
-const run = (api: LoaderApi, store: LoaderStore, ids: string[], waits: number[] = [], want = 3, status = 40) =>
+const load = (api: LoaderApi, store: LoaderStore, ids: string[], waits: number[] = [], want = 3, status = 40) =>
   loadPastSeasons({ leagueId: 'lg', candidates: ids.map((id) => summary(id, status)), want, api, store, wait: async (ms) => void waits.push(ms), now: () => 1000, onProgress: () => {}, cancelled: () => false });
+const run = async (...args: Parameters<typeof load>) => (await load(...args))?.seasons ?? null;
 
 beforeEach(() => {
   globalThis.indexedDB = new IDBFactory();
 });
 
 describe('過去シーズンの読み込み', () => {
+  it('探索の上限まで調べても必要な数がそろわなければ capped (短い通算を完全な結果にしない)', async () => {
+    const ids = Array.from({ length: 14 }, (_, i) => `n${i}`);
+    const spec = Object.fromEntries(ids.map((id) => [id, { league: false }]));
+    const loaded = await load(fakeApi(spec).api, memoryStore(), ids, [], 3);
+    expect(loaded).toEqual({ seasons: [], capped: true });
+    const few = await load(fakeApi().api, memoryStore(), ['s2'], [], 3);
+    expect(few?.capped).toBe(false);
+  });
+
+  it('3DA が空・終了ゲームの開始時刻が欠けた応答は final にしない', async () => {
+    const empty = fakeApi();
+    empty.api.playerStats = async () => [];
+    const a = await run(empty.api, memoryStore(), ['s2'], [], 1);
+    expect(a?.[0].record).toMatchObject({ complete: false, final: false });
+    const damaged = fakeApi();
+    const seasonGames = damaged.api.seasonGames;
+    damaged.api.seasonGames = async (id) => {
+      const list = await seasonGames(id);
+      return { ...list, games: list.games.map((g) => ({ ...g, startTime: null })) };
+    };
+    const b = await run(damaged.api, memoryStore(), ['s2'], [], 1);
+    expect(b?.[0].record).toMatchObject({ complete: false, final: false });
+  });
+
   it('終了して欠けなく読めたシーズンは保存し、二度目からは n01 を呼ばない', async () => {
     const store = memoryStore();
     const first = fakeApi();
@@ -128,5 +154,23 @@ describe('過去シーズンの読み込み', () => {
     const result = await loadPastSeasons({ leagueId: 'lg', candidates: [summary('s1', 40)], want: 1, api: fakeApi().api, store, wait: async () => {}, now: () => 1, onProgress: () => {}, cancelled: () => true });
     expect(result).toBeNull();
     expect(store.saved).toEqual([]);
+  });
+});
+
+describe('保存の上書き', () => {
+  it('欠けのない保存済みのシーズンを、欠けた取得 (429 の途中など) で置き換えない', async () => {
+    const store = { load: (id: string) => loadSeasonRecord('lg', id), save: saveSeasonRecord };
+    await run(fakeApi({ s2: { status: 30 } }).api, store, ['s2'], [], 1, 30);
+    const kept = (await loadSeasonRecord('lg', 's2'))!;
+    expect(kept).toMatchObject({ complete: true, final: false });
+    await saveSeasonRecord({ ...kept, complete: false, savedAt: kept.savedAt + 1, matches: kept.matches.slice(0, 1) });
+    expect((await loadSeasonRecord('lg', 's2'))?.matches).toHaveLength(kept.matches.length);
+  });
+
+  it('通算の保存は、より新しい保存を古い結果で置き換えない', async () => {
+    const result = { algoVersion: CUMULATIVE_RESULT_VERSION, players: [], matchCount: 0, skipped: {} };
+    await saveCumulative({ leagueId: 'lg', tournamentId: 's2', seasonIds: ['s2'], savedAt: 200, result });
+    await saveCumulative({ leagueId: 'lg', tournamentId: 's2', seasonIds: ['old'], savedAt: 100, result });
+    expect((await loadCumulative('lg', 's2'))?.seasonIds).toEqual(['s2']);
   });
 });

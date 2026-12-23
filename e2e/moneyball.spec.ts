@@ -51,13 +51,15 @@ async function openElo(page: Page, extra: Record<string, unknown>, rows: unknown
 }
 
 async function fitsAndPassesAxe(page: Page): Promise<void> {
-  const controls = page.getByRole('tab').or(page.getByRole('group', { name: 'スタッツの種類' }).getByRole('button'));
+  const controls = page.getByRole('tab').or(page.getByRole('group', { name: 'スタッツの種類' }).getByRole('button')).or(page.getByRole('group', { name: '集計の範囲' }).getByRole('button'));
   for (const width of [360, 320]) {
     await page.setViewportSize({ width, height: 780 });
     const cut = await controls.evaluateAll((els) => els.filter((el) => el.scrollWidth > el.clientWidth).map((el) => el.textContent));
     expect(cut, `${width}px`).toEqual([]);
     expect(await page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth), `${width}px`).toBeLessThanOrEqual(0);
   }
+  // axe は指定の 360×800 で確かめる (上の幅の確認は 320px で終わる)。
+  await page.setViewportSize({ width: 360, height: 800 });
   const { violations } = await new AxeBuilder({ page }).withTags(['wcag2a', 'wcag2aa', 'wcag21a', 'wcag21aa']).analyze();
   expect(violations).toEqual([]);
 }

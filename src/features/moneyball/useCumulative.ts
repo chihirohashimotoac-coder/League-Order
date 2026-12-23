@@ -21,6 +21,8 @@ interface Live {
   withoutStats: string | null;
   /** 全シーズンで試合一覧と 3DA がそろっている。 */
   complete: boolean;
+  /** 探索の上限まで調べても、4 シーズンそろわなかった。 */
+  short: boolean;
 }
 
 const sleep = (ms: number): Promise<void> => new Promise((resolve) => setTimeout(resolve, ms));
@@ -94,13 +96,13 @@ export function useCumulativeMoneyball({
         cancelled: () => !alive,
       });
       if (!past || !alive) return;
-      const records = [...past.map((p) => p.record).reverse(), latest.record];
-      const complete = latest.complete && past.every((p) => p.complete);
+      const records = [...past.seasons.map((p) => p.record).reverse(), latest.record];
+      const complete = latest.complete && !past.capped && past.seasons.every((p) => p.complete);
       const result = computeCumulative(records);
-      setLive({ key, result, withoutStats: rows === null ? '3DA を取得できませんでした' : null, complete });
+      setLive({ key, result, withoutStats: rows === null ? '3DA を取得できませんでした' : null, complete, short: past.capped });
       await saveSeasonRecord(latest.record);
       if (complete && alive) {
-        await saveCumulative({ leagueId, tournamentId, seasonIds: records.map((r) => r.tournamentId), savedAt: Math.min(savedAt, ...past.filter((p) => !p.record.final).map((p) => p.record.savedAt)), result });
+        await saveCumulative({ leagueId, tournamentId, seasonIds: records.map((r) => r.tournamentId), savedAt: Math.min(savedAt, ...past.seasons.filter((p) => !p.record.final).map((p) => p.record.savedAt)), result });
         setSaves((n) => n + 1);
       }
     };
@@ -113,15 +115,17 @@ export function useCumulativeMoneyball({
   const snapshot = cached.key === key ? cached.snapshot : null;
   const current = live?.key === key ? live : null;
   const failed = error?.key === key ? error.message : null;
-  const problem = failure ?? (season && !season.pending ? gap : null) ?? failed ?? current?.withoutStats ?? null;
-  const retry = failed ? () => setAttempt((n) => n + 1) : undefined;
+  // 取得の途中で止まった (429 など) ときも、保存済みの欠けのない結果があればそちらを優先する。
+  const partial = current && !current.complete ? (current.withoutStats ? `3DA を取得できないため、勝負強さは表示できません (${current.withoutStats})。` : current.short ? '直近4シーズン分を探し切れませんでした。' : PARTIAL) : null;
+  const problem = failure ?? (season && !season.pending ? gap : null) ?? failed ?? partial;
+  const retry = failed || partial ? () => setAttempt((n) => n + 1) : undefined;
 
-  if (current && !(current.withoutStats && snapshot)) {
+  if (current && !(partial && snapshot)) {
     const notices = [
       current.withoutStats ? `3DA を取得できないため、勝負強さは表示できません (${current.withoutStats})。` : null,
-      !current.complete ? `${PARTIAL}欠けのない保存済みの結果は上書きしません。` : null,
+      !current.complete ? `${current.short ? '直近4シーズン分を探し切れませんでした。' : PARTIAL}欠けのない保存済みの結果は上書きしません。` : null,
     ].filter(Boolean);
-    return { ...viewOf(current.result), isStale: false, savedAt: null, title: null, loading: false, notice: notices.join(' ') || null };
+    return { ...viewOf(current.result), isStale: false, savedAt: null, title: null, loading: false, notice: notices.join(' ') || null, retry };
   }
   const loaded = progress?.key === key ? progress.loaded : null;
   return {

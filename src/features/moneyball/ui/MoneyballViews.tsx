@@ -181,7 +181,7 @@ export function MoneyballStats({
           </label>
           <p className="tiny muted">
             {sort === 'giant' ? `対戦前の平均Eloが${UPSET_ELO_DIFF_THRESHOLD}以上高い相手への勝利を、人数の重みと期待勝率で加点します。` : null}
-            {sort === 'clutch' ? 'Elo の順位と 3DA の順位の差 (同じディビジョン内の百分位)。プラスは 3DA の割に勝っている選手です。接戦は、最後の 1 Leg で決まった試合です。' : null}
+            {sort === 'clutch' ? `Elo の順位と 3DA の順位の差 (${scope === 'cumulative' && info?.connected ? 'リーグ全体' : '同じディビジョン内'}の百分位)。プラスは 3DA の割に勝っている選手です。接戦は、最後の 1 Leg で決まった試合です。` : null}
             {sort === 'sos' ? '対戦相手の対戦前 Elo の平均 (人数の重み付き)。' : null}
             {sort === 'elo' ? (scope === 'cumulative' ? '初期値 1500。シーズンの切れ目で差を 75% に縮めて引き継ぎます。' : '初期値 1500。シーズンごとにリセットします。') : null}
           </p>

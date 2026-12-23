@@ -17,7 +17,7 @@ const summary = (id: string, status: number): N01TournamentSummary => ({ tournam
 const LIST = [summary('s4', 40), summary('s3', 40), summary('s2', 40), summary('s1', 40)];
 
 /** 偽の n01: `calls` は読み取りの記録、`failing` に入れたシーズンは HTTP 429。 */
-function fakeApi(over: { failing?: Set<string>; status?: Record<string, number>; hold?: Promise<void> } = {}) {
+function fakeApi(over: { failing?: Set<string>; statsFailing?: Set<string>; status?: Record<string, number>; hold?: Promise<void> } = {}) {
   const calls: string[] = [];
   const doc = (id: string) => ({ ...parseSeasonDocument(tournamentDoc({}, { lgid: 'lg' }), id), tournamentId: id, title: `2026 ATDO DARTS LEAGUE ${id}`, status: over.status?.[id] ?? 40 });
   const rows = (id: string) => parseGameRows(list(JSON.parse(JSON.stringify(c001Rows()).replaceAll(TDID, id))));
@@ -29,7 +29,7 @@ function fakeApi(over: { failing?: Set<string>; status?: Record<string, number>;
   const api = {
     season: async (id: string) => (await gate('season', id), doc(id)),
     seasonGames: async (id: string) => (await gate('games', id), { ...rows(id), truncated: false, unsure: false }),
-    playerStats: async (id: string) => (await gate('stats', id), [{ oid: 'a1', opid: null, name: 'A1', teamId: 'AAAA', divisionIndex: 0, line: { darts: 60, score: 1000, n01: { manualAvg: 0, manualAvgCount: 0 } } }] as never),
+    playerStats: async (id: string) => (over.statsFailing?.has(id) ? Promise.reject(new N01Error('http', 'too many requests', 'stats', 429)) : (await gate('stats', id), [{ oid: 'a1', opid: null, name: 'A1', teamId: 'AAAA', divisionIndex: 0, line: { darts: 60, score: 1000, n01: { manualAvg: 0, manualAvgCount: 0 } } }] as never)),
     documentsReadAt: () => 100,
   } as unknown as MatchesApi;
   return { api, calls, doc, rows };
@@ -113,6 +113,19 @@ describe('useCumulativeMoneyball', () => {
     expect(hook.result.current.notice).toBeTruthy();
     render(<MoneyballStats view={hook.result.current} scope="cumulative" />);
     expect(screen.getAllByRole('button', { name: '再試行' })).toHaveLength(1);
+  });
+
+  it('過去シーズンの 3DA だけ 429: 欠けた集計より保存した通算を優先し、再試行を出す', async () => {
+    const status = { s3: 30 };
+    const fake = fakeApi({ status });
+    renderHook((p: Props) => useCumulativeMoneyball(p), { initialProps: base(fake.api, await latest(fake)) });
+    await waitFor(async () => expect(await loadCumulative('lg', 's4')).not.toBeNull(), { timeout: 5000 });
+    cleanup();
+    const limited = fakeApi({ status, statsFailing: new Set(['s3']) });
+    const hook = renderHook((p: Props) => useCumulativeMoneyball(p), { initialProps: base(limited.api, await latest(fake)) });
+    await waitFor(() => expect(hook.result.current.retry).toBeTypeOf('function'), { timeout: 5000 });
+    expect(hook.result.current.isStale).toBe(true);
+    expect(hook.result.current.notice).toBeTruthy();
   });
 
   it('計算式の版が変わっていたら、保存したシーズンの入力から端末内で作り直す (n01 に聞かない)', async () => {

@@ -45,6 +45,7 @@ export function computeCumulative(seasons: readonly CumulativeSeasonInput[], bas
   const states = new Map<string, State>();
   const breaks = new Map<string, number[]>();
   const last = new Map<string, number>();
+  const lastDivision = new Map<string, number | null>();
   const perDivision = new Map<string, Map<number, number>>();
   const perSeason = new Map<string, number[]>();
   let matchCount = 0;
@@ -57,7 +58,13 @@ export function computeCumulative(seasons: readonly CumulativeSeasonInput[], bas
         breaks.set(state.key, [...(breaks.get(state.key) ?? []), state.history.length - 1]);
       }
     }
-    const mapped = season.matches.map((match) => ({
+    // シーズンをまたぐ同一人物は `oid` だけで決める。`oid` のない参加者は名前で別シーズンの別人と混ざるので、そのゲームは使わない。
+    const identified = season.matches.filter((match) => {
+      const known = [...match.teamA.players, ...match.teamB.players].every((p) => !!p.playerId?.trim());
+      if (!known) skipped.unidentified_player = (skipped.unidentified_player ?? 0) + 1;
+      return known;
+    });
+    const mapped = identified.map((match) => ({
       ...match,
       division: match.division === null || season.divisions[match.division] === undefined ? null : divisionOf(season.divisions[match.division]),
     }));
@@ -68,6 +75,7 @@ export function computeCumulative(seasons: readonly CumulativeSeasonInput[], bas
       for (const player of [...match.teamA.players, ...match.teamB.players]) {
         const key = normalizePlayerKey(player)!;
         last.set(key, index);
+        lastDivision.set(key, match.division);
         const counts = perSeason.get(key) ?? seasons.map(() => 0);
         counts[index] += 1;
         perSeason.set(key, counts);
@@ -118,7 +126,7 @@ export function computeCumulative(seasons: readonly CumulativeSeasonInput[], bas
     const lastIndex = last.get(player.key)!;
     const name = seasons[lastIndex].teams.find(([id]) => id === player.teamId)?.[1];
     // チームは名前で絞る (シーズンごとに ID が変わる)。`lastTeamId` はそのシーズンの ID。
-    return { ...player, teamId: name ?? player.teamId, lastTeamId: player.teamId, seasonBreaks: breaks.get(player.key) ?? [], lastSeasonId: seasons[lastIndex].tournamentId, lastSeasonTitle: seasons[lastIndex].title };
+    return { ...player, division: lastDivision.get(player.key) ?? null, teamId: name ?? player.teamId, lastTeamId: player.teamId, seasonBreaks: breaks.get(player.key) ?? [], lastSeasonId: seasons[lastIndex].tournamentId, lastSeasonTitle: seasons[lastIndex].title };
   });
 
   const sums = new Map<number, { total: number; players: number }>();

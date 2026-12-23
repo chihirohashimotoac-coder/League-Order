@@ -20,6 +20,22 @@ const stat = (id: string, value: number): PlayerBaseStats => ({ playerId: id, na
 const total = (r: ReturnType<typeof computeCumulative>): number => r.players.reduce((sum, p) => sum + p.elo, 0);
 const find = (r: ReturnType<typeof computeCumulative>, id: string) => r.players.find((p) => p.playerId === id)!;
 
+describe('選手の同一性と最終所属', () => {
+  it('oid のない参加者がいるゲームは通算に使わない (別シーズンの同名の別人を混ぜない)', () => {
+    const anonymous = (n: number, division: number): MoneyballMatchInput[] => games('', 'b', n, division).map((m) => ({ ...m, teamA: { ...m.teamA, players: [{ playerId: null, name: '同名 太郎' }] } }));
+    const result = computeCumulative([season('s1', anonymous(3, 0)), season('s2', anonymous(3, 1))]);
+    expect(result.players.some((p) => p.name === '同名 太郎')).toBe(false);
+    expect(result.skipped.unidentified_player).toBe(6);
+    expect(result.cumulative?.bridgePlayers).toBe(0);
+  });
+
+  it('最後に出たゲームの部門が分からないときは、以前の部門を残さず不明にする', () => {
+    const result = computeCumulative([season('s1', games('a', 'b', 1, 0)), season('s2', games('a', 'b', 1, 0).map((m) => ({ ...m, division: null })))]);
+    expect(find(result, 'a').division).toBeNull();
+    expect(find(result, 'a').lastSeasonId).toBe('s2');
+  });
+});
+
 describe('ソフトリセット', () => {
   it('1500 との差を 75 % にする', () => {
     expect(softReset(1516)).toBe(1512);

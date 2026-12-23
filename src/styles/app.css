@@ -5277,7 +5277,7 @@ input[type='range'] {
   display: flex;
   align-items: baseline;
   gap: 8px;
-  margin: 0;
+  margin: 0 0 4px;
   padding: 0 8px;
   font-size: 12.5px;
   font-weight: 800;
@@ -6745,7 +6745,7 @@ select:not([multiple]) {
 }
 
 .intel-block h4 {
-  margin: 0;
+  margin: 0 0 4px;
   font-size: 0.95em;
 }
 
@@ -6901,7 +6901,7 @@ select:not([multiple]) {
 }
 
 .league-hit-group > .browse-entries-title {
-  margin: 0;
+  margin: 0 0 4px;
 }
 
 .welcome-divider {
@@ -9198,7 +9198,7 @@ ul.plain {
   justify-content: space-between;
   align-items: center;
   gap: 8px;
-  margin: 0;
+  margin: 0 0 4px;
 }
 .list-divider {
   margin: 8px 0 0;

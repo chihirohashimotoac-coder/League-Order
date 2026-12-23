@@ -3,6 +3,7 @@ import type { MatchesApi } from '../matches/api';
 import { N01_STATUS } from '../../integrations/n01/types';
 import type { N01TournamentSummary } from '../../integrations/n01/types';
 import { toBaseStats, toMatchInputs } from './adapter';
+import { validateMatch } from './normalize';
 import { SEASON_RECORD_VERSION, seasonKey } from './cache';
 import type { SeasonRecord } from './cache';
 import { incomplete } from './completeness';
@@ -11,12 +12,18 @@ import type { SeasonGames } from './completeness';
 /** 取得していない過去シーズンを読む間隔: n01 へ一度に何シーズンも送らない (HTTP 429 を避ける)。 */
 export const PAST_SEASON_WAIT_MS = 300;
 /** 通算に入れるシーズンを探すときに調べる、過去シーズンの最大数 (年間王者決定戦など、通算に入れないものがあるため)。 */
-export const PAST_SEASON_SCAN = 6;
+export const PAST_SEASON_SCAN = 12;
 
 export type LoaderApi = Pick<MatchesApi, 'season' | 'seasonGames' | 'playerStats'>;
 export interface LoaderStore {
   load: (tournamentId: string) => Promise<SeasonRecord | null>;
   save: (record: SeasonRecord) => Promise<void>;
+}
+
+export interface PastSeasons {
+  seasons: LoadedSeason[];
+  /** 探索の上限まで調べても、必要な数のリーグ戦が見つからなかった (短い通算になる)。 */
+  capped: boolean;
 }
 
 export interface LoadedSeason {
@@ -33,7 +40,9 @@ export function buildRecord(leagueId: string, input: SeasonGames & { listComplet
   const { season } = input;
   const matches = toMatchInputs(season, input.games);
   const league = season.divisions.length > 0;
-  const complete = !league || (input.listComplete && !incomplete(input) && rows !== null && matches.length > 0);
+  // 終了したゲームに開始時刻・参加者の欠けがある、または 3DA が空のときは、欠けた応答かもしれないので確定 (final) にしない。
+  const damaged = matches.some((match) => match.finished && ['invalid_time', 'unidentified_player'].includes(validateMatch(match) ?? ''));
+  const complete = !league || (input.listComplete && !incomplete(input) && rows !== null && rows.length > 0 && matches.length > 0 && !damaged);
   return {
     complete,
     record: {
@@ -42,6 +51,7 @@ export function buildRecord(leagueId: string, input: SeasonGames & { listComplet
       tournamentId: season.tournamentId,
       title: season.title,
       league,
+      complete,
       final: season.status === N01_STATUS.FINISHED && complete,
       savedAt,
       version: SEASON_RECORD_VERSION,
@@ -68,10 +78,11 @@ export async function loadPastSeasons(o: {
   now: () => number;
   onProgress: (loaded: number) => void;
   cancelled: () => boolean;
-}): Promise<LoadedSeason[] | null> {
+}): Promise<PastSeasons | null> {
   const found: LoadedSeason[] = [];
   let fetched = false;
-  for (const candidate of o.candidates.slice(0, PAST_SEASON_SCAN)) {
+  const scanned = o.candidates.slice(0, PAST_SEASON_SCAN);
+  for (const candidate of scanned) {
     if (found.length >= o.want) break;
     const held = await o.store.load(candidate.tournamentId);
     if (o.cancelled()) return null;
@@ -96,5 +107,5 @@ export async function loadPastSeasons(o: {
     if (loaded.record.league) found.push(loaded);
     o.onProgress(found.length);
   }
-  return found;
+  return { seasons: found, capped: found.length < o.want && o.candidates.length > scanned.length };
 }

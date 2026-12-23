@@ -32,4 +32,3 @@ export function checkCards({ season, games }: SeasonGames): { gap: boolean; sett
 }
 
 export const incomplete = (season: SeasonGames): boolean => !!season.unsureGames || season.unreadableGames > 0 || checkCards(season).gap;
-

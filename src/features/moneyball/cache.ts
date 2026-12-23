@@ -138,6 +138,8 @@ export interface SeasonRecord extends CumulativeSeasonInput {
   leagueId: string;
   /** リーグ戦 (ディビジョンのある大会) か。年間王者決定戦などは通算に入れない。 */
   league: boolean;
+  /** 試合一覧と 3DA を欠けなく読めた (まだ終了していなくてもよい)。欠けた読み込みで、欠けのない保存を置き換えない。 */
+  complete: boolean;
   /** 終了したシーズンを、欠けなく読めた: 以後は n01 へ取りに行かない (永続)。 */
   final: boolean;
   savedAt: number;
@@ -156,7 +158,7 @@ export async function loadSeasonRecord(leagueId: string, tournamentId: string): 
   return found && (found as SeasonRecord).version === SEASON_RECORD_VERSION ? (found as SeasonRecord) : null;
 }
 
-/** `final` の保存は上書きしない。ほかは、新しい取得で置き換える (別のタブのほうが新しければ見送る)。 */
+/** `final` の保存は上書きしない。欠けのない保存を欠けた取得で置き換えない。ほかは、新しい取得で置き換える (別のタブのほうが新しければ見送る)。 */
 export async function saveSeasonRecord(record: SeasonRecord): Promise<void> {
   await withDb(
     (db) =>
@@ -166,7 +168,7 @@ export async function saveSeasonRecord(record: SeasonRecord): Promise<void> {
         const held = store.get(record.key);
         held.onsuccess = () => {
           const kept = held.result as SeasonRecord | undefined;
-          if (!kept || kept.version !== SEASON_RECORD_VERSION || (!kept.final && kept.savedAt <= record.savedAt)) store.put(record);
+          if (!kept || kept.version !== SEASON_RECORD_VERSION || (!kept.final && kept.savedAt <= record.savedAt && (record.complete || !kept.complete))) store.put(record);
         };
         tx.oncomplete = () => resolve();
         tx.onabort = () => reject(tx.error);
@@ -186,8 +188,23 @@ export interface CumulativeSnapshot {
   result: MoneyballLeagueResult;
 }
 
+/** 別のタブが保存した、より新しい結果は上書きしない。 */
 export async function saveCumulative(snapshot: Omit<CumulativeSnapshot, 'key'>): Promise<void> {
-  await withDb((db) => done(db.transaction(CUMULATIVES, 'readwrite').objectStore(CUMULATIVES).put({ ...snapshot, key: seasonKey(snapshot.leagueId, snapshot.tournamentId) })));
+  const key = seasonKey(snapshot.leagueId, snapshot.tournamentId);
+  await withDb(
+    (db) =>
+      new Promise<void>((resolve, reject) => {
+        const tx = db.transaction(CUMULATIVES, 'readwrite');
+        const store = tx.objectStore(CUMULATIVES);
+        const held = store.get(key);
+        held.onsuccess = () => {
+          const kept = held.result as CumulativeSnapshot | undefined;
+          if (!kept || kept.savedAt <= snapshot.savedAt) store.put({ ...snapshot, key });
+        };
+        tx.oncomplete = () => resolve();
+        tx.onabort = () => reject(tx.error);
+      }),
+  );
 }
 
 /**
@@ -204,7 +221,7 @@ export function loadCumulative(leagueId: string, tournamentId: string | null): P
     if (!found) return null;
     if (found.result.algoVersion === CUMULATIVE_RESULT_VERSION) return found;
     const records = (await Promise.all(found.seasonIds.map((id) => done(tx.objectStore(SEASONS).get(seasonKey(leagueId, id)))))) as (SeasonRecord | undefined)[];
-    if (records.some((r) => !r || r.version !== SEASON_RECORD_VERSION || !r.league)) return null;
+    if (records.some((r) => !r || r.version !== SEASON_RECORD_VERSION || !r.league || !r.complete)) return null;
     return { ...found, result: computeCumulative(records as SeasonRecord[]) };
   });
 }
