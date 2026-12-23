@@ -239,6 +239,7 @@ describe('欠けた応答を確定にしない', () => {
     // 人数の不一致は集計から除くだけ (`complete`)。どちらも確定はしない。
     ['片側の人数が欠けた', (side: { members: unknown[] }) => ({ ...side, members: side.members.slice(1) }), true],
     ['勝ちレッグ数が欠けた', (side: { members: unknown[] }) => ({ ...side, legsWon: null }), false],
+    ['片側の人数と勝ちレッグ数が欠けた', (side: { members: unknown[] }) => ({ ...side, members: side.members.slice(1), legsWon: null }), false],
   ])('%s終了ゲームがあれば final にしない', async (_name, damage, complete) => {
     const fake = fakeApi();
     const seasonGames = fake.api.seasonGames;

@@ -243,10 +243,14 @@ test('360×800: 通算でも 1 位がスクロールなしで画面内にあり�
       return box.bottom <= window.innerHeight && row.contains(document.elementFromPoint(box.left + box.width / 2, box.bottom - 2));
     }),
   ).toBe(true);
-  // 実機は字幅が広く、1 位の内訳が 2 行に折り返す: 固定ナビの上に 1 行分 (20px) の余裕を残す。
+  // 実機は字幅が広く、1 位の内訳が 2 行に折り返す: 内訳の幅を狭めて 2 行にしても、固定ナビの上に収まる。
+  const wrap = await page.addStyleTag({ content: '.moneyball-sub { max-width: 180px; }' });
+  const item = (await first.locator('.moneyball-sub > span').first().boundingBox())!;
+  expect((await first.locator('.moneyball-sub').boundingBox())!.height).toBeGreaterThan(item.height * 1.5);
   const navTop = (await page.locator('.tab-bar').boundingBox())!.y;
   const rowBox = (await first.boundingBox())!;
-  expect(navTop - (rowBox.y + rowBox.height), `row bottom ${rowBox.y + rowBox.height}, nav top ${navTop}`).toBeGreaterThanOrEqual(20);
+  expect(rowBox.y + rowBox.height, `row bottom ${rowBox.y + rowBox.height}, nav top ${navTop}`).toBeLessThanOrEqual(navTop);
+  await wrap.evaluate((style) => (style as Element).remove());
   const buttons = await Promise.all(['通算（直近4季）', '今シーズン'].map(async (name) => (await page.getByRole('group', { name: '集計の範囲' }).getByRole('button', { name }).boundingBox())!));
   expect(buttons[0].y).toBe(buttons[1].y);
   expect(buttons[0].height).toBeGreaterThanOrEqual(44);
