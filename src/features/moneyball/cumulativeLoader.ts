@@ -25,6 +25,8 @@ export interface PastSeasons {
   seasons: LoadedSeason[];
   /** 探索の上限まで調べても、必要な数のリーグ戦が見つからなかった (短い通算になる)。 */
   capped: boolean;
+  /** リーグ戦かを確かめられない候補があった (欠けた応答かもしれない): 通算を保存しない。 */
+  undetermined: boolean;
 }
 
 export interface LoadedSeason {
@@ -44,7 +46,16 @@ export function buildRecord(leagueId: string, input: SeasonGames & { listComplet
   const league = season.divisions.length > 0 || input.games.length > 0;
   // 終了したゲームに開始時刻・参加者の欠けがある、または 3DA が空のときは、欠けた応答かもしれないので確定 (final) にしない。
   const damaged = matches.some((match) => match.finished && (!isIdentified(match) || ['invalid_time', 'unidentified_player', 'empty_team'].includes(validateMatch(match) ?? '')));
-  const complete = league ? season.divisions.length > 0 && input.listComplete && !incomplete(input) && rows !== null && rows.length > 0 && matches.length > 0 && !damaged : input.listComplete;
+  // ディビジョン表にない部門をゲームや公式結果が指すのは、表が一部欠けた応答。
+  const referenced = [...matches.map((match) => match.division), ...[...season.results.keys()].map((card) => (/^\d+_/u.test(card) ? parseInt(card, 10) : null))];
+  const missingDivision = referenced.some((division) => division !== null && !season.divisions[division]);
+  // リーグ戦でないと確かめるには、全件読めて、読めない行も公式結果もないこと。
+  const complete = league
+    ? season.divisions.length > 0 && !missingDivision && input.listComplete && !incomplete(input) && rows !== null && rows.length > 0 && matches.length > 0 && !damaged
+    : input.listComplete && !input.unsureGames && input.unreadableGames === 0 && season.results.size === 0;
+  // 人数不一致・勝ちレッグの欠けで通算から除くゲームがあるうちは確定せず、次の表示で読み直す。
+  // shortcut: 不戦などで恒久にそうなるシーズンは毎回読み直す。実データで出たら除外の理由を分ける。
+  const excluded = matches.some((match) => match.finished && ['size_mismatch', 'no_result'].includes(validateMatch(match) ?? ''));
   return {
     complete,
     record: {
@@ -54,7 +65,7 @@ export function buildRecord(leagueId: string, input: SeasonGames & { listComplet
       title: season.title,
       league,
       complete,
-      final: season.status === N01_STATUS.FINISHED && complete,
+      final: season.status === N01_STATUS.FINISHED && complete && !excluded,
       savedAt,
       version: SEASON_RECORD_VERSION,
       teams: [...season.teams.entries()],
@@ -83,6 +94,7 @@ export async function loadPastSeasons(o: {
 }): Promise<PastSeasons | null> {
   const found: LoadedSeason[] = [];
   let fetched = false;
+  let undetermined = false;
   const scanned = o.candidates.slice(0, PAST_SEASON_SCAN);
   for (const candidate of scanned) {
     if (found.length >= o.want) break;
@@ -106,7 +118,8 @@ export async function loadPastSeasons(o: {
     const loaded = buildRecord(o.leagueId, { season, games: list.games, unreadableGames: list.unreadable, unsureGames: list.unsure, listComplete: !list.truncated }, rows, o.now());
     await o.store.save(loaded.record);
     if (loaded.record.league) found.push(loaded);
+    else if (!loaded.complete) undetermined = true;
     o.onProgress(found.length);
   }
-  return { seasons: found, capped: found.length < o.want && o.candidates.length > scanned.length };
+  return { seasons: found, capped: found.length < o.want && o.candidates.length > scanned.length, undetermined };
 }

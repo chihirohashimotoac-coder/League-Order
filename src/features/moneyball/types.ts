@@ -81,7 +81,7 @@ export interface CumulativeInfo {
   seasons: { id: string; title: string }[];
   /** ディビジョン名 (添字は選手の `division`)。シーズン間は表記で突き合わせる。 */
   divisions: string[];
-  /** 全ディビジョンが、移籍した選手でつながっている: 通し順位を正式な総合順位として扱える。 */
+  /** 全ディビジョンが、移籍した選手でつながっていて、部門表にない部門のゲームもない: 通し順位を正式な総合順位として扱える。 */
   connected: boolean;
   /** つながっていないディビジョンの塊の数 (連結なら 1)。 */
   components: number;

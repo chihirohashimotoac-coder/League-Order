@@ -144,6 +144,11 @@ describe('ディビジョンの連結', () => {
     expect(computeCumulative([three]).cumulative).toMatchObject({ connected: false, components: 2 });
   });
 
+  it('ディビジョン表にない部門のゲームがあれば、連結とはみなさない (総合順位の注記を出さない)', () => {
+    const partial = season('s1', [...games('a1', 'a2', 6, 0), ...games('b1', 'b2', 6, 1)], { divisions: ['A'] });
+    expect(computeCumulative([partial]).cumulative!.connected).toBe(false);
+  });
+
   it('ディビジョンの表記は全角・前後の空白の違いを同じものとして扱う', () => {
     const s1 = season('s1', games('a1', 'a2', 3, 0), { divisions: ['Ａディビジョン'] });
     const s2 = season('s2', games('a1', 'a2', 3, 0), { divisions: [' Aディビジョン '] });

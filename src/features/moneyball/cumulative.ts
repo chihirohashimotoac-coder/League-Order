@@ -52,6 +52,8 @@ export function computeCumulative(seasons: readonly CumulativeSeasonInput[], bas
   const perDivision = new Map<string, Map<number, number>>();
   const perSeason = new Map<string, number[]>();
   let matchCount = 0;
+  // 部門表にない部門のゲーム: その部門は連結の判定に入らないので、総合順位とは言えない。
+  let missingDivision = false;
 
   seasons.forEach((season, index) => {
     if (index > 0) {
@@ -67,6 +69,7 @@ export function computeCumulative(seasons: readonly CumulativeSeasonInput[], bas
       if (!known) skipped.unidentified_player = (skipped.unidentified_player ?? 0) + 1;
       return known;
     });
+    missingDivision ||= identified.some((match) => match.division !== null && season.divisions[match.division] === undefined);
     const mapped = identified.map((match) => ({
       ...match,
       division: match.division === null || season.divisions[match.division] === undefined ? null : divisionOf(season.divisions[match.division]),
@@ -106,7 +109,7 @@ export function computeCumulative(seasons: readonly CumulativeSeasonInput[], bas
   }
   const nodes = names.map((_, i) => i);
   const parts = nodes.length === 0 ? 1 : components(nodes, [...edges.values()].map((e) => [e.a, e.b]));
-  const connected = parts === 1;
+  const connected = parts === 1 && !missingDivision;
 
   // 基準 3DA: シーズンごとの値を、そのシーズンの出場ゲーム数で重み付けする (または最新シーズンだけ)。
   const stats = new Map<string, number | null>();
