@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react';
 import { Sheet } from '../../../components/ui';
 import { divisionLabel } from '../../../domain/n01/division';
 import { Sparkline } from '../../matches/ui/PlayerCard';
+import { matchesQuery } from '../../matches/ui/rankingList';
 import { formatClock } from '../../matches/ui/useMatchContext';
 import { DEFAULT_MIN_MATCHES, UPSET_ELO_DIFF_THRESHOLD } from '../config';
 import type { MoneyballTag, PlayerMoneyballMetrics } from '../types';
@@ -30,9 +31,9 @@ const percent = (wins: number, games: number): string => (games ? `${Math.round(
 
 type SortKey = 'elo' | 'giant' | 'clutch' | 'sos';
 
-const SORTS: Record<SortKey, { label: string; value: (p: PlayerMoneyballMetrics) => number | null; show: (p: PlayerMoneyballMetrics) => string; detail: (p: PlayerMoneyballMetrics) => string }> = {
+const SORTS: Record<SortKey, { label: React.ReactNode; value: (p: PlayerMoneyballMetrics) => number | null; show: (p: PlayerMoneyballMetrics) => string; detail: (p: PlayerMoneyballMetrics) => string }> = {
   elo: { label: '総合Elo', value: (p) => p.elo, show: (p) => p.elo.toFixed(0), detail: (p) => `直近 ${signed(p.lastDelta, 1)}` },
-  giant: { label: 'ジャイアントキラー', value: (p) => p.upsetPoints, show: (p) => `${p.upsetPoints.toFixed(2)}pt`, detail: (p) => `対格上 ${p.upsetWins}勝/${p.upsetGames}試合` },
+  giant: { label: <>ジャイアント<wbr />キラー</>, value: (p) => p.upsetPoints, show: (p) => `${p.upsetPoints.toFixed(2)}pt`, detail: (p) => `対格上 ${p.upsetWins}勝/${p.upsetGames}試合` },
   clutch: {
     label: '勝負強さ',
     value: (p) => p.overperformance,
@@ -95,6 +96,7 @@ export function MoneyballStats({
   const [showAll, setShowAll] = useState(false);
   const [team, setTeam] = useState('');
   const [division, setDivision] = useState('');
+  const [query, setQuery] = useState('');
   const [help, setHelp] = useState(false);
   /** 今期未出場の選手の Elo+ カード (今期の成績がないので、選手カードは開かない)。 */
   const [dormant, setDormant] = useState<{ oid: string; name: string } | null>(null);
@@ -126,7 +128,8 @@ export function MoneyballStats({
   const { value, show, detail } = SORTS[sort];
   const shown = inGroup.filter((p) => showAll || p.matches >= DEFAULT_MIN_MATCHES);
   const rows = shown
-    .filter((p) => !chosen || p.teamId === chosen)
+    // 順位は下で `shown` から数えるので、名前で絞っても変わらない。
+    .filter((p) => (!chosen || p.teamId === chosen) && matchesQuery(p.name, query))
     .sort((a, b) => (value(b) ?? -Infinity) - (value(a) ?? -Infinity) || b.elo - a.elo || (a.key < b.key ? -1 : 1));
   const skipped = Object.values(view.result?.skipped ?? {}).reduce((sum, n) => sum + n, 0);
   const info = view.result?.cumulative;
@@ -177,10 +180,11 @@ export function MoneyballStats({
         </p>
       ) : (
         <>
-          <div className="chip-row" role="group" aria-label="並び替え">
+          <div className="moneyball-sorts" role="group" aria-label="並び替え">
             {(Object.keys(SORTS) as SortKey[]).map((key) => (
               <button key={key} type="button" className="chip" aria-pressed={sort === key} onClick={() => setSort(key)}>
-                {SORTS[key].label}
+                {/* ボタンは flex なので、ラベルは 1 つの要素にまとめて中で折り返す。 */}
+                <span>{SORTS[key].label}</span>
               </button>
             ))}
           </div>
@@ -210,6 +214,23 @@ export function MoneyballStats({
               </select>
             </label>
           </div>
+          <div className="moneyball-search">
+            <input type="search" value={query} onChange={(event) => setQuery(event.target.value)} placeholder="選手名で検索" aria-label="選手名で検索" enterKeyHint="search" autoComplete="off" />
+            {query ? (
+              <button
+                type="button"
+                className="btn small outline"
+                aria-label="検索をクリア"
+                onClick={(event) => {
+                  setQuery('');
+                  // ボタンは消えるので、入力欄にフォーカスを戻す。
+                  (event.currentTarget.previousElementSibling as HTMLInputElement).focus();
+                }}
+              >
+                ×
+              </button>
+            ) : null}
+          </div>
           <label className="small-text row" style={{ gap: 6, alignItems: 'center', minHeight: 44 }}>
             <input type="checkbox" checked={showAll} onChange={(event) => setShowAll(event.target.checked)} />
             全選手を表示 (既定は{DEFAULT_MIN_MATCHES}試合以上)
@@ -220,7 +241,8 @@ export function MoneyballStats({
             {sort === 'sos' ? '対戦相手の対戦前 Elo の平均 (人数の重み付き)。' : null}
             {sort === 'elo' ? (scope === 'cumulative' ? '初期値 1500。シーズンの切れ目で差を 75% に縮めて引き継ぎます。' : '初期値 1500。シーズンごとにリセットします。') : null}
           </p>
-          {rows.length === 0 ? <p className="small-text muted">条件に合う選手がいません。</p> : null}
+          {/* 常に置く: 入力中に 0 件になったことが読み上げられる。 */}
+          <div role="status">{rows.length === 0 ? <p className="small-text muted">条件に合う選手がいません。</p> : null}</div>
           <ol className="moneyball-list">
             {rows.map((p) => {
               // ディビジョンかチームで絞っているときの順位は、その選手のディビジョン内の順位 (所属が分からなければ出さない)。

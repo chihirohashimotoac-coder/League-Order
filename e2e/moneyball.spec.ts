@@ -117,6 +117,51 @@ test('360×800: スクロールしなくても 1 位が画面内にあり、絞�
   expect((await new AxeBuilder({ page }).withTags(['wcag2a', 'wcag2aa', 'wcag21a', 'wcag21aa']).analyze()).violations).toEqual([]);
 });
 
+test('並び替えの 4 ボタンは 360px / 320px / 390px / デスクトップで横 1 列 (4 等分)、選手名検索は順位を変えずに絞る', async ({ page }) => {
+  await page.setViewportSize({ width: 360, height: 800 });
+  await openElo(page, TWO_DIVISIONS, [...taggedRows(), ...secondDivision()], { all: false });
+  const sorts = page.getByRole('group', { name: '並び替え' }).getByRole('button');
+  await expect(sorts).toHaveText(['総合Elo', 'ジャイアントキラー', '勝負強さ', '対戦強度']);
+  for (const width of [360, 320, 390, 1280]) {
+    await page.setViewportSize({ width, height: 800 });
+    const boxes = await sorts.evaluateAll((els) => els.map((el) => ({ ...(el.getBoundingClientRect().toJSON() as DOMRect), cut: el.scrollWidth - el.clientWidth })));
+    expect(new Set(boxes.map((box) => box.y)).size, `${width}px top`).toBe(1);
+    expect(new Set(boxes.map((box) => box.height)).size, `${width}px height`).toBe(1);
+    expect(Math.max(...boxes.map((box) => box.width)) - Math.min(...boxes.map((box) => box.width)), `${width}px width`).toBeLessThan(1);
+    expect(boxes[0].height, `${width}px`).toBeGreaterThanOrEqual(44);
+    // 長いラベルは「ジャイアント / キラー」で折り返す (語の途中で割れない)。
+    const [first, second] = await sorts.nth(1).evaluate((el) =>
+      [...el.querySelector('span')!.childNodes]
+        .filter((node) => node.nodeType === Node.TEXT_NODE)
+        .map((node) => {
+          const range = document.createRange();
+          range.selectNodeContents(node);
+          return [...range.getClientRects()].map((rect) => rect.top);
+        }),
+    );
+    expect([first.length, second.length], `${width}px label`).toEqual([1, 1]);
+    // 狭い幅では 2 行。
+    if (width < 500) expect(second[0], `${width}px label`).toBeGreaterThan(first[0]);
+    expect(Math.max(...boxes.map((box) => box.cut)), `${width}px cut`).toBeLessThanOrEqual(0);
+    expect(await page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth), `${width}px`).toBeLessThanOrEqual(0);
+  }
+  await page.setViewportSize({ width: 360, height: 800 });
+
+  const rows = page.getByTestId('moneyball-row');
+  const all = await rows.count();
+  const second = rows.nth(1);
+  const name = (await second.locator('.moneyball-name > :first-child').textContent())!;
+  const rank = (await second.locator('.moneyball-rank').textContent())!;
+  expect(rank).not.toBe('1');
+  const input = page.getByRole('searchbox', { name: '選手名で検索' });
+  await input.fill(name);
+  await expect(rows.filter({ has: page.getByRole('button', { name, exact: true }) }).locator('.moneyball-rank')).toHaveText(rank);
+  expect(await rows.count()).toBeLessThan(all);
+  expect((await new AxeBuilder({ page }).withTags(['wcag2a', 'wcag2aa', 'wcag21a', 'wcag21aa']).analyze()).violations).toEqual([]);
+  await page.getByRole('button', { name: '検索をクリア' }).click();
+  await expect(rows).toHaveCount(all);
+});
+
 test('タグは新しいしきい値で付き、空白のない長い名前でも横にはみ出さない (360px / 320px)', async ({ page }) => {
   await openElo(page, {}, taggedRows(), { all: false });
   const row = (name: string) => page.getByTestId('moneyball-row').filter({ has: page.getByRole('button', { name, exact: true }) });
