@@ -72,7 +72,7 @@ export function EloHelpSheet({ onClose }: { onClose: () => void }): React.JSX.El
             </dd>
             <dt>タグ ({DEFAULT_MIN_MATCHES}試合以上の選手が対象)</dt>
             <dd>
-              ジャイアントキラー: 相手の平均 Elo が {UPSET_ELO_DIFF_THRESHOLD} 以上高い対戦が {TAG_RULES.giantKiller.minUpsetGames} 戦以上で、勝率 {percent(TAG_RULES.giantKiller.minWinRate)} 以上。Upset pt は、その勝ちの <code>Σ w × (1 - E)</code> (w = 1 / N)。
+              ジャイアントキラー: 対戦前の相手チームの平均 Elo が、自チームの平均より {UPSET_ELO_DIFF_THRESHOLD} 以上高い対戦が {TAG_RULES.giantKiller.minUpsetGames} 戦以上で、勝率 {percent(TAG_RULES.giantKiller.minWinRate)} 以上。Upset pt は、その勝ちの <code>Σ w × (1 - E)</code> (w = 1 / N)。
             </dd>
             <dd>
               接戦に強い: 勝った側が 2 Leg 以上を取り、1 Leg 差で決まった試合 (ディサイダー。例: 2-1、3-2) が {TAG_RULES.clutchWinner.minDeciders} 戦以上で、勝率 {percent(TAG_RULES.clutchWinner.minWinRate)} 以上。

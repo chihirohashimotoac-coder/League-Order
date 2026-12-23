@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { divisionLabel } from '../../../domain/n01/division';
 import { Sparkline } from '../../matches/ui/PlayerCard';
 import { formatClock } from '../../matches/ui/useMatchContext';
@@ -95,6 +95,13 @@ export function MoneyballStats({
   const [team, setTeam] = useState('');
   const [division, setDivision] = useState('');
   const [help, setHelp] = useState(false);
+  // 戻る・進むで一覧が隠れてもモーダルが残らないように閉じる (リーグの選択シートと同じ)。
+  useEffect(() => {
+    if (!help) return;
+    const close = (): void => setHelp(false);
+    window.addEventListener('popstate', close);
+    return () => window.removeEventListener('popstate', close);
+  }, [help]);
   // 通算と今シーズンではディビジョン・チームの並びが違うので、絞り込みは持ち越さない (並び替え・全選手は保つ)。
   const pickScope = (next: EloScope): void => {
     if (next !== scope) {

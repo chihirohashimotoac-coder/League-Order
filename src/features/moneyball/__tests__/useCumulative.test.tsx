@@ -187,6 +187,14 @@ describe('通算の表示', () => {
     expect([all().checked, sort()]).toEqual([true, 'true']);
   });
 
+  it('「Elo算出定義」は履歴の移動 (戻る・進む) で閉じる: 隠れた一覧に残ってスクロールを固定しない', async () => {
+    render(<MoneyballStats view={await connectedView()} />);
+    fireEvent.click(screen.getByRole('button', { name: 'Elo算出定義' }));
+    expect(screen.getByRole('dialog', { name: 'Elo算出定義' })).toBeTruthy();
+    fireEvent.popState(window);
+    expect(screen.queryByRole('dialog')).toBeNull();
+  });
+
   it('選手カードに、最後に出たシーズン・チームと、推移の境界線がある', async () => {
     const view = await connectedView();
     render(<MoneyballSection view={view} oid="a1" />);
