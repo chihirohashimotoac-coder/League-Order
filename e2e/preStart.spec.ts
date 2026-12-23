@@ -245,11 +245,23 @@ test('orders: one read per card every 30 s (never per game); none while the page
   await page.clock.install();
   const log = await servePreStart(page);
   await openPending(page);
+  // 記録はリクエストの到着時点。次のタイマーは応答の処理後に予約されるので、
+  // 画面の取得時刻が変わるのを待ってから時計を進める (非表示にする前も同じ)。
+  const source = page.locator('.planned-source p').first();
+  let shown = '';
+  const handled = async (): Promise<void> => {
+    await expect(source).toContainText('取得 ');
+    await expect(source).not.toHaveText(shown);
+    shown = (await source.textContent())!;
+  };
   await expect.poll(() => orderReads(log, C004)).toBe(1);
+  await handled();
   await page.clock.runFor(30_500);
   await expect.poll(() => orderReads(log, C004)).toBe(2);
+  await handled();
   await page.clock.runFor(30_500);
   await expect.poll(() => orderReads(log, C004)).toBe(3);
+  await handled();
   // Never by game: no read names a game slot.
   expect(log.filter((entry) => entry.startsWith('team/order/list?') && entry.includes('schid='))).toEqual([]);
   // Hidden: nothing for two minutes.
