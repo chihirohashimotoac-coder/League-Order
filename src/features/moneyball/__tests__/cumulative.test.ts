@@ -144,6 +144,14 @@ describe('ディビジョンの連結', () => {
     expect(computeCumulative([three]).cumulative).toMatchObject({ connected: false, components: 2 });
   });
 
+  it.each([
+    ['一部', ['Aディビジョン']],
+    ['全部', []],
+  ])('ディビジョン表の%sが欠けたシーズンがあれば、つながっているとはみなさない', (_name, divisions) => {
+    const result = computeCumulative([season('s1', [...games('a', 'b', 3, 0), ...games('c', 'd', 3, 1)], { divisions })]);
+    expect(result.cumulative?.connected).toBe(false);
+  });
+
   it('ディビジョンの表記は全角・前後の空白の違いを同じものとして扱う', () => {
     const s1 = season('s1', games('a1', 'a2', 3, 0), { divisions: ['Ａディビジョン'] });
     const s2 = season('s2', games('a1', 'a2', 3, 0), { divisions: [' Aディビジョン '] });

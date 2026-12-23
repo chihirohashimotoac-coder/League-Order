@@ -40,10 +40,14 @@ export interface LoadedSeason {
 export function buildRecord(leagueId: string, input: SeasonGames & { listComplete: boolean }, rows: readonly PlayerStatsRow[] | null, savedAt: number): LoadedSeason {
   const { season } = input;
   const matches = toMatchInputs(season, latestRows(season, input.games));
-  // ディビジョンの情報が欠けた (空の) 応答と、リーグ戦でない大会を区別する: ゲームがあるのに部門がなければ欠け。
-  const league = season.divisions.length > 0 || input.games.length > 0;
-  // 終了したゲームに開始時刻・参加者の欠けがある、または 3DA が空のときは、欠けた応答かもしれないので確定 (final) にしない。
-  const damaged = matches.some((match) => match.finished && (!isIdentified(match) || ['invalid_time', 'unidentified_player', 'empty_team'].includes(validateMatch(match) ?? '')));
+  // リーグ戦でないと言えるのは、部門・公式結果・ゲーム・読めない行がどれもなく、一覧を読み切れたときだけ。ほかは欠けとして扱う。
+  const league = season.divisions.length > 0 || season.results.size > 0 || input.games.length > 0 || input.unreadableGames > 0 || !!input.unsureGames || !input.listComplete;
+  // 終了したゲームに欠け (開始時刻・参加者・人数・勝敗、部門表にない部門) がある、または 3DA が空なら、確定 (final) にしない。
+  const damaged = matches.some(
+    (match) =>
+      (match.division !== null && match.division >= season.divisions.length) ||
+      (match.finished && (!isIdentified(match) || ['invalid_time', 'unidentified_player', 'empty_team', 'size_mismatch', 'no_result'].includes(validateMatch(match) ?? ''))),
+  );
   const complete = league ? season.divisions.length > 0 && input.listComplete && !incomplete(input) && rows !== null && rows.length > 0 && matches.length > 0 && !damaged : input.listComplete;
   return {
     complete,
