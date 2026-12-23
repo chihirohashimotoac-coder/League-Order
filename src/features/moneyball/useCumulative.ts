@@ -94,7 +94,14 @@ export function useCumulativeMoneyball({
         candidates: previousSeasons(seasons, tournamentId, seasons.length),
         want: CUMULATIVE_SEASONS - 1,
         api,
-        store: { load: (id) => loadSeasonRecord(leagueId, id), save: saveSeasonRecord },
+        store: {
+          load: (id) => loadSeasonRecord(leagueId, id),
+          save: async (record) => {
+            await saveSeasonRecord(record);
+            // 途中で止まっても上限を守る。取りやめたあとは、次に見るリーグの保存で整理する。
+            if (alive) await pruneLeagues(leagueId);
+          },
+        },
         wait: sleep,
         now: Date.now,
         onProgress: (loaded) => alive && setProgress({ key, loaded: 1 + loaded }),
@@ -110,7 +117,7 @@ export function useCumulativeMoneyball({
         await saveCumulative({ leagueId, tournamentId, seasonIds: records.map((r) => r.tournamentId), savedAt: Math.min(savedAt, ...past.seasons.filter((p) => !p.record.final).map((p) => p.record.savedAt)), result });
         setSaves((n) => n + 1);
       }
-      await pruneLeagues(leagueId);
+      if (alive) await pruneLeagues(leagueId);
     };
     run().catch((e: unknown) => alive && setError({ key, message: describeN01Error(e) }));
     return () => {

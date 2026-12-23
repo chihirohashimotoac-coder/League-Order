@@ -98,7 +98,7 @@ export function useMoneyball({
         // 見送られた (別のタブのほうが新しい) ときも読み直す。
         void saveSnapshot({ leagueId, tournamentId, savedAt, title: season.season.title, teams, divisions: season.season.divisions.map((d) => d.title), players, result, partial, settled: checkCards(season).settled }, matches).then(() => {
           setSaves((n) => n + 1);
-          return pruneLeagues(leagueId);
+          return alive ? pruneLeagues(leagueId) : undefined;
         });
       },
       (error: unknown) => alive && setLive({ key, result: computeMoneyball(matches, []), withoutStats: describeN01Error(error) }),

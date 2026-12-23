@@ -49,11 +49,12 @@ export function buildRecord(leagueId: string, input: SeasonGames & { listComplet
   const cards = checkCards(input);
   const listed = input.listComplete && !input.unsureGames && input.unreadableGames === 0;
   // 通算に入れないシーズン (個人戦・リーグ戦でない大会・未開催) と言えるのは、一覧を読み切れて、チーム戦のゲームも
-  // チーム戦の結果もないときだけ。ほかは欠けとして扱う。
-  const league = !listed || hasTeamGame(input.games) || (season.teamGames && (season.results.size > 0 || input.games.some((game) => game.finished)));
+  // チーム戦の結果も成績もないときだけ。ほかは欠けとして扱う。
+  const league = !listed || hasTeamGame(input.games) || (season.teamGames && (season.results.size > 0 || input.games.some((game) => game.finished) || !rows || rows.length > 0));
   // 終了したゲームに欠け (開始時刻・参加者・勝敗、部門表にない部門) があれば、応答の欠けとして扱う。
   const broken = finished ? ['invalid_time', 'unidentified_player'] : ['invalid_time', 'unidentified_player', 'empty_team', 'no_result'];
-  const damaged = matches.some(
+  // どのカードか分からない終了ゲームも同じ (部門が決まらず、再試合の行とも区別できない)。
+  const damaged = input.games.some((game) => game.finished && !game.tmid) || matches.some(
     (match) =>
       (match.division !== null && match.division >= season.divisions.length) ||
       // 勝ちレッグ数の欠けや不正は別に調べる: 人数の不一致もあると、`validateMatch` はそちらを先に返す。

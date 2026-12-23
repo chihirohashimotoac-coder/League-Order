@@ -297,6 +297,7 @@ export class MatchesApi {
       const tie = await readPage(0, MATCH_ROWS_PAGE, at).catch(() => null);
       if (!tie || tie.rows >= MATCH_ROWS_PAGE || tie.unreadable > 0) return null;
       const mids = new Set(tie.games.map((game) => game.mid));
+      if (mids.size < tie.games.length || tie.games.some((game) => game.startTime !== at)) return null;
       return known.every((game) => mids.has(game.mid)) ? tie.games : null;
     };
     const games: GameRow[] = [];
@@ -326,6 +327,8 @@ export class MatchesApi {
         else unsure = true;
       }
       previous = result.games;
+      // 1 ページの中の重複は、読み直しでは確かめられない。
+      if (new Set(result.games.map((game) => game.mid)).size < result.games.length) unsure = true;
       for (const game of rows) {
         if (!seen.has(game.mid)) games.push(game);
         seen.add(game.mid);

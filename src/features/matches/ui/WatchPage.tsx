@@ -203,7 +203,7 @@ export default function WatchPage({ initialTab, onNavigate }: { initialTab: Watc
   const notStarted = league !== null && season !== null && isBeforeStart(season.status ?? listed?.status ?? null);
   const bracketEvent = league !== null && season !== null && !notStarted && season.divisions.length === 0 ? season : null;
   // Elo+ はチーム戦のリーグ戦だけ (リーグ名でなくデータで判定): 開催前・個人戦・ディビジョンのない大会・別のリーグのシーズンには出さない。
-  const { available: moneyball, saved: savedElo } = useEloAvailable(league?.id ?? null, tdid, !league || notStarted || bracketEvent ? false : data.kind === 'ready' ? isTeamLeague(data.value, league.id) : null);
+  const { available: moneyball, saved: savedElo } = useEloAvailable(league?.id ?? null, tdid, !league || notStarted || (season === null && isBeforeStart(listed?.status ?? null)) || bracketEvent ? false : data.kind === 'ready' ? isTeamLeague(data.value, league.id) : null);
   // スタッツの切替 (公式スタッツ｜Elo+)。アドレスには載せない。
   const [eloChosen, setEloChosen] = useState(false);
   const elo = moneyball && eloChosen;
@@ -211,7 +211,7 @@ export default function WatchPage({ initialTab, onNavigate }: { initialTab: Watc
   // 通算に入るシーズンの数 (読み終えるまで分からない)。1 つだけなら通算は出さず、今シーズンだけにする。
   const seasonKey = `${league?.id}|${tdid}`;
   const [counted, setCounted] = useState<{ key: string; n: number } | null>(null);
-  const onlySeason = (seasons.kind === 'ready' && tdid !== null && previousSeasons(seasons.value, tdid, 1).length === 0) || (failure !== null && savedElo.season && !savedElo.cumulative);
+  const onlySeason = (seasons.kind === 'ready' && tdid !== null && previousSeasons(seasons.value, tdid, 1).length === 0 && !(savedElo.cumulative && !savedElo.season)) || (failure !== null && savedElo.season && !savedElo.cumulative);
   const seasonCount = counted?.key === seasonKey ? counted.n : onlySeason ? 1 : null;
   // Elo+ の範囲: 初めは通算 (直近の最大 4 シーズン)。アドレスには載せない。
   const [chosenScope, setEloScope] = useState<EloScope>('cumulative');
@@ -246,8 +246,9 @@ export default function WatchPage({ initialTab, onNavigate }: { initialTab: Watc
   });
   const shownSeasons = cumulativeView.result?.cumulative?.seasons.length;
   useEffect(() => {
-    if (shownSeasons) setCounted({ key: seasonKey, n: shownSeasons });
-  }, [seasonKey, shownSeasons]);
+    // 保存した 1 季だけの通算を見せている間は、今シーズンに替えない (そちらの保存がなければ何も出せない)。
+    if (shownSeasons && !(shownSeasons === 1 && cumulativeView.isStale)) setCounted({ key: seasonKey, n: shownSeasons });
+  }, [seasonKey, shownSeasons, cumulativeView.isStale]);
   const moneyballView = useMoneyball({
     // 通算を見ているあいだは、今シーズン分は読まない (選手カードを別の画面から開いたときだけ読む)。
     enabled: moneyball && ((tab === 'stats' && elo && !cumulative) || (player !== null && !cumulative)),

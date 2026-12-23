@@ -7,14 +7,14 @@ import { hasTeamGame } from './completeness';
 /**
  * Elo+ を出せるイベントか: チーム戦のリーグ戦 (部門表あり) で、メンバー ID 付きの終了したゲームが 1 件以上ある。
  * 個人戦・トーナメント・別のリーグのシーズンは `false`。まだ分からなければ `null`。
- * 試合一覧を読めなかったときは出す (読めない理由と再試行を Elo+ の画面で示す)。
  */
 export function isTeamLeague(data: SeasonData, leagueId: string): boolean | null {
   const { season } = data;
   if (season.leagueId !== leagueId || !season.teamGames || season.divisions.length === 0) return false;
-  if (hasTeamGame(data.games) || data.gamesError || data.truncated) return true;
-  // 公式結果があれば行われたゲームもある: 大きいリーグの一覧を読み終えるのを待たない。
-  if (data.pending) return season.results.size > 0 ? true : null;
+  if (hasTeamGame(data.games)) return true;
+  // 一覧を読み終えていない・読めないときは、公式結果があれば行われたゲームもあるとみなす
+  // (読めない理由と再試行は Elo+ の画面で示す)。
+  if (data.pending || data.gamesError || data.truncated) return season.results.size > 0 ? true : null;
   return false;
 }
 

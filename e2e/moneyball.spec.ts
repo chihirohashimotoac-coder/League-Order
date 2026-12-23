@@ -319,6 +319,8 @@ test('過去シーズンは端末に残り、二度目の表示では n01 に聞
   await statsTab.click();
   await page.getByRole('group', { name: 'スタッツの種類' }).getByRole('button', { name: 'Elo+' }).click();
   await expect(page.getByTestId('moneyball-division-averages')).toBeVisible({ timeout: 30_000 });
+  await expect.poll(() => log.includes('stats:t_s4')).toBe(true);
+  await expect(page.getByTestId('moneyball-stale')).toHaveCount(0);
   for (const id of ['t_s1', 't_s2', 't_s3']) expect(log.filter((entry) => entry.endsWith(`:${id}`)), id).toEqual([]);
   // オフライン: 最新を取りに行けなくても、保存した結果を案内つきで出し、エラーの警告は重ねない。
   await page.route(/\/api\/v1\//u, (route) => route.abort());
@@ -475,7 +477,9 @@ test('任意のチーム戦リーグ (3 季・部門 1 つ): 実際の季数で�
   await page.getByRole('tab', { name: 'スタッツ' }).click();
   await elo.click();
   await expect(stats).toContainText('直近3シーズン通算（参考指標）', { timeout: 30_000 });
-  await expect.poll(() => log.some((entry) => entry.endsWith('t_o3'))).toBe(true);
+  // 保存した結果から、今季を読み直した結果に替わる (計算まで終わった) のを待つ。
+  await expect.poll(() => log.some((entry) => entry.endsWith('stats:t_o3'))).toBe(true);
+  await expect(page.getByTestId('moneyball-stale')).toHaveCount(0);
   expect(log.filter((entry) => !entry.endsWith('t_o3'))).toEqual([]);
 });
 

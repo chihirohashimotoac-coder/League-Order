@@ -9,7 +9,8 @@ import type { MatchesApi } from '../../matches/api';
 import { parseGameRows, parseSeasonDocument } from '../../matches/parse';
 import { c001Rows, list, tournamentDoc, TDID } from '../../matches/testFixtures';
 import type { SeasonData } from '../../matches/ui/useMatchContext';
-import { loadCumulative, loadSeasonRecord, saveCumulative } from '../cache';
+import { SEASON_RECORD_VERSION, loadCumulative, loadSeasonRecord, saveCumulative, saveSeasonRecord } from '../cache';
+import { CACHED_LEAGUES } from '../config';
 import { CUMULATIVE_RESULT_VERSION } from '../cumulative';
 import { MoneyballSection, MoneyballStats, seasonShortLabel } from '../ui/MoneyballViews';
 import type { EloScope } from '../ui/MoneyballViews';
@@ -187,6 +188,16 @@ describe('シーズンが少ない・部門が 1 つのリーグ', () => {
     // 部門が 1 つ: 昇降格・ディビジョンの文言、絞り込み、平均の行を出さない。
     expect(text).not.toMatch(/昇降格|ディビジョン/u);
     expect(screen.queryByTestId('moneyball-division-averages')).toBeNull();
+  });
+
+  it('過去シーズンの途中で止まっても、端末に残すリーグの数は上限まで', async () => {
+    for (let i = 0; i < CACHED_LEAGUES; i += 1) await saveSeasonRecord({ key: `o${i}|t${i}`, leagueId: `o${i}`, tournamentId: `t${i}`, title: '', league: true, complete: true, final: true, savedAt: i + 1, version: SEASON_RECORD_VERSION, teams: [], divisions: [], matches: [], players: [], members: null });
+    const fake = fakeApi({ failing: new Set(['s2']) });
+    const hook = renderHook((p: Props) => useCumulativeMoneyball(p), { initialProps: base(fake.api, await latest(fake)) });
+    await waitFor(() => expect(hook.result.current.notice).toBeTruthy(), { timeout: 5000 });
+    expect(await loadSeasonRecord('lg', 's3')).toBeTruthy();
+    expect(await loadSeasonRecord('o0', 't0')).toBeNull();
+    expect(await loadSeasonRecord('o1', 't1')).toBeTruthy();
   });
 
   it('取りやめたら (別のリーグへの切替)、過去シーズンの残りを読みに行かない', async () => {

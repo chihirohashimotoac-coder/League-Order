@@ -327,6 +327,19 @@ describe('終了したシーズンの、n01 側に残った軽微な不備 (TDO 
     expect([past.complete, past.record.final]).toEqual([false, false]);
   });
 
+  it('試合一覧も公式結果も空なのに成績がある (応答の欠け): 未開催とは扱わず、確定しない', async () => {
+    const fake = flawed(40, () => []);
+    const { season } = fake.api;
+    fake.api.season = async (id) => ({ ...(await season(id)), results: new Map() });
+    const [past] = (await run(fake.api, memoryStore(), ['s2'], [], 1))!;
+    expect([past.record.league, past.complete, past.record.final]).toEqual([true, false, false]);
+  });
+
+  it('どのカードか分からない終了ゲーム (tmid の欠け) があれば、確定しない', async () => {
+    const [past] = (await run(flawed(40, first((g) => ({ ...g, tmid: null }))).api, memoryStore(), ['s2'], [], 1))!;
+    expect([past.complete, past.record.final]).toEqual([false, false]);
+  });
+
   it('使えるゲームが半分以下なら軽微ではない: 確定しない', async () => {
     const [past] = (await run(flawed(40, (games) => games.map((g, i) => (i < 3 ? { ...g, sides: [{ ...g.sides[0], members: [] }, g.sides[1]] as typeof g.sides } : g))).api, memoryStore(), ['s2'], [], 1))!;
     expect([past.complete, past.record.final]).toEqual([false, false]);
@@ -350,6 +363,8 @@ describe('通算に入れるシーズン', () => {
         if (id === 'solo') return { ...loaded, games: loaded.games.map((g) => ({ ...g, sides: g.sides.map((side) => ({ ...side, members: [] })) as unknown as typeof g.sides })) };
         return id === 'unplayed' ? { ...loaded, games: [] } : loaded;
       };
+      const { playerStats } = fake.api;
+      fake.api.playerStats = async (id) => (id === 'unplayed' ? [] : playerStats(id));
       return fake;
     };
     expect((await run(odd().api, store, ['solo', 'unplayed', 's1']))?.map((s) => s.record.tournamentId)).toEqual(['s1']);

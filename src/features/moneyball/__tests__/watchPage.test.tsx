@@ -7,7 +7,8 @@ import { resetBackendCache } from '../../../storage/db';
 import { sharedGovernor } from '../../matches/governor';
 import { c001Rows, fixtures, list, tournamentDoc, TDID } from '../../matches/testFixtures';
 import WatchPage from '../../matches/ui/WatchPage';
-import { loadSnapshot } from '../cache';
+import { loadSnapshot, saveCumulative } from '../cache';
+import { CUMULATIVE_RESULT_VERSION } from '../cumulative';
 
 const ATDO = 'lg_l3hI_3397';
 const TDO = 'lg_3qgW_6619';
@@ -119,6 +120,34 @@ describe('Elo+ (スタッツの切替)', () => {
       expect(screen.queryByTestId('moneyball-card')).toBeNull();
     }
     expect(await loadSnapshot(TDO, TDID)).toBeNull();
+  });
+
+  it('公式結果もないまま試合一覧を読めなければ、終了したゲームがあるとは言えないので出さない', async () => {
+    stubN01(TDO, (path) => (path === 'match/list' ? 500 : null));
+    open(TDO);
+    await settled();
+    expect(screen.queryByRole('button', { name: 'Elo+' })).toBeNull();
+  });
+
+  it('一覧で開催前と分かるシーズンは、大会の情報を読めなくても出さない', async () => {
+    stubN01(TDO);
+    open(TDO);
+    await openElo();
+    await vi.waitFor(async () => expect(await loadSnapshot(TDO, TDID)).toBeTruthy());
+    cleanup();
+    stubN01(TDO, (path) => (path === 'league/tournament/list' ? null : 0), {}, c001Rows, 20);
+    open(TDO);
+    await new Promise((resolve) => setTimeout(resolve, 300));
+    expect(screen.queryByRole('button', { name: 'Elo+' })).toBeNull();
+  });
+
+  it('旧版が 1 シーズンだけの通算を保存した端末: 今シーズンの保存がなければ、オフラインでもその通算を出し続ける', async () => {
+    await saveCumulative({ leagueId: TDO, tournamentId: TDID, seasonIds: [TDID], savedAt: 1, result: { algoVersion: CUMULATIVE_RESULT_VERSION, players: [], matchCount: 7, skipped: {}, cumulative: { seasons: [{ id: TDID, title: 'L 1st' }], divisions: ['A'], connected: true, components: 1, bridgePlayers: 0, divisionAverages: [], baseline: 'weighted' } } as never });
+    stubN01(TDO, (path) => (path === 'league/tournament/list' ? null : 0));
+    open(TDO);
+    await openElo();
+    await new Promise((resolve) => setTimeout(resolve, 300));
+    expect(screen.getByText(/^7試合を集計/u)).toBeTruthy();
   });
 
   it('1 シーズンだけのリーグ: 通算の切替を出さず、今シーズンだけ。1 部門なら昇降格・別ディビジョンの文言も出さない', async () => {

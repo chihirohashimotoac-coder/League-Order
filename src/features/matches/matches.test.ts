@@ -501,8 +501,17 @@ describe('the read adapter', () => {
         ['100 件以上あって読み切れない', () => list(Array.from({ length: 100 }, (_, i) => ({ ...template, mid: `t${i}`, startTime: 1_800_000_099 })))],
         ['読めない行を含む', () => list([{ mid: 'broken' }])],
         ['境目の行を含まない (絞り込みが効いていない)', () => list([])],
+        ['同じ行を 2 回含む', () => list([rows[99], rows[99]])],
+        ['ほかの時刻の行を含む', () => list([rows[99], rows[100], rows[5]])],
       ])('読み直しが%sときは、全試合とは言わない', async (_name, tie) => {
         expect(await api(tied(true, tie).transport).seasonGames(TDID)).toMatchObject({ truncated: false, unsure: true });
+      });
+
+      it('1 ページの中で同じ試合が 2 回来たら、全試合とは言わない', async () => {
+        const { transport } = fake(() => list([rows[0], rows[1], rows[1]]));
+        const result = await api(transport).seasonGames(TDID);
+        expect(result.games.map((game) => game.mid)).toEqual(['m0', 'm1']);
+        expect(result.unsure).toBe(true);
       });
 
       it('取りやめたら、残りのページを読みに行かない', async () => {
