@@ -14,6 +14,9 @@ export function resolveFormatAndWeight(teamSize: number): { format: (typeof FORM
   return format ? { format, weight: 1 / teamSize } : null;
 }
 
+/** 勝ちレッグ数として読めない値 (欠け・負数・小数)。 */
+export const badLegs = (n: number | null): boolean => n === null || !Number.isInteger(n) || n < 0;
+
 /** 計算に使えない理由。使えるなら `null`。 */
 export function validateMatch(match: MoneyballMatchInput): SkipReason | null {
   const { teamA, teamB, startTimeMs, expectedTeamSize } = match;
@@ -27,6 +30,6 @@ export function validateMatch(match: MoneyballMatchInput): SkipReason | null {
   if (keys.includes(null)) return 'unidentified_player';
   if (new Set(keys).size !== keys.length) return 'duplicate_player';
   const legs = [teamA.legs, teamB.legs];
-  if (legs.some((n) => n === null || !Number.isInteger(n) || n < 0) || (teamA.legs === 0 && teamB.legs === 0)) return 'no_result';
+  if (legs.some(badLegs) || (teamA.legs === 0 && teamB.legs === 0)) return 'no_result';
   return null;
 }

@@ -5,7 +5,7 @@ import type { MatchesApi } from '../matches/api';
 import { N01_STATUS } from '../../integrations/n01/types';
 import type { N01TournamentSummary } from '../../integrations/n01/types';
 import { toBaseStats, toMatchInputs } from './adapter';
-import { validateMatch } from './normalize';
+import { badLegs, validateMatch } from './normalize';
 import { SEASON_RECORD_VERSION, seasonKey } from './cache';
 import type { SeasonRecord } from './cache';
 import { incomplete, latestRows } from './completeness';
@@ -49,8 +49,8 @@ export function buildRecord(leagueId: string, input: SeasonGames & { listComplet
   const damaged = matches.some(
     (match) =>
       (match.division !== null && match.division >= season.divisions.length) ||
-      // 勝ちレッグ数の欠けは別に調べる: 人数の不一致もあると、`validateMatch` はそちらを先に返す。
-      (match.finished && [match.teamA.legs, match.teamB.legs].includes(null)) ||
+      // 勝ちレッグ数の欠けや不正は別に調べる: 人数の不一致もあると、`validateMatch` はそちらを先に返す。
+      (match.finished && [match.teamA.legs, match.teamB.legs].some(badLegs)) ||
       (match.finished && (!isIdentified(match) || ['invalid_time', 'unidentified_player', 'empty_team', 'no_result'].includes(validateMatch(match) ?? ''))),
   );
   // 人数の合わないゲーム (不戦の入力など) は集計から除くだけ: 通算の保存は止めず、確定はしない (次も n01 から読み直す)。
