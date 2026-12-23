@@ -44,6 +44,17 @@ describe('保存するリーグの上限', () => {
     expect(keys).toHaveLength(CACHED_LEAGUES * 2);
   });
 
+  it('整理の途中で取りやめたら (別のリーグへの切替)、何も消さない', async () => {
+    for (let i = 0; i <= CACHED_LEAGUES; i += 1) await saveSeasonRecord({ key: `lg_${i}|t`, leagueId: `lg_${i}`, tournamentId: 't', title: '', league: true, complete: true, final: true, savedAt: i + 1, version: SEASON_RECORD_VERSION, teams: [], divisions: [], matches: [], players: [], members: null });
+    const controller = new AbortController();
+    const pruning = pruneLeagues('lg_5', controller.signal);
+    controller.abort();
+    await pruning;
+    expect(await loadSeasonRecord('lg_0', 't')).toBeTruthy();
+    await pruneLeagues('lg_5');
+    expect(await loadSeasonRecord('lg_0', 't')).toBeNull();
+  });
+
   it('いま見ているリーグは、保存の時刻が古くても消さない', async () => {
     for (let i = 0; i < CACHED_LEAGUES; i += 1) await saveLeague(`lg_${i}`, 100 + i);
     await saveLeague('lg_now', 1);

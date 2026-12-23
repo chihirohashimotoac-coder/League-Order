@@ -148,8 +148,9 @@ export async function savedScopes(leagueId: string, tournamentId: string | null)
 /**
  * 保存を `CACHED_LEAGUES` リーグまでにする: 最後の保存 (`savedAt`) がいちばん古いリーグから、そのリーグの保存をすべて消す。
  * 表示のたびに保存し直すので、最後に見た順とほぼ同じ (オフラインで見ただけでは新しくならない)。`keep`: いま見ているリーグ。
+ * `signal`: その画面を離れたら、消さずにやめる (移った先のリーグを消さない)。
  */
-export async function pruneLeagues(keep: string): Promise<void> {
+export async function pruneLeagues(keep: string, signal?: AbortSignal): Promise<void> {
   await withDb(async (db) => {
     const stores = [SNAPSHOTS, SEASONS, CUMULATIVES];
     const leagueOf = (key: IDBValidKey): string => String(key).split('|')[0];
@@ -160,6 +161,7 @@ export async function pruneLeagues(keep: string): Promise<void> {
     for (const name of stores) {
       for (const row of (await done(tx.objectStore(name).getAll())) as { leagueId: string; savedAt: number }[]) used.set(row.leagueId, Math.max(row.savedAt, used.get(row.leagueId) ?? 0));
     }
+    if (signal?.aborted) return;
     used.set(keep, Infinity);
     const old = new Set([...used].sort(([, a], [, b]) => b - a).slice(CACHED_LEAGUES).map(([leagueId]) => leagueId));
     for (const [i, name] of stores.entries()) {

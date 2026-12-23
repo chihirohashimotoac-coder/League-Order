@@ -34,7 +34,8 @@ export function checkCards({ season, games }: SeasonGames): { gap: boolean; miss
 }
 
 /** チーム戦のゲームが実際に行われた: 終了したゲームに、メンバー ID (`oid`) 付きの出場順がある (個人戦の `order` は空)。 */
-export const hasTeamGame = (games: readonly GameRow[]): boolean => games.some((game) => game.finished && game.sides.some((side) => side.members.some((member) => !!member.oid)));
+export const hasTeamGame = ({ season, games }: Pick<SeasonGames, 'season' | 'games'>): boolean =>
+  games.some((game) => game.finished && cardKey(game.tmid, season.tournamentId) !== null && game.sides.some((side) => side.members.some((member) => !!member.oid)));
 
 export const incomplete = (season: SeasonGames): boolean => !!season.unsureGames || season.unreadableGames > 0 || checkCards(season).gap;
 

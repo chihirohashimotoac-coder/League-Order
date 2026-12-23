@@ -129,6 +129,31 @@ describe('Elo+ (スタッツの切替)', () => {
     expect(screen.queryByRole('button', { name: 'Elo+' })).toBeNull();
   });
 
+  it('同じリーグの別のシーズンに移り、その試合一覧を読めなければ、前のシーズンの判定を引き継がない', async () => {
+    stubN01(TDO);
+    const answer = globalThis.fetch as unknown as (input: string) => Promise<Response>;
+    vi.stubGlobal('fetch', async (input: string) => {
+      const id = new URL(input).searchParams.get('tdid');
+      if (input.includes('league/tournament/list')) return new Response(JSON.stringify({ result: 0, list: [{ tdid: TDID, title: 'L 2nd', status: 30, t_date: 0, createTime: 2 }, { tdid: 't_Prev_0001', title: 'L 1st', status: 40, t_date: 0, createTime: 1 }] }));
+      if (id === 't_Prev_0001' && input.includes('match/list')) return new Response('{}', { status: 500 });
+      if (id === 't_Prev_0001' && input.includes('tournament/get')) return new Response(JSON.stringify(tournamentDoc({}, { tdid: 't_Prev_0001', lgid: TDO, status: 40 })));
+      return answer(input);
+    });
+    open(TDO);
+    await screen.findByRole('button', { name: 'Elo+' });
+    fireEvent.change(screen.getByLabelText('シーズン'), { target: { value: 't_Prev_0001' } });
+    await vi.waitFor(() => expect(screen.queryByRole('button', { name: 'Elo+' })).toBeNull());
+    await new Promise((resolve) => setTimeout(resolve, 200));
+    expect(screen.queryByRole('button', { name: 'Elo+' })).toBeNull();
+  });
+
+  it('終了したゲームのカードが読み取れない (tmid の形が違う) だけでは、出さない', async () => {
+    stubN01(TDO, () => null, {}, () => c001Rows().map((row) => ({ ...(row as object), tmid: `${TDID}_lg_broken` })));
+    open(TDO);
+    await settled();
+    expect(screen.queryByRole('button', { name: 'Elo+' })).toBeNull();
+  });
+
   it('一覧で開催前と分かるシーズンは、大会の情報を読めなくても出さない', async () => {
     stubN01(TDO);
     open(TDO);
@@ -148,6 +173,8 @@ describe('Elo+ (スタッツの切替)', () => {
     await openElo();
     await new Promise((resolve) => setTimeout(resolve, 300));
     expect(screen.getByText(/^7試合を集計/u)).toBeTruthy();
+    // 1 季だけなので切替は出さない (押すと、保存のない今シーズンになって何も出なくなる)。
+    expect(screen.queryByRole('group', { name: '集計の範囲' })).toBeNull();
   });
 
   it('1 シーズンだけのリーグ: 通算の切替を出さず、今シーズンだけ。1 部門なら昇降格・別ディビジョンの文言も出さない', async () => {

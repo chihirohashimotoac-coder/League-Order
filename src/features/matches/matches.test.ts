@@ -507,6 +507,24 @@ describe('the read adapter', () => {
         expect(await api(tied(true, tie).transport).seasonGames(TDID)).toMatchObject({ truncated: false, unsure: true });
       });
 
+      it('読んでいる間に古い試合が 1 件増えて 1 行ずれたら (同時刻の入れ替わりではない)、全試合とは言わない', async () => {
+        const plain = rows.map((row, i) => ({ ...row, startTime: 1_800_000_000 + i }));
+        const { transport } = fake((_, params) => {
+          if (params.startTime__gte) return list(plain.filter((row) => row.startTime === Number(params.startTime__gte)));
+          return list(Number(params.skip ?? 0) === 0 ? plain.slice(0, 100) : plain.slice(99));
+        });
+        expect((await api(transport).seasonGames(TDID)).unsure).toBe(true);
+      });
+
+      it('使えなかった読み直しは覚えない: もう一度読むと取り直す', async () => {
+        let bad = true;
+        const { transport } = tied(true, () => list(bad ? [rows[99], rows[99]] : [rows[99], rows[100]]));
+        const reader = api(transport);
+        expect((await reader.seasonGames(TDID)).unsure).toBe(true);
+        bad = false;
+        expect((await reader.seasonGames(TDID)).unsure).toBe(false);
+      });
+
       it('1 ページの中で同じ試合が 2 回来たら、全試合とは言わない', async () => {
         const { transport } = fake(() => list([rows[0], rows[1], rows[1]]));
         const result = await api(transport).seasonGames(TDID);

@@ -510,14 +510,18 @@ test('360×800: ディビジョンが 9 つ (TDO の形) でタグが折り返�
 
 for (const [name, season] of [
   ['個人戦のリーグ', { rows: [gameRow('c001', 'AAAA', 'BBBB', 'sg01', [side('AAAA', [], 2, 1002, 60), side('BBBB', [], 1, 900, 60)])], doc: { team_games: 0 } }],
-  ['開催前のチーム戦リーグ', { rows: [] }],
+  ['終了した試合がまだないチーム戦リーグ', { rows: [] }],
+  ['開催前のチーム戦リーグ', { rows: [], status: 20 }],
 ] as const)
   test(`${name}: 「公式スタッツ｜Elo+」の切替を出さず、エラーも出さない`, async ({ page }) => {
     const errors: string[] = [];
     page.on('pageerror', (error) => errors.push(error.message));
-    const log = await openLeague(page, [{ id: 't_p1', title: '2026 Any League', status: 30, rows: rowsOf('t_p1', [...season.rows]), ...('doc' in season ? { doc: season.doc } : {}) }]);
-    await expect(page.getByTestId('stats-tab')).toBeVisible();
-    await expect.poll(() => log.includes('list:t_p1')).toBe(true);
+    const log = await openLeague(page, [{ id: 't_p1', title: '2026 Any League', status: 'status' in season ? season.status : 30, rows: rowsOf('t_p1', [...season.rows]), ...('doc' in season ? { doc: season.doc } : {}) }]);
+    if ('status' in season) await expect(page.getByText('このシーズンは受付中です。')).toBeVisible();
+    else {
+      await expect(page.getByTestId('stats-tab')).toBeVisible();
+      await expect.poll(() => log.includes('list:t_p1')).toBe(true);
+    }
     await expect(page.getByRole('group', { name: 'スタッツの種類' })).toHaveCount(0);
     await expect(page.getByTestId('moneyball-stats')).toHaveCount(0);
     await expect(page.locator('.notice.danger')).toHaveCount(0);

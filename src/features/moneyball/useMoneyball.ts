@@ -78,6 +78,7 @@ export function useMoneyball({
     setLive(null);
     if (!enabled || !leagueId || !tournamentId || !season || gap) return;
     let alive = true;
+    const controller = new AbortController();
     const matches = toMatchInputs(season.season, season.games);
     const teams = [...season.season.teams.entries()];
     api.playerStats(tournamentId).then(
@@ -98,13 +99,14 @@ export function useMoneyball({
         // 見送られた (別のタブのほうが新しい) ときも読み直す。
         void saveSnapshot({ leagueId, tournamentId, savedAt, title: season.season.title, teams, divisions: season.season.divisions.map((d) => d.title), players, result, partial, settled: checkCards(season).settled }, matches).then(() => {
           setSaves((n) => n + 1);
-          return alive ? pruneLeagues(leagueId) : undefined;
+          return pruneLeagues(leagueId, controller.signal);
         });
       },
       (error: unknown) => alive && setLive({ key, result: computeMoneyball(matches, []), withoutStats: describeN01Error(error) }),
     );
     return () => {
       alive = false;
+      controller.abort();
     };
   }, [enabled, leagueId, tournamentId, key, season, gap, api]);
 

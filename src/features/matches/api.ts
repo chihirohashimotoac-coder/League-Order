@@ -292,13 +292,18 @@ export class MatchesApi {
       const query = params(skip, count, at);
       return this.read('match/list', options.live ? this.fresh('match/list', query) : this.memoised('match/list', query), parseGameRows);
     };
-    /** 開始時刻が `at` の試合すべて。`known` (その時刻と分かっている試合) を含む 1 ページに収まらなければ `null`。 */
+    /**
+     * 開始時刻が `at` の試合すべて。`known`: 境目の前後のページにあった、その時刻の行 (重複を含む)。
+     * 並びの入れ替わりなら、行の数は読み直した試合の数と同じ。違えば (一覧に試合が増えてずれたなど) `null`。
+     */
     const sameStart = async (at: number, known: readonly GameRow[]): Promise<GameRow[] | null> => {
       const tie = await readPage(0, MATCH_ROWS_PAGE, at).catch(() => null);
-      if (!tie || tie.rows >= MATCH_ROWS_PAGE || tie.unreadable > 0) return null;
+      if (!tie) return null;
       const mids = new Set(tie.games.map((game) => game.mid));
-      if (mids.size < tie.games.length || tie.games.some((game) => game.startTime !== at)) return null;
-      return known.every((game) => mids.has(game.mid)) ? tie.games : null;
+      if (tie.rows < MATCH_ROWS_PAGE && mids.size === tie.rows && tie.rows === known.length && tie.games.every((game) => game.startTime === at) && known.every((game) => mids.has(game.mid))) return tie.games;
+      // 使えない応答は覚えない: 再試行で取り直す。
+      this.memo.delete(this.key('match/list', params(0, MATCH_ROWS_PAGE, at)));
+      return null;
     };
     const games: GameRow[] = [];
     let unreadable = 0;

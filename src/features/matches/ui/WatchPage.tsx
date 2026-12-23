@@ -203,7 +203,7 @@ export default function WatchPage({ initialTab, onNavigate }: { initialTab: Watc
   const notStarted = league !== null && season !== null && isBeforeStart(season.status ?? listed?.status ?? null);
   const bracketEvent = league !== null && season !== null && !notStarted && season.divisions.length === 0 ? season : null;
   // Elo+ はチーム戦のリーグ戦だけ (リーグ名でなくデータで判定): 開催前・個人戦・ディビジョンのない大会・別のリーグのシーズンには出さない。
-  const { available: moneyball, saved: savedElo } = useEloAvailable(league?.id ?? null, tdid, !league || notStarted || (season === null && isBeforeStart(listed?.status ?? null)) || bracketEvent ? false : data.kind === 'ready' ? isTeamLeague(data.value, league.id) : null);
+  const { available: moneyball, saved: savedElo } = useEloAvailable(league?.id ?? null, tdid, !league || notStarted || (season === null && isBeforeStart(listed?.status ?? null)) || bracketEvent ? false : data.kind === 'ready' ? isTeamLeague(data.value, league.id) : null, data.kind === 'loading' || (data.kind === 'ready' && !!data.value.pending));
   // スタッツの切替 (公式スタッツ｜Elo+)。アドレスには載せない。
   const [eloChosen, setEloChosen] = useState(false);
   const elo = moneyball && eloChosen;
@@ -772,7 +772,7 @@ export default function WatchPage({ initialTab, onNavigate }: { initialTab: Watc
           </>
         ) : null}
         {/* 読み込み中・取得エラーでも保存済みの結果を出すので、上の分岐の外に置く。 */}
-        {tab === 'stats' && elo ? <MoneyballStats view={cumulative ? cumulativeView : moneyballView} scope={eloScope} onScope={seasonCount === 1 ? undefined : setEloScope} seasonCount={seasonCount} onPlayer={data.kind === 'ready' ? openPlayer : undefined} /> : null}
+        {tab === 'stats' && elo ? <MoneyballStats view={cumulative ? cumulativeView : moneyballView} scope={eloScope} onScope={seasonCount === 1 || shownSeasons === 1 ? undefined : setEloScope} seasonCount={seasonCount} onPlayer={data.kind === 'ready' ? openPlayer : undefined} /> : null}
       </div>
       <BrowseLinks onBrowse={openBrowse} onFollowed={openFollowed} />
       </WatchShown>

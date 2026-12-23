@@ -11,7 +11,7 @@ import { hasTeamGame } from './completeness';
 export function isTeamLeague(data: SeasonData, leagueId: string): boolean | null {
   const { season } = data;
   if (season.leagueId !== leagueId || !season.teamGames || season.divisions.length === 0) return false;
-  if (hasTeamGame(data.games)) return true;
+  if (hasTeamGame(data)) return true;
   // 一覧を読み終えていない・読めないときは、公式結果があれば行われたゲームもあるとみなす
   // (読めない理由と再試行は Elo+ の画面で示す)。
   if (data.pending || data.gamesError || data.truncated) return season.results.size > 0 ? true : null;
@@ -22,15 +22,16 @@ const NONE: SavedScopes = { season: false, cumulative: false };
 
 /**
  * 観戦画面に Elo+ を出すか。`verdict`: いまの応答での判定 (`null` = 読み込み中・取得失敗)。
- * 分からない間は、同じリーグの直前の判定か、端末に保存した Elo+ があるか (オフライン) で決める。
+ * 分からない間は、直前の判定 (同じシーズンのもの。`loading` の間は同じリーグの別のシーズンのものも) か、
+ * 端末に保存した Elo+ があるか (オフライン) で決める。
  */
-export function useEloAvailable(leagueId: string | null, tournamentId: string | null, verdict: boolean | null): { available: boolean; saved: SavedScopes } {
+export function useEloAvailable(leagueId: string | null, tournamentId: string | null, verdict: boolean | null, loading: boolean): { available: boolean; saved: SavedScopes } {
   const key = `${leagueId}|${tournamentId}`;
-  const [last, setLast] = useState<{ leagueId: string | null; ok: boolean }>({ leagueId: null, ok: false });
+  const [last, setLast] = useState<{ leagueId: string | null; key: string; ok: boolean }>({ leagueId: null, key: '', ok: false });
   const [held, setHeld] = useState<{ key: string; saved: SavedScopes }>({ key: '', saved: NONE });
   useEffect(() => {
-    if (verdict !== null) setLast({ leagueId, ok: verdict });
-  }, [leagueId, verdict]);
+    if (verdict !== null) setLast({ leagueId, key, ok: verdict });
+  }, [leagueId, key, verdict]);
   useEffect(() => {
     if (!leagueId || verdict !== null) return;
     let alive = true;
@@ -40,5 +41,5 @@ export function useEloAvailable(leagueId: string | null, tournamentId: string | 
     };
   }, [leagueId, tournamentId, key, verdict]);
   const saved = held.key === key ? held.saved : NONE;
-  return { available: leagueId !== null && (verdict ?? ((last.leagueId === leagueId && last.ok) || saved.season || saved.cumulative)), saved };
+  return { available: leagueId !== null && (verdict ?? ((last.ok && (last.key === key || (loading && last.leagueId === leagueId))) || saved.season || saved.cumulative)), saved };
 }
