@@ -54,70 +54,12 @@ beforeEach(() => {
   globalThis.indexedDB = new IDBFactory();
 });
 
-type Games = Awaited<ReturnType<LoaderApi['seasonGames']>>;
-const tamper = (api: LoaderApi, edit: (list: Games) => Games): void => {
-  const seasonGames = api.seasonGames;
-  api.seasonGames = async (id) => edit(await seasonGames(id));
-};
-
-describe('欠けた応答を確定しない', () => {
-  it('ディビジョン表が空でゲームが読めなくても、読めない行や公式結果があれば「リーグ外」を確定しない', async () => {
-    const unreadable = fakeApi({ s2: { league: false } });
-    tamper(unreadable.api, (list) => ({ ...list, unreadable: 5 }));
-    const a = await load(unreadable.api, memoryStore(), ['s2'], [], 1);
-    expect(a).toMatchObject({ seasons: [], undetermined: true });
-    const store = memoryStore();
-    await load(unreadable.api, store, ['s2'], [], 1);
-    expect(await store.load('s2')).toMatchObject({ league: false, complete: false, final: false });
-
-    const results = fakeApi({ s2: { league: false } });
-    const season = results.api.season;
-    results.api.season = async (id) => ({ ...(await season(id)), results: parseSeasonDocument(tournamentDoc({ '0_c001': { AAAA: { BBBB: { r: 3 } }, BBBB: { AAAA: { r: 2 } } } }), id).results });
-    const resultStore = memoryStore();
-    expect(await load(results.api, resultStore, ['s2'], [], 1)).toMatchObject({ undetermined: true });
-    expect(await resultStore.load('s2')).toMatchObject({ final: false });
-  });
-
-  it('打ち切られた「リーグ外」の候補を黙って飛ばさない (短い通算を完全な結果にしない)', async () => {
-    const fake = fakeApi({ s3: { league: false, truncated: true } });
-    const loaded = await load(fake.api, memoryStore(), ['s3', 's2'], [], 1);
-    expect(loaded?.seasons.map((p) => p.record.tournamentId)).toEqual(['s2']);
-    expect(loaded?.undetermined).toBe(true);
-    const confirmed = await load(fakeApi({ s3: { league: false } }).api, memoryStore(), ['s3', 's2'], [], 1);
-    expect(confirmed?.undetermined).toBe(false);
-  });
-
-  it('終了ゲームが人数不一致・勝ちレッグの欠けで除外されるシーズンは final にしない (次の表示で読み直す)', async () => {
-    const short = fakeApi();
-    tamper(short.api, (list) => ({ ...list, games: list.games.map((g, i) => (i === 0 ? { ...g, sides: [{ ...g.sides[0], members: g.sides[0].members.slice(1) }, g.sides[1]] as typeof g.sides } : g)) }));
-    const noResult = fakeApi();
-    tamper(noResult.api, (list) => ({ ...list, games: list.games.map((g, i) => (i === 0 ? { ...g, sides: [{ ...g.sides[0], legsWon: null }, g.sides[1]] as typeof g.sides } : g)) }));
-    for (const fake of [short, noResult]) {
-      const loaded = await run(fake.api, memoryStore(), ['s2'], [], 1);
-      // 表示と保存には使う (毎回の表示が古い保存へ戻らないように)。確定だけを保留する。
-      expect(loaded?.[0].record).toMatchObject({ complete: true, final: false });
-    }
-  });
-
-  it('ディビジョン表が一部欠けて、ゲームや公式結果が表にない部門を指すときは、欠けた応答とする', async () => {
-    const games = fakeApi();
-    tamper(games.api, (list) => ({ ...list, games: list.games.map((g, i) => (i === 0 ? { ...g, tmid: g.tmid!.replace('_lg_0_', '_lg_1_') } : g)) }));
-    const results = fakeApi();
-    const season = results.api.season;
-    results.api.season = async (id) => ({ ...(await season(id)), results: parseSeasonDocument(tournamentDoc({ '1_c009': { AAAA: { BBBB: { r: 0 } }, BBBB: { AAAA: { r: 0 } } } }), id).results });
-    for (const fake of [games, results]) {
-      const loaded = await run(fake.api, memoryStore(), ['s2'], [], 1);
-      expect(loaded?.[0].record).toMatchObject({ complete: false, final: false });
-    }
-  });
-});
-
 describe('過去シーズンの読み込み', () => {
   it('探索の上限まで調べても必要な数がそろわなければ capped (短い通算を完全な結果にしない)', async () => {
     const ids = Array.from({ length: 14 }, (_, i) => `n${i}`);
     const spec = Object.fromEntries(ids.map((id) => [id, { league: false }]));
     const loaded = await load(fakeApi(spec).api, memoryStore(), ids, [], 3);
-    expect(loaded).toEqual({ seasons: [], capped: true, undetermined: false });
+    expect(loaded).toEqual({ seasons: [], capped: true });
     const few = await load(fakeApi().api, memoryStore(), ['s2'], [], 3);
     expect(few?.capped).toBe(false);
   });
@@ -240,6 +182,46 @@ describe('欠けた応答を確定にしない', () => {
     const store = memoryStore();
     await run(fakeApi({ champ: { league: false } }).api, store, ['champ'], [], 1);
     expect(await store.load('champ')).toMatchObject({ league: false, final: true });
+  });
+
+  it.each([
+    ['全行が読めない', {}, { games: [], unreadable: 4 }],
+    ['公式結果はあるのに一覧が空', { results: new Map([['0_x', new Map()]]) }, { games: [] }],
+    ['一覧が打ち切られて空', {}, { games: [], truncated: true }],
+  ])('ディビジョンが空で%sときは、リーグ外とせず、欠けとして通算の候補に残す', async (_name, doc, gamesList) => {
+    const fake = fakeApi();
+    const { season, seasonGames } = fake.api;
+    fake.api.season = async (id) => ({ ...(await season(id)), divisions: [], results: new Map(), ...doc });
+    fake.api.seasonGames = async (id) => ({ ...(await seasonGames(id)), ...gamesList });
+    const seasons = await run(fake.api, memoryStore(), ['s2'], [], 1);
+    expect(seasons?.map((x) => [x.complete, x.record.league, x.record.final])).toEqual([[false, true, false]]);
+  });
+
+  it.each([
+    ['片側の人数が欠けた', (side: { members: unknown[] }) => ({ ...side, members: side.members.slice(1) })],
+    ['勝ちレッグ数が欠けた', (side: { members: unknown[] }) => ({ ...side, legsWon: null })],
+  ])('%s終了ゲームがあれば final にしない', async (_name, damage) => {
+    const fake = fakeApi();
+    const seasonGames = fake.api.seasonGames;
+    fake.api.seasonGames = async (id) => {
+      const loaded = await seasonGames(id);
+      return { ...loaded, games: loaded.games.map((g, i) => (i ? g : { ...g, sides: [damage(g.sides[0]), g.sides[1]] as typeof g.sides })) };
+    };
+    const seasons = await run(fake.api, memoryStore(), ['s2'], [], 1);
+    expect(seasons?.[0].record).toMatchObject({ complete: false, final: false });
+  });
+
+  it('ディビジョン表が一部欠けた (ゲームの部門が表にない) ときは final にしない', async () => {
+    const fake = fakeApi();
+    const seasonGames = fake.api.seasonGames;
+    fake.api.seasonGames = async (id) => {
+      const loaded = await seasonGames(id);
+      return { ...loaded, games: loaded.games.map((g) => ({ ...g, tmid: g.tmid!.replace('_lg_0_', '_lg_1_') })) };
+    };
+    fake.api.season = ((season) => async (id: string) => ({ ...(await season(id)), results: new Map() }))(fake.api.season);
+    const seasons = await run(fake.api, memoryStore(), ['s2'], [], 1);
+    expect(seasons?.[0].record.matches.every((m) => m.division === 1)).toBe(true);
+    expect(seasons?.[0].record).toMatchObject({ complete: false, final: false });
   });
 
   it('同じカードの同じ枠に複数の行があれば、開始時刻の新しい行だけを通算に使う (再試合)', async () => {

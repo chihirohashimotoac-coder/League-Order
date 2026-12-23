@@ -65,19 +65,6 @@ describe('useCumulativeMoneyball', () => {
     expect((await loadSeasonRecord('lg', 's3'))?.final).toBe(true);
   });
 
-  it('リーグ戦か確かめられない過去シーズンがあれば、短い通算を保存しない', async () => {
-    const fake = fakeApi();
-    const { season, seasonGames } = fake.api;
-    fake.api.season = async (id) => (id === 's3' ? { ...(await season(id)), divisions: [] } : season(id));
-    fake.api.seasonGames = async (id) => (id === 's3' ? { ...(await seasonGames(id)), games: [], truncated: true } : seasonGames(id));
-    const hook = renderHook((p: Props) => useCumulativeMoneyball(p), { initialProps: base(fake.api, await latest(fake)) });
-    await waitFor(() => expect(hook.result.current.result?.cumulative?.seasons.map((s) => s.id)).toEqual(['s1', 's2', 's4']), { timeout: 5000 });
-    expect(hook.result.current.notice).toContain('欠け');
-    expect(hook.result.current.retry).toBeDefined();
-    await new Promise((resolve) => setTimeout(resolve, 100));
-    expect(await loadCumulative('lg', 's4')).toBeNull();
-  });
-
   it('二度目は過去シーズンを n01 に聞かない (最新シーズンの 3DA だけ)', async () => {
     const first = fakeApi();
     const data = await latest(first);

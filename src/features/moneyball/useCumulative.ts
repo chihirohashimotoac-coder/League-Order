@@ -98,7 +98,7 @@ export function useCumulativeMoneyball({
       });
       if (!past || !alive) return;
       const records = [...past.seasons.map((p) => p.record).reverse(), latest.record];
-      const complete = latest.complete && !past.capped && !past.undetermined && past.seasons.every((p) => p.complete);
+      const complete = latest.complete && !past.capped && past.seasons.every((p) => p.complete);
       const result = computeCumulative(records);
       setLive({ key, result, withoutStats: rows === null ? '3DA を取得できませんでした' : null, complete, short: past.capped });
       await saveSeasonRecord(latest.record);

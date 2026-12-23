@@ -52,7 +52,7 @@ export function computeCumulative(seasons: readonly CumulativeSeasonInput[], bas
   const perDivision = new Map<string, Map<number, number>>();
   const perSeason = new Map<string, number[]>();
   let matchCount = 0;
-  // 部門表にない部門のゲーム: その部門は連結の判定に入らないので、総合順位とは言えない。
+  // ゲームの部門が部門表にない (表の欠け): つながりを確かめられない。
   let missingDivision = false;
 
   seasons.forEach((season, index) => {
