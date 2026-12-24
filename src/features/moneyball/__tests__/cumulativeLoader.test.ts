@@ -343,6 +343,17 @@ describe('終了したシーズンの、n01 側に残った軽微な不備 (TDO 
     expect([past.record.league, past.complete, past.record.final]).toEqual([true, false, false]);
   });
 
+  it('チーム戦の設定が欠け、全試合の tmid も解析できない (応答の欠け): 通算対象外で確定せず、次の読み込みで回復する', async () => {
+    const store = memoryStore();
+    const fake = flawed(40, (games) => games.map((g) => ({ ...g, tmid: 's2_lg_broken' })));
+    const { season } = fake.api;
+    fake.api.season = async (id) => ({ ...(await season(id)), teamGames: false });
+    const [past] = (await run(fake.api, store, ['s2'], [], 1))!;
+    expect([past?.record.league, past?.complete, past?.record.final]).toEqual([true, false, false]);
+    const [again] = (await run(fakeApi().api, store, ['s2'], [], 1))!;
+    expect([again.complete, again.record.final]).toEqual([true, true]);
+  });
+
   it.each([null, 's2_lg_broken'])('どのカードか分からない終了ゲーム (tmid: %s) があれば、確定しない', async (tmid) => {
     const [past] = (await run(flawed(40, first((g) => ({ ...g, tmid }))).api, memoryStore(), ['s2'], [], 1))!;
     expect([past.complete, past.record.final]).toEqual([false, false]);
