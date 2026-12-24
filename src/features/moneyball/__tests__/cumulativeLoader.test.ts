@@ -354,6 +354,17 @@ describe('終了したシーズンの、n01 側に残った軽微な不備 (TDO 
     expect([again.complete, again.record.final]).toEqual([true, true]);
   });
 
+  it('個人戦 (order が空) に解析できない tmid があっても、通算の枠は使わず、二度と読まない', async () => {
+    const store = memoryStore();
+    const fake = flawed(40, (games) => games.map((g, i) => ({ ...g, tmid: i ? g.tmid : 's2_lg_broken', sides: g.sides.map((side) => ({ ...side, members: [] })) as unknown as typeof g.sides })));
+    const { season } = fake.api;
+    fake.api.season = async (id) => ({ ...(await season(id)), teamGames: false });
+    expect(await run(fake.api, store, ['s2'], [], 1)).toEqual([]);
+    const again = fakeApi();
+    await run(again.api, store, ['s2'], [], 1);
+    expect(again.calls).toEqual([]);
+  });
+
   it.each([null, 's2_lg_broken'])('どのカードか分からない終了ゲーム (tmid: %s) があれば、確定しない', async (tmid) => {
     const [past] = (await run(flawed(40, first((g) => ({ ...g, tmid }))).api, memoryStore(), ['s2'], [], 1))!;
     expect([past.complete, past.record.final]).toEqual([false, false]);
