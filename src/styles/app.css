@@ -11821,6 +11821,11 @@ html:has(.sheet.elo-help) body {
   background: var(--color-surface-2);
 }
 
+/* 起用傾向の表は accent を最大 55% まで敷く: 明るい黄緑のままだと白い数字が読めない (3.3:1)。 */
+:root[data-theme='stadium'] .usage-table {
+  --color-accent: #8aa52a;
+}
+
 /* ---------------------------------------------------------- ヘッダー・ナビ */
 .app-header {
   min-height: 56px;
@@ -12178,9 +12183,6 @@ html:has(.sheet.elo-help) body {
   position: absolute;
   top: calc(18px + var(--safe-top));
   left: 16px;
-}
-
-.welcome-board .brand-mark {
   background: var(--hero-cta);
   color: var(--hero-cta-ink);
 }
