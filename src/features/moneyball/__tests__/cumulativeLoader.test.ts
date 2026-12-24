@@ -343,9 +343,12 @@ describe('終了したシーズンの、n01 側に残った軽微な不備 (TDO 
     expect([past.record.league, past.complete, past.record.final]).toEqual([true, false, false]);
   });
 
-  it('チーム戦の設定が欠け、全試合の tmid も解析できない (応答の欠け): 通算対象外で確定せず、次の読み込みで回復する', async () => {
+  it.each([
+    ['', (g: Games[number]) => g],
+    ['メンバー ID も欠け、名前だけが残る', (g: Games[number]) => ({ ...g, sides: g.sides.map((side) => ({ ...side, members: side.members.map((m) => ({ ...m, oid: null })) })) as unknown as typeof g.sides })],
+  ])('チーム戦の設定が欠け、全試合の tmid も解析できない (応答の欠け) %s: 通算対象外で確定せず、次の読み込みで回復する', async (_name, strip) => {
     const store = memoryStore();
-    const fake = flawed(40, (games) => games.map((g) => ({ ...g, tmid: 's2_lg_broken' })));
+    const fake = flawed(40, (games) => games.map((g) => strip({ ...g, tmid: 's2_lg_broken' })));
     const { season } = fake.api;
     fake.api.season = async (id) => ({ ...(await season(id)), teamGames: false });
     const [past] = (await run(fake.api, store, ['s2'], [], 1))!;

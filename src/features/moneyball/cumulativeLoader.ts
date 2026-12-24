@@ -54,8 +54,8 @@ export function buildRecord(leagueId: string, input: SeasonGames & { listComplet
   const played = season.results.size > 0 || !rows || rows.length > 0;
   // どのカードか分からない終了ゲームは応答の欠け: 対象外とも言わず (言えば確定して二度と読まない)、確定もしない。
   const unknownCards = input.games.filter((game) => game.finished && cardKey(game.tmid, season.tournamentId) === null);
-  // 個人戦 (`order` が空) の壊れた行では、通算の枠を使わない: チーム戦の根拠 (`oid`) がある行だけ。
-  const league = !listed || unknownCards.some((game) => game.sides.some((side) => side.members.some((member) => !!member.oid))) || hasTeamGame(input) || (input.games.length === 0 && played) || (season.teamGames && (played || input.games.some((game) => game.finished)));
+  // 個人戦 (`order` が空) の壊れた行では、通算の枠を使わない: 出場順がある行だけ (`oid` も欠けうる)。
+  const league = !listed || unknownCards.some((game) => game.sides.some((side) => side.members.length > 0)) || hasTeamGame(input) || (input.games.length === 0 && played) || (season.teamGames && (played || input.games.some((game) => game.finished)));
   // 終了したゲームに欠け (開始時刻・参加者・勝敗、部門表にない部門) があれば、応答の欠けとして扱う。
   const broken = finished ? ['invalid_time', 'unidentified_player'] : ['invalid_time', 'unidentified_player', 'empty_team', 'no_result'];
   // どのカードか分からない終了ゲームも同じ (部門が決まらず、再試合の行とも区別できない)。
