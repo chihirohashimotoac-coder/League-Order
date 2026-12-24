@@ -7,6 +7,7 @@ import { toBaseStats, toMatchInputs } from './adapter';
 import { loadSnapshot, pruneLeagues, saveSnapshot } from './cache';
 import { PARTIAL, checkCards, incomplete } from './completeness';
 import type { MoneyballSnapshot } from './cache';
+import { seasonBases } from './divisionBase';
 import { computeMoneyball } from './eloEngine';
 import type { MoneyballLeagueResult } from './types';
 
@@ -81,11 +82,13 @@ export function useMoneyball({
     const controller = new AbortController();
     const matches = toMatchInputs(season.season, season.games);
     const teams = [...season.season.teams.entries()];
+    const divisions = season.season.divisions.map((d) => d.title);
+    const bases = seasonBases(leagueId, divisions);
     api.playerStats(tournamentId).then(
       (rows) => {
         if (!alive) return;
         const players = toBaseStats(rows);
-        const result = computeMoneyball(matches, players);
+        const result = computeMoneyball(matches, players, bases);
         // 成功の応答でも 3DA が 1 件もなければ、取得の失敗と同じ扱い (保存済みを優先し、保存しない)。
         if (result.players.length > 0 && !players.some((p) => p.compositeStatsValue !== null)) {
           setLive({ key, result, withoutStats: '応答に 3DA がありません' });
@@ -97,12 +100,12 @@ export function useMoneyball({
         // 読めない行、ゲームのない一覧、終了ゲームの項目欠けがある結果は、欠けがありうる。
         const partial = incomplete(season) || matches.length === 0 || Object.keys(result.skipped).some((reason) => reason !== 'unfinished');
         // 見送られた (別のタブのほうが新しい) ときも読み直す。
-        void saveSnapshot({ leagueId, tournamentId, savedAt, title: season.season.title, teams, divisions: season.season.divisions.map((d) => d.title), players, result, partial, settled: checkCards(season).settled }, matches).then(() => {
+        void saveSnapshot({ leagueId, tournamentId, savedAt, title: season.season.title, teams, divisions, players, result, partial, settled: checkCards(season).settled }, matches).then(() => {
           setSaves((n) => n + 1);
           return pruneLeagues(leagueId, controller.signal);
         });
       },
-      (error: unknown) => alive && setLive({ key, result: computeMoneyball(matches, []), withoutStats: describeN01Error(error) }),
+      (error: unknown) => alive && setLive({ key, result: computeMoneyball(matches, [], bases), withoutStats: describeN01Error(error) }),
     );
     return () => {
       alive = false;

@@ -1,6 +1,7 @@
 import { ALGO_VERSION, CACHED_LEAGUES } from './config';
-import { CUMULATIVE_RESULT_VERSION, computeCumulative } from './cumulative';
+import { CUMULATIVE_RESULT_VERSION, appearances, computeCumulative, countedAppearances } from './cumulative';
 import type { CumulativeSeasonInput } from './cumulative';
+import { seasonBases } from './divisionBase';
 import { computeMoneyball } from './eloEngine';
 import { validateMatch } from './normalize';
 import type { MoneyballLeagueResult, MoneyballMatchInput, PlayerBaseStats } from './types';
@@ -112,7 +113,7 @@ export async function saveSnapshot(snapshot: Omit<MoneyballSnapshot, 'key'>, mat
 
 /**
  * 保存した結果。`tournamentId` が分からない (オフラインでシーズン一覧を読めない) ときは、そのリーグの
- * 最後に保存したもの。計算式が変わっていれば、保存した試合から作り直す。
+ * 最後に保存したもの。計算式が変わっていれば、保存した試合と部門名から作り直す (そろわなければ読まない)。
  */
 export function loadSnapshot(leagueId: string, tournamentId: string | null): Promise<MoneyballSnapshot | null> {
   return withDb(async (db) => {
@@ -125,7 +126,11 @@ export function loadSnapshot(leagueId: string, tournamentId: string | null): Pro
     if (!found) return null;
     if (found.result.algoVersion === ALGO_VERSION) return found;
     const matches = (await done(tx.objectStore(MATCHES).getAll(keysOf(found.tournamentId)))) as MoneyballMatchInput[];
-    return { ...found, result: computeMoneyball(matches, found.players) };
+    if (!found.divisions) return null;
+    const result = computeMoneyball(matches, found.players, seasonBases(leagueId, found.divisions));
+    // 数えたゲームが保存に残っていない: 残りだけで計算すると、所属も初期値も変わる。
+    // shortcut: 使えるゲームの条件 (`validateMatch`) を変えた版では数が合わず、n01 から読み直すまで表示できない。条件を変えるときに見直す。
+    return result.matchCount === found.result.matchCount ? { ...found, result } : null;
   });
 }
 
@@ -184,7 +189,6 @@ export const SEASON_RECORD_VERSION = 3;
 /** 通算の元になる、1 シーズン分の入力。 */
 export interface SeasonRecord extends CumulativeSeasonInput {
   key: string;
-  leagueId: string;
   /** リーグ戦 (ディビジョンのある大会) か。年間王者決定戦などは通算に入れない。 */
   league: boolean;
   /** 試合一覧と 3DA を欠けなく読めた (まだ終了していなくてもよい)。欠けた読み込みで、欠けのない保存を置き換えない。 */
@@ -198,16 +202,33 @@ export interface SeasonRecord extends CumulativeSeasonInput {
 export const seasonKey = (leagueId: string, tournamentId: string): string => `${leagueId}|${tournamentId}`;
 
 /**
+ * 保存した通算が数えたゲームが、シーズンの記録に残っていない。季ごとに比べる (別の季で増えた分と相殺しない)。
+ * 進行中の季は通算の保存より後に更新されうるので、増えた分は欠けとしない。
+ * shortcut: n01 が削除したゲームとは区別できず、通算を保存し直すまで読まない。`validateMatch` の条件を変えるときも見直す。
+ */
+const lostGames = (record: SeasonRecord, counted: CumulativeSnapshot | undefined): boolean => {
+  const index = counted?.seasonIds.indexOf(record.tournamentId) ?? -1;
+  return index >= 0 && appearances(record.matches) < countedAppearances(counted!.result, index, counted!.seasonIds.length);
+};
+
+/**
  * 通算の保存。シーズンごとの入力 (`final` なら不変) と、計算済みの結果。どの失敗も例外にしない。
  * shortcut: `final` のシーズンは n01 側で後から訂正されても読み直さない (通算は参考指標)。訂正を反映する
  * 手段が要るときは `version` を上げる。
+ * `shownId`: 表示中の通算のシーズン。その保存が数えたゲームが欠けた記録は、ないものとして読み直させる。
  */
-export async function loadSeasonRecord(leagueId: string, tournamentId: string): Promise<SeasonRecord | null> {
-  const found = await withDb((db) => done(db.transaction(SEASONS).objectStore(SEASONS).get(seasonKey(leagueId, tournamentId))));
-  return found && (found as SeasonRecord).version === SEASON_RECORD_VERSION ? (found as SeasonRecord) : null;
+export async function loadSeasonRecord(leagueId: string, tournamentId: string, shownId?: string): Promise<SeasonRecord | null> {
+  return withDb(async (db) => {
+    const tx = db.transaction([SEASONS, CUMULATIVES]);
+    const [found, counted] = (await Promise.all([
+      done(tx.objectStore(SEASONS).get(seasonKey(leagueId, tournamentId))),
+      shownId ? done(tx.objectStore(CUMULATIVES).get(seasonKey(leagueId, shownId))) : undefined,
+    ])) as [SeasonRecord | undefined, CumulativeSnapshot | undefined];
+    return found && found.version === SEASON_RECORD_VERSION && !lostGames(found, counted) ? found : null;
+  });
 }
 
-/** `final` の保存は上書きしない。欠けのない保存を欠けた取得で置き換えない。ほかは、新しい取得で置き換える (別のタブのほうが新しければ見送る)。 */
+/** `final` の保存は、ゲームの多い `final` でだけ上書きする (欠けた記録を直す)。欠けのない保存を欠けた取得で置き換えない。ほかは、新しい取得で置き換える (別のタブのほうが新しければ見送る)。 */
 export async function saveSeasonRecord(record: SeasonRecord): Promise<void> {
   await withDb(
     (db) =>
@@ -217,8 +238,9 @@ export async function saveSeasonRecord(record: SeasonRecord): Promise<void> {
         const held = store.get(record.key);
         held.onsuccess = () => {
           const kept = held.result as SeasonRecord | undefined;
+          const repairs = kept?.final && record.final && appearances(record.matches) > appearances(kept.matches);
           // 欠けのない保存を優先する (取得を始めた順や時刻より)。同じ状態どうしなら新しいほう。
-          if (!kept || kept.version !== SEASON_RECORD_VERSION || (!kept.final && (record.complete !== kept.complete ? record.complete : kept.savedAt <= record.savedAt))) store.put(record);
+          if (!kept || kept.version !== SEASON_RECORD_VERSION || repairs || (!kept.final && (record.complete !== kept.complete ? record.complete : kept.savedAt <= record.savedAt))) store.put(record);
         };
         tx.oncomplete = () => resolve();
         tx.onabort = () => reject(tx.error);
@@ -259,7 +281,7 @@ export async function saveCumulative(snapshot: Omit<CumulativeSnapshot, 'key'>):
 
 /**
  * 保存した通算。`tournamentId` が分からない (オフラインでシーズン一覧を読めない) ときは、そのリーグの最後に
- * 保存したもの。計算式が変わっていれば、保存したシーズンの入力から作り直す (入力がそろわなければ読まない)。
+ * 保存したもの。計算式が変わっていれば、保存したシーズンの入力から作り直す (入力がそろわない・試合が欠けたなら読まない)。
  */
 export function loadCumulative(leagueId: string, tournamentId: string | null): Promise<CumulativeSnapshot | null> {
   return withDb(async (db) => {
@@ -271,7 +293,7 @@ export function loadCumulative(leagueId: string, tournamentId: string | null): P
     if (!found) return null;
     if (found.result.algoVersion === CUMULATIVE_RESULT_VERSION) return found;
     const records = (await Promise.all(found.seasonIds.map((id) => done(tx.objectStore(SEASONS).get(seasonKey(leagueId, id)))))) as (SeasonRecord | undefined)[];
-    if (records.some((r) => !r || r.version !== SEASON_RECORD_VERSION || !r.league || !r.complete)) return null;
+    if (records.some((r) => !r || r.version !== SEASON_RECORD_VERSION || !r.league || !r.complete || lostGames(r, found))) return null;
     return { ...found, result: computeCumulative(records as SeasonRecord[]) };
   });
 }

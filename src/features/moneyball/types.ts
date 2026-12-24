@@ -55,7 +55,7 @@ export interface PlayerMoneyballMetrics {
   elo: number;
   /** 直近のゲームでの変動。 */
   lastDelta: number;
-  /** 初期値と、各ゲーム後の Elo (古い順)。 */
+  /** 初期値 (所属部門の基準レート) と、各ゲーム後の Elo (古い順)。 */
   history: number[];
   upsetGames: number;
   upsetWins: number;

@@ -9,7 +9,7 @@ import type { MatchesApi } from '../../matches/api';
 import { parseGameRows, parseSeasonDocument } from '../../matches/parse';
 import { c001Rows, list, tournamentDoc, TDID } from '../../matches/testFixtures';
 import type { SeasonData } from '../../matches/ui/useMatchContext';
-import { SEASON_RECORD_VERSION, loadCumulative, loadSeasonRecord, saveCumulative, saveSeasonRecord } from '../cache';
+import { MONEYBALL_DB_NAME, SEASON_RECORD_VERSION, loadCumulative, loadSeasonRecord, saveCumulative, saveSeasonRecord } from '../cache';
 import { CACHED_LEAGUES } from '../config';
 import { CUMULATIVE_RESULT_VERSION } from '../cumulative';
 import { MoneyballSection, MoneyballStats, seasonShortLabel } from '../ui/MoneyballViews';
@@ -170,6 +170,70 @@ describe('useCumulativeMoneyball', () => {
     const rebuilt = await loadCumulative('lg', 's4');
     expect(rebuilt?.result.algoVersion).toBe(CUMULATIVE_RESULT_VERSION);
     expect(rebuilt?.result.players.length).toBe(saved.result.players.length);
+  });
+});
+
+describe('旧版の通算が残り、確定済みのシーズン記録から試合が欠けている端末', () => {
+  /** 4 季を保存したあと、通算を旧版にし、s2 の記録から 1 試合を抜く (アプリの保存処理は通さない)。 */
+  async function damaged(): Promise<{ matchCount: number; games: number }> {
+    const fake = fakeApi();
+    renderHook((p: Props) => useCumulativeMoneyball(p), { initialProps: base(fake.api, await latest(fake)) });
+    const saved = await waitFor(async () => {
+      const snapshot = await loadCumulative('lg', 's4');
+      expect(snapshot).not.toBeNull();
+      return snapshot!;
+    }, { timeout: 5000 });
+    cleanup();
+    await saveCumulative({ ...saved, result: { ...saved.result, algoVersion: '1.1.0/1.0.1' } });
+    const record = (await loadSeasonRecord('lg', 's2'))!;
+    expect(record.final).toBe(true);
+    const db = await new Promise<IDBDatabase>((resolve) => {
+      const open = indexedDB.open(MONEYBALL_DB_NAME);
+      open.onsuccess = () => resolve(open.result);
+    });
+    await new Promise<void>((resolve) => {
+      const tx = db.transaction('season_cache', 'readwrite');
+      tx.objectStore('season_cache').put({ ...record, matches: record.matches.slice(1) });
+      tx.oncomplete = () => resolve();
+    });
+    db.close();
+    return { matchCount: saved.result.matchCount, games: record.matches.length };
+  }
+
+  it('オンライン: 欠けた季だけを n01 から読み直し、全試合の通算を出して保存も直す', async () => {
+    const full = await damaged();
+    const fake = fakeApi();
+    const shown: number[] = [];
+    const hook = renderHook((p: Props) => {
+      const view = useCumulativeMoneyball(p);
+      if (view.result) shown.push(view.result.matchCount);
+      return view;
+    }, { initialProps: base(fake.api, await latest(fake)) });
+    await waitFor(() => expect(hook.result.current.result).not.toBeNull(), { timeout: 5000 });
+    await waitFor(async () => expect((await loadCumulative('lg', 's4'))?.result.matchCount).toBe(full.matchCount));
+    expect(new Set(shown)).toEqual(new Set([full.matchCount]));
+    expect(fake.calls.filter((c) => /^season:s[123]$/u.test(c))).toEqual(['season:s2']);
+    expect((await loadSeasonRecord('lg', 's2'))?.matches).toHaveLength(full.games);
+    cleanup();
+    // 直ったあとは、また確定済みとして読み直さない。
+    const again = fakeApi();
+    const next = renderHook((p: Props) => useCumulativeMoneyball(p), { initialProps: base(again.api, await latest(again)) });
+    await waitFor(() => expect(next.result.current.isStale).toBe(false));
+    await waitFor(() => expect(next.result.current.result?.matchCount).toBe(full.matchCount));
+    expect(again.calls.filter((c) => /:s[123]$/u.test(c))).toEqual([]);
+  });
+
+  it('オフライン・読み直しの失敗: 残りだけの通算を出さず、理由 (と再試行) を出す', async () => {
+    await damaged();
+    const fake = fakeApi({ failing: new Set(['s2']) });
+    const offline = renderHook((p: Props) => useCumulativeMoneyball(p), { initialProps: base(fake.api, null, { seasons: null, failure: 'n01 に接続できませんでした' }) });
+    await new Promise((resolve) => setTimeout(resolve, 100));
+    expect([offline.result.current.result, offline.result.current.loading, offline.result.current.notice]).toEqual([null, false, 'n01 に接続できませんでした']);
+    cleanup();
+    const limited = renderHook((p: Props) => useCumulativeMoneyball(p), { initialProps: base(fake.api, await latest(fake)) });
+    await waitFor(() => expect(limited.result.current.retry).toBeTypeOf('function'), { timeout: 5000 });
+    expect(limited.result.current.result).toBeNull();
+    expect(limited.result.current.notice).toBeTruthy();
   });
 });
 

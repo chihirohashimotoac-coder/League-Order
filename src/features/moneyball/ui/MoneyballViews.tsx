@@ -4,7 +4,7 @@ import { divisionLabel } from '../../../domain/n01/division';
 import { Sparkline } from '../../matches/ui/PlayerCard';
 import { matchesQuery } from '../../matches/ui/rankingList';
 import { formatClock } from '../../matches/ui/useMatchContext';
-import { DEFAULT_MIN_MATCHES, UPSET_ELO_DIFF_THRESHOLD } from '../config';
+import { DEFAULT_MIN_MATCHES, DIVISION_ELO_STEP, INITIAL_ELO, SOFT_RESET_KEEP, UPSET_ELO_DIFF_THRESHOLD } from '../config';
 import type { MoneyballTag, PlayerMoneyballMetrics } from '../types';
 import type { MoneyballView } from '../useMoneyball';
 import { EloHelpSheet } from './EloHelpSheet';
@@ -287,7 +287,8 @@ export function MoneyballStats({
           {/* 既定の並び (総合Elo) の説明は一覧の下に置く: 360×800 で 1 位を画面内に。 */}
           <p className="tiny muted">
             {view.result.matchCount}試合を集計{skipped ? ` (人数不足・未終了などの${skipped}試合は除外)` : ''}{info?.cardGaps ? ` (ほかに、公式結果より記録の少ないカードが${info.cardGaps}件)` : ''}。試合はゲーム (シングルス・ダブルス・ガロンの 1 枠) を数えます。
-            {scope === 'cumulative' ? '初期値 1500。シーズンの切れ目で差を 75% に縮めて引き継ぎます。' : '初期値 1500。シーズンごとにリセットします。'}
+            {divided ? `初期値は所属ディビジョンの基準値 (中央 ${INITIAL_ELO}、隣との差 ${DIVISION_ELO_STEP}点。上下関係が分からなければ一律 ${INITIAL_ELO})。` : `初期値 ${INITIAL_ELO}。`}
+            {scope === 'cumulative' ? `シーズンの切れ目で、${divided ? '新しい所属の基準値' : INITIAL_ELO}との差を ${SOFT_RESET_KEEP * 100}% にして引き継ぎます。` : 'シーズンごとにリセットします。'}
           </p>
         </>
       )}
