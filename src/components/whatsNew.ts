@@ -3,8 +3,9 @@ import { CHANGELOG, releaseNotes, type ChangelogEntry } from '../data/changelog'
 /**
  * 「今回のアップデート」を確認済みの版 (この端末の localStorage)。
  *
- * - 起動中の版に利用者向けの項目があり、確認済みの版がそれより古い (または記録がない) ときだけ案内する。
- * - 旧版へ戻した (確認済みの版のほうが新しい) ときは案内しない。複数の版を飛ばしたときは起動した版だけ。
+ * - 確認済みの版が起動中の版より古い (または記録がない) ときだけ、利用者向けの項目を案内する。
+ * - 旧版へ戻した (確認済みの版のほうが新しい) ときは案内しない。
+ * - 確認済みの版より新しい項目は、飛ばした版の分もまとめて出す。記録がない・読めない端末には、起動した版の分だけ。
  * - 保存できない環境でもアプリは動き、同じ起動中は `dismissedThisRun` で 2 回目を開かない。
  */
 export const WHATS_NEW_STORAGE_KEY = 'league-order:whats-new-seen';
@@ -50,7 +51,8 @@ export function pendingWhatsNew(
 ): ChangelogEntry[] {
   if (dismissedThisRun) return [];
   if (seen !== null && compareVersions(seen, version) >= 0) return [];
-  return releaseNotes(version, log);
+  if (seen === null || !parseVersion(seen)) return releaseNotes(version, log);
+  return log.filter((entry) => !entry.internal && compareVersions(entry.version, seen) > 0 && compareVersions(entry.version, version) <= 0);
 }
 
 /**

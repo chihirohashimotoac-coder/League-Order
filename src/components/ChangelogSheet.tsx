@@ -53,7 +53,7 @@ export function ChangelogSheet({ onClose }: { onClose: () => void }): React.JSX.
 }
 
 /**
- * 更新後の初回に出す「今回のアップデート」。起動中の版の利用者向け項目 (更新履歴と同じデータ) を表示する。
+ * 更新後の初回に出す「今回のアップデート」。前に確認した版より新しい利用者向け項目 (更新履歴と同じデータ) を表示する。
  * 閉じる操作 (×・Escape・背景・「閉じる」) はすべて `onClose`、「更新履歴を見る」は `onShowHistory`。
  */
 export function WhatsNewSheet({

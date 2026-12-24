@@ -15,7 +15,7 @@ export interface ChangelogEntry {
   items: string[];
   /**
    * その時点のアプリの版番号 (マージ時の main の package.json)。同じ版で入った PR は同じ値。
-   * この版の利用者向けの項目 (internal でないもの) が、更新後の初回の「今回のアップデート」に出る。
+   * 前に確認した版より新しい、利用者向けの項目 (internal でないもの) が、更新後の初回の「今回のアップデート」に出る。
    */
   version: string;
   /** True for changes that leave the app's behaviour as it was (tests, docs, tooling). */
@@ -29,6 +29,18 @@ export interface ChangelogEntry {
  * (手順は README の「更新履歴と版番号」)。
  */
 export const CHANGELOG: ChangelogEntry[] = [
+  {
+    id: 'pr-98',
+    prs: [98],
+    version: '1.22.1',
+    date: '2026-12-25',
+    title: '「今回のアップデート」に、見ていない版の変更もまとめて表示',
+    items: [
+      'しばらくアプリを開かずに版がいくつか進んだとき、「今回のアップデート」に、最後に確認した版より新しい変更をまとめて新しい順に出すようにしました。これまでは、開いた版の変更だけを出していました',
+      'はじめて使う端末には、これまでどおり、開いた版の変更だけを出します。これまでの変更は「更新履歴」でいつでも読めます',
+      '観戦画面のハリマルの反応を確かめる自動テストを安定させました。ハリマルの動きは変わりません',
+    ],
+  },
   {
     id: 'pr-97',
     prs: [97],
@@ -877,7 +889,7 @@ export const CHANGELOG: ChangelogEntry[] = [
 /** The newest version number in the history. Must equal __APP_VERSION__. */
 export const CHANGELOG_LATEST_VERSION: string = CHANGELOG[0]?.version ?? '';
 
-/** その版の利用者向けの項目 (「今回のアップデート」に出すもの)。 */
+/** その版の利用者向けの項目 (確認の記録がない端末で「今回のアップデート」に出すもの)。 */
 export function releaseNotes(version: string, log: readonly ChangelogEntry[] = CHANGELOG): ChangelogEntry[] {
   return log.filter((entry) => entry.version === version && !entry.internal);
 }

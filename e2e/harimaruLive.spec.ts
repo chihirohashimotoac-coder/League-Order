@@ -244,15 +244,15 @@ const harimaruReady = (page: Page): Promise<boolean> =>
   );
 
 /**
- * 新しい投てき (visits) を、ハリマルが演出できる状態のときに届く取得で届ける。
+ * 新しい出来事 (change で `game` に加える変更: 投てき・試合の終了など) を、ハリマルが演出できる状態のときに届く取得で届ける。
  * 1. ライブの取得を保留する (応答の中身は、保留を解いた時点の `game` から作る)。
  * 2. 保留している間に時計を止め、仮想時間を少しずつ進めて、演出できる状態になるのを待つ。
- * 3. なったら、投てきを足して保留を解く。時計は止まったままなので、届いて反応するまで状態は変わらない。
+ * 3. なったら、変更を加えて保留を解く。時計は止まったままなので、届いて反応するまで状態は変わらない。
  *    ならなければ (取得の打ち切り 12 秒より前に)、変化なしの応答を返し、次の取得でやり直す。
  * カード裏・跳んでいる途中・登場の途中に届いて、3 秒の待ちの上限で捨てる・休止中として捨てる回を作らない
  * (待ちの上限と捨てる仕様はそのまま)。届けたあとは時計を実時間で進む状態に戻す。
  */
-async function deliverWhenReady(page: Page, game: LiveGame, visits: Visit[]): Promise<void> {
+async function deliverWhenReady(page: Page, game: LiveGame, change: () => void): Promise<void> {
   const sprite = page.getByTestId('harimaru');
   const live = (): Promise<string | undefined> => sprite.evaluate((el) => el.dataset.live);
   const before = await live();
@@ -273,7 +273,7 @@ async function deliverWhenReady(page: Page, game: LiveGame, visits: Visit[]): Pr
       ready = await harimaruReady(page);
     }
     if (ready) {
-      game.visits.push(...visits);
+      change();
       game.rev += 1;
     }
     game.hold = undefined;
@@ -320,8 +320,9 @@ test('味方・相手の新しい得点と試合の勝利に、1 回ずつ反応
   test.setTimeout(180_000);
   // 最初の状態: すでに味方の 180 と相手の 140 がある (過去の出来事)。
   const game: LiveGame = { mid: `${LSID}_c2`, schid: 'c2', visits: [{ p: 0, r: 1, score: 180 }, { p: 1, r: 1, score: 140 }], legs: [0, 0], sets: [2, 1], gameEnded: false, cardEnded: false, rev: 0 };
-  // 気まぐれな動作の抽選を毎回同じにする (ライブの途中でジャンプ・よじ登りが盤面の動きで中断され、出直している間 =
-  // 登場前に届いた通常の得点を `dropped:paused` で捨てる回を作らない。捨てるのは設計どおり)。種 4 は次のテストと同じ。
+  // 気まぐれな動作の抽選を毎回同じにする。種 4 は次のテストと同じ。抽選が同じでも、負荷で取得の届く時機はずれるため、
+  // 出来事は deliverWhenReady で届ける (ジャンプ・よじ登りが盤面の動きで中断され、出直している間 = 登場前に届いて
+  // `dropped:paused` で捨てる回を作らない。捨てるのは設計どおり)。
   await seedRandom(page, 4);
   await openNight(page, game);
   await waitHarimaru(page);
@@ -331,28 +332,21 @@ test('味方・相手の新しい得点と試合の勝利に、1 回ずつ反応
   expect((await result()).live).toEqual([]);
 
   // 味方 140 → cheer。
-  game.visits.push({ p: 0, r: 2, score: 140 });
-  await poll(page, game);
+  await deliverWhenReady(page, game, () => game.visits.push({ p: 0, r: 2, score: 140 }));
   await page.clock.runFor(1_500);
   // 相手 100 → anxious (得点のクールダウンのあと)。
   await page.clock.runFor(4_500);
-  game.visits.push({ p: 1, r: 2, score: 100 });
-  await poll(page, game);
+  await deliverWhenReady(page, game, () => game.visits.push({ p: 1, r: 2, score: 100 }));
   await page.clock.runFor(1_500);
   // 味方 180 → surprise180 (クールダウンを受けない。左向きで掲げる)。
-  game.visits.push({ p: 0, r: 3, score: 180 });
-  await poll(page, game);
+  await deliverWhenReady(page, game, () => game.visits.push({ p: 0, r: 3, score: 180 }));
   await page.clock.runFor(2_000);
   // 味方 26 → panic。
   await page.clock.runFor(4_500);
-  game.visits.push({ p: 1, r: 3, score: 60 }, { p: 0, r: 4, score: 26 });
-  await poll(page, game);
+  await deliverWhenReady(page, game, () => game.visits.push({ p: 1, r: 3, score: 60 }, { p: 0, r: 4, score: 26 }));
   await page.clock.runFor(1_500);
   // 対戦の終了: 味方がゲーム数 4-1 で勝利 → victory (1 回だけ)。
-  game.sets = [4, 1];
-  game.gameEnded = true;
-  game.cardEnded = true;
-  await poll(page, game);
+  await deliverWhenReady(page, game, () => Object.assign(game, { sets: [4, 1], gameEnded: true, cardEnded: true }));
   await page.clock.runFor(1_500);
   await poll(page, game);
   await page.clock.runFor(1_500);
@@ -413,7 +407,7 @@ test('過去の Leg から戻った直後: 閲覧中の得点には反応せず�
   expect(await page.evaluate(() => window.scrollY)).toBe(0);
   await waitHarimaru(page);
   // 相手 60・味方 180 の新しいラウンド → 180 を 1 回 (得点表にも載る)。ハリマルが演出できる状態のときに届ける。
-  await deliverWhenReady(page, game, [{ p: 1, r: 2, score: 60 }, { p: 0, r: 3, score: 180 }]);
+  await deliverWhenReady(page, game, () => game.visits.push({ p: 1, r: 2, score: 60 }, { p: 0, r: 3, score: 180 }));
   // 演出が終わるまで進める。
   await page.clock.runFor(4_500);
   // 同じ応答の再取得 (`changed: 0` と、同じ内容の `changed: 1`) では増えない。
