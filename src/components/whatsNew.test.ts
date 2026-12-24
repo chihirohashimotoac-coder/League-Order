@@ -49,8 +49,16 @@ describe('pendingWhatsNew', () => {
     expect(pendingWhatsNew('1.14.0', null, LOG).map((e) => e.id)).toEqual(['pr-8', 'pr-6']);
   });
 
-  it('shows after an update from an older version, and only the running version (skipped versions are not listed)', () => {
-    expect(pendingWhatsNew('1.14.0', '1.12.0', LOG).map((e) => e.id)).toEqual(['pr-8', 'pr-6']);
+  it('shows every user-facing entry after the last version seen, newest first, including skipped versions', () => {
+    expect(pendingWhatsNew('1.14.0', '1.13.0', LOG).map((e) => e.id)).toEqual(['pr-8', 'pr-6']);
+    expect(pendingWhatsNew('1.14.0', '1.12.0', LOG).map((e) => e.id)).toEqual(['pr-8', 'pr-6', 'pr-5']);
+    // 版は数として比べる (1.9.0 は 1.12.0 より古い)。
+    expect(pendingWhatsNew('1.14.0', '1.9.0', LOG).map((e) => e.id)).toEqual(['pr-8', 'pr-6', 'pr-5']);
+  });
+
+  it('shows skipped versions even when the running version has no user-facing entries, and nothing newer than it', () => {
+    expect(pendingWhatsNew('1.15.0', '1.13.0', LOG).map((e) => e.id)).toEqual(['pr-8', 'pr-6']);
+    expect(pendingWhatsNew('1.13.0', '1.12.0', LOG).map((e) => e.id)).toEqual(['pr-5']);
   });
 
   it('does not show again for the same version, nor after rolling back to an older one', () => {

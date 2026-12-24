@@ -97,6 +97,11 @@ test('an older recorded version shows it; a newer one (rolled back) does not', a
   });
   await openSample(page);
   await expect(notice(page)).toBeVisible();
+  // 飛ばした版の項目も新しい順に並び、長くても閉じる操作は画面に残る。
+  const versions = await notice(page).locator('[data-version]').evaluateAll((els) => els.map((el) => el.getAttribute('data-version')));
+  expect(versions[0]).toBe(APP_VERSION);
+  expect(versions).toContain('1.21.0');
+  await expect(notice(page).getByRole('button', { name: '更新履歴を見る' })).toBeInViewport();
 
   await page.evaluate(() => localStorage.setItem('league-order:whats-new-seen', '99.0.0'));
   await page.reload();
