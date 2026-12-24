@@ -11651,6 +11651,7 @@ html:has(.sheet.elo-help) body {
   --hero-success: #8df0bb;
   --hero-warning: #ffd98a;
   --hero-danger: #ffc9c4;
+  --hero-updated: #ffc49a;
 }
 
 :root[data-theme='stadium'] {
@@ -11863,6 +11864,7 @@ html:has(.sheet.elo-help) body {
   --color-accent-tint: #1d2bb8;
   --color-accent: #ffffff;
   --color-btn-hover: #1d2bb8;
+  --color-selection: rgb(0 0 0 / 55%);
   color: #ffffff;
   box-shadow: none;
 }
@@ -11889,6 +11891,8 @@ html:has(.sheet.elo-help) body {
   --color-success: var(--hero-success);
   --color-warning: var(--hero-warning);
   --color-danger: var(--hero-danger);
+  --color-updated: var(--hero-updated);
+  --color-selection: rgb(0 0 0 / 55%);
   --color-input: var(--hero-bg);
   --color-surface-2: color-mix(in srgb, var(--hero-bg) 88%, #ffffff);
   --color-surface-3: color-mix(in srgb, var(--hero-bg) 82%, #ffffff);
@@ -11903,7 +11907,7 @@ html:has(.sheet.elo-help) body {
   color: var(--color-text);
 }
 
-/* 動く背景 1: 大きな光の面。::before だけを transform で動かす (14 秒で片道)。 */
+/* 動く背景 1: 大きな光の面。::before だけを transform で動かす (16 秒で往復)。 */
 .next-match-card::before,
 .welcome-board::before {
   content: '';
@@ -11939,7 +11943,7 @@ html:has(.sheet.elo-help) body {
 
 @media (prefers-reduced-motion: no-preference) {
   .next-match-card::before {
-    animation: hero-aurora 14s ease-in-out infinite alternate;
+    animation: hero-aurora 16s ease-in-out infinite;
     will-change: transform;
   }
 
@@ -11950,11 +11954,12 @@ html:has(.sheet.elo-help) body {
 }
 
 @keyframes hero-aurora {
-  from {
+  0%,
+  100% {
     transform: translate3d(-9%, -5%, 0) scale(1);
   }
 
-  to {
+  50% {
     transform: translate3d(10%, 7%, 0) scale(1.16);
   }
 }
@@ -12059,6 +12064,7 @@ html:has(.sheet.elo-help) body {
 .home-section[aria-labelledby='watch-strip-title'] .list-row .meta {
   font-size: 12px;
   line-height: 16px;
+  overflow-wrap: anywhere;
   text-wrap: balance;
 }
 
@@ -12431,7 +12437,15 @@ html:has(.sheet.elo-help) body {
   line-height: 38px;
 }
 
+.stats-table th,
+.stats-table td {
+  padding-inline: 5px;
+}
+
+/* セルの余白 (5px) まで押せるようにして、列を広げずに 44px を取る。 */
 .stats-table .th-sort {
+  margin: 0 -5px;
+  padding: 0 5px;
   min-width: var(--tap-target);
   min-height: var(--tap-target);
 }
@@ -12642,7 +12656,7 @@ html:has(.sheet.elo-help) body {
   align-self: stretch;
   width: var(--tap-target);
   padding: 0;
-  border-style: solid;
+  border: 1px solid var(--color-control-border);
   border-radius: var(--radius-md);
 }
 
