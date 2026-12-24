@@ -12053,6 +12053,14 @@ html:has(.sheet.elo-help) body {
   text-align: center;
 }
 
+/* 見出しの横のリーグ名: 長い英字の名前は折り返し、見出しをつぶさない。 */
+.home-section[aria-labelledby='watch-strip-title'] .section-aside {
+  flex: 0 1 auto;
+  max-width: 60%;
+  text-align: right;
+  overflow-wrap: anywhere;
+}
+
 .home-section[aria-labelledby='watch-strip-title'] .list-row .grow {
   flex: none;
 }
@@ -12340,9 +12348,16 @@ html:has(.sheet.elo-help) body {
   font-size: 44px;
 }
 
+/* 残り点の列は 1001 (4 桁) も枠に収まる大きさにする。 */
+@container (min-width: 820px) {
+  .ns-big {
+    font-size: min(96px, 8.8cqi);
+  }
+}
+
 @container (max-width: 520px) {
   .ns-big {
-    font-size: clamp(48px, 20cqi, 76px);
+    font-size: clamp(44px, calc(25.5cqi - 24px), 76px);
   }
 
   .ns-left > .ns-legs {
@@ -12715,7 +12730,7 @@ html:has(.sheet.elo-help) body {
 @media (min-width: 600px) {
   .live-hub:not(.is-pair) > .board {
     display: grid;
-    grid-template-columns: repeat(auto-fit, minmax(280px, 1fr));
+    grid-template-columns: repeat(auto-fit, minmax(min(360px, 100%), 1fr));
     max-width: none;
   }
 }
