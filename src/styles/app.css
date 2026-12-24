@@ -12312,8 +12312,13 @@ html:has(.sheet.elo-help) body {
   font-weight: 900;
 }
 
+/* 幅 320px でも、左右のチーム名がスコアに重ならないようにする。 */
+.focus-head > span {
+  overflow-wrap: anywhere;
+}
+
 .focus-head strong {
-  font-size: 44px;
+  font-size: clamp(32px, 11.2vw, 44px);
   line-height: 44px;
 }
 
