@@ -3,7 +3,7 @@ import { IDBFactory } from 'fake-indexeddb';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { SEASON_RECORD_VERSION, loadCumulative, loadSeasonRecord, loadSnapshot, pruneLeagues, saveCumulative, saveSeasonRecord, saveSnapshot, savedScopes, seasonKey } from '../cache';
 import { ALGO_VERSION, CACHED_LEAGUES } from '../config';
-import { CUMULATIVE_RESULT_VERSION } from '../cumulative';
+import { CUMULATIVE_RESULT_VERSION, computeCumulative } from '../cumulative';
 import { computeMoneyball } from '../eloEngine';
 import { play } from './fixtures';
 
@@ -13,7 +13,7 @@ beforeEach(() => {
 afterEach(() => vi.unstubAllGlobals());
 
 const matches = [play(['a'], ['b'], 2, 0), play(['b'], ['a'], 2, 1), play(['a'], ['b'], 0, 0, { finished: false })];
-const snapshot = (tournamentId: string, savedAt: number, used = matches) => ({ leagueId: 'lg', tournamentId, savedAt, teams: [['AAAA', 'Arrows']] as [string, string][], players: [], result: computeMoneyball(used, []) });
+const snapshot = (tournamentId: string, savedAt: number, used = matches) => ({ leagueId: 'lg', tournamentId, savedAt, teams: [['AAAA', 'Arrows']] as [string, string][], divisions: ['A'], players: [], result: computeMoneyball(used, []) });
 
 describe('保存するリーグの上限', () => {
   const saveLeague = async (leagueId: string, savedAt: number): Promise<void> => {
@@ -91,6 +91,39 @@ describe('moneyball cache', () => {
     expect(loaded?.result.players).toEqual(computeMoneyball(matches, []).players);
     // 未終了のゲームは match_cache に入れない。
     expect(loaded?.result.skipped).toEqual({});
+  });
+
+  /** 旧版 (一律 1500 開始) の保存。3 部門の A で 1 ゲーム、C で 1 ゲーム。 */
+  const ranked = [play(['a'], ['b'], 2, 0, { division: 0 }), play(['c'], ['d'], 2, 0, { division: 2 })];
+  const oldAtdo = () => ({ ...snapshot('t1', 1, ranked), leagueId: 'lg_l3hI_3397', divisions: ['Aディビジョン', 'Bディビジョン', 'Cディビジョン'] as string[] | undefined, result: { ...computeMoneyball(ranked, []), algoVersion: '1.0.1' } });
+
+  it('旧版の保存は、保存した試合と部門名から基準レートつきで作り直す (試合は残る)', async () => {
+    await saveSnapshot(oldAtdo(), ranked);
+    for (let i = 0; i < 2; i += 1) {
+      const players = (await loadSnapshot('lg_l3hI_3397', i ? null : 't1'))?.result.players;
+      expect(players?.map((p) => [p.playerId, p.elo])).toEqual([['a', 1591], ['b', 1559], ['c', 1441], ['d', 1409]]);
+    }
+  });
+
+  it('作り直しに要る部門名か試合がなければ、旧版の結果も返さない', async () => {
+    await saveSnapshot({ ...oldAtdo(), divisions: undefined }, ranked);
+    expect(await loadSnapshot('lg_l3hI_3397', 't1')).toBeNull();
+    await saveSnapshot({ ...oldAtdo(), tournamentId: 't2' }, []);
+    expect(await loadSnapshot('lg_l3hI_3397', 't2')).toBeNull();
+  });
+
+  it('旧版の通算は、保存したシーズンの入力 (同じ版のまま) から作り直す。入力が欠ければ返さない', async () => {
+    const record = (tournamentId: string, division: number) => ({ key: seasonKey('lg_l3hI_3397', tournamentId), leagueId: 'lg_l3hI_3397', tournamentId, title: tournamentId, league: true, complete: true, final: true, savedAt: 1, version: 3, teams: [], divisions: ['Aディビジョン', 'Bディビジョン', 'Cディビジョン'], matches: [play(['a'], ['b'], 2, 0, { division })], players: [], members: [] });
+    const records = [record('s1', 1), record('s2', 0)];
+    for (const r of records) await saveSeasonRecord(r);
+    const old = { leagueId: 'lg_l3hI_3397', tournamentId: 's2', seasonIds: ['s1', 's2'], savedAt: 1, result: { ...computeCumulative(records), players: [], algoVersion: '1.1.0/1.0.1' } };
+    await saveCumulative(old);
+    const loaded = (await loadCumulative('lg_l3hI_3397', 's2'))?.result;
+    // B で 1516 → A へ昇格: 1575 + 0.95 × (1516 - 1575) = 1518.95。
+    expect(loaded?.players.find((p) => p.playerId === 'a')?.history.slice(0, 3)).toEqual([1500, 1516, expect.closeTo(1518.95, 9)]);
+    expect(loaded).toEqual(computeCumulative(records));
+    await saveCumulative({ ...old, seasonIds: ['s0', 's1', 's2'] });
+    expect(await loadCumulative('lg_l3hI_3397', 's2')).toBeNull();
   });
 
   it('replaces the season’s games: a game n01 deleted does not come back', async () => {

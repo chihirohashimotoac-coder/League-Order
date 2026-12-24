@@ -1,5 +1,7 @@
 import { Sheet } from '../../../components/ui';
-import { BASE_K, CUMULATIVE_SEASONS, DEFAULT_MIN_MATCHES, INITIAL_ELO, SOFT_RESET_KEEP, TAG_RULES, UPSET_ELO_DIFF_THRESHOLD } from '../config';
+import { BASE_K, CUMULATIVE_SEASONS, DEFAULT_MIN_MATCHES, DIVISION_ELO_STEP, INITIAL_ELO, SOFT_RESET_KEEP, TAG_RULES, UPSET_ELO_DIFF_THRESHOLD } from '../config';
+import { softReset } from '../cumulative';
+import { RANKED_LEAGUES, divisionBase } from '../divisionBase';
 
 /** 相手チームの平均 Elo が `diff` 高いシングルスで、勝つと増える点 (負けると `loss` 減る)。 */
 function singles(diff: number): { win: number; loss: number } {
@@ -15,7 +17,11 @@ export function EloHelpSheet({ onClose }: { onClose: () => void }): React.JSX.El
   const even = singles(0);
   const stronger = singles(200);
   const weaker = singles(-200);
-  const reset = (elo: number): number => INITIAL_ELO + SOFT_RESET_KEEP * (elo - INITIAL_ELO);
+  /** 例: 3 部門 (A・B・C) の基準レート。 */
+  const [a, b, c] = [0, 1, 2].map((rank) => divisionBase(3, rank));
+  /** 例の選手: B で 20 点増やして A へ昇格。 */
+  const promoted = b + 20;
+  const reset = (elo: number, base: number): number => Number(softReset(elo, base).toFixed(2));
   return (
     <Sheet title="Elo算出定義" onClose={onClose} variant="modal" className="elo-help">
       {/* 本文はスクロールするので、キーボードでも読めるようにフォーカスできるようにする。 */}
@@ -23,7 +29,10 @@ export function EloHelpSheet({ onClose }: { onClose: () => void }): React.JSX.El
         <section aria-labelledby="elo-help-easy">
           <h3 id="elo-help-easy">解説</h3>
           <p>
-            全員が <strong>{INITIAL_ELO}点</strong>からスタートします。勝つと相手から点をもらい、負けると相手へ渡します。
+            所属ディビジョンの<strong>基準値</strong>からスタートします。基準値は {INITIAL_ELO}点を中央に、1 つ上のディビジョンほど {DIVISION_ELO_STEP}点ずつ高くなります (3 つなら A <strong>{a}</strong> / B <strong>{b}</strong> / C <strong>{c}</strong>)。勝つと相手から点をもらい、負けると相手へ渡します。
+          </p>
+          <p>
+            次の場合の基準値は {INITIAL_ELO}点です: ディビジョンが 1 つだけ、同格の組に分かれている、上下関係が分からない (分かるのは {RANKED_LEAGUES.join('・')})、選手の所属が 1 つに決まらない。
           </p>
           <p>相手の強さで、増える点・減る点が変わります (シングルスの目安)。</p>
           <ul>
@@ -41,15 +50,23 @@ export function EloHelpSheet({ onClose }: { onClose: () => void }): React.JSX.El
             人数が多いゲームほど 1 人分の重みは小さくなります。シングルス 100%、ダブルス 50% (同じくらいの相手に勝つと +{even.win / 2})、ガロン 25% (同じく +{even.win / 4})。
           </p>
           <p>
-            <strong>通算 (直近の最大{CUMULATIVE_SEASONS}季)</strong>では、シーズンが変わるときに {INITIAL_ELO}点からの差を {percent(SOFT_RESET_KEEP)} に縮めて次を始めます (例: 1700 → {reset(1700)})。
+            <strong>通算 (直近の最大{CUMULATIVE_SEASONS}季)</strong>では、シーズンが変わるときに、新しい所属ディビジョンの基準値との差を {percent(SOFT_RESET_KEEP)} にして次を始めます。休んだシーズンは、最後に出たときの基準値を使います。
           </p>
+          <ul>
+            <li>
+              B から A へ昇格: {promoted} → <strong>{reset(promoted, a)}</strong> ({a} + {SOFT_RESET_KEEP} × ({promoted} - {a}))
+            </li>
+            <li>
+              A に残留: {a + DIVISION_ELO_STEP} → <strong>{reset(a + DIVISION_ELO_STEP, a)}</strong>
+            </li>
+          </ul>
         </section>
         <section aria-labelledby="elo-help-detail">
           <h3 id="elo-help-detail">計算式</h3>
           <dl>
             <dt>初期値と K</dt>
             <dd>
-              初期値 {INITIAL_ELO}、<code>K = {BASE_K}</code>、実効値 <code>K_eff = {BASE_K} / N</code> (N は 1 チームの人数。1v1: {kEff(1)}、2v2: {kEff(2)}、3v3: {kEff(3)}、4v4: {kEff(4)})
+              初期値は所属ディビジョンの基準値 <code>B_d = {INITIAL_ELO} + ((D - 1) / 2 - d) × {DIVISION_ELO_STEP}</code> (D はそのシーズンのディビジョン数、d は最上位を 0 とした順番)、<code>K = {BASE_K}</code>、実効値 <code>K_eff = {BASE_K} / N</code> (N は 1 チームの人数。1v1: {kEff(1)}、2v2: {kEff(2)}、3v3: {kEff(3)}、4v4: {kEff(4)})
             </dd>
             <dt>期待勝率</dt>
             <dd>
@@ -65,10 +82,10 @@ export function EloHelpSheet({ onClose }: { onClose: () => void }): React.JSX.El
             <dt>シーズン切替のソフトリセット (通算のみ)</dt>
             <dd>
               <code>
-                R_next = {INITIAL_ELO} + {SOFT_RESET_KEEP} × (R_prev - {INITIAL_ELO})
+                R_next = B_d + {SOFT_RESET_KEEP} × (R_prev - B_d)
               </code>
               <br />
-              出場のない選手にも適用します。
+              B_d は新しいシーズンの所属の基準値。出場のない選手にも、最後に出たときの基準値で毎シーズン適用します。初めて出たシーズンは、縮めずに基準値から始めます。
             </dd>
             <dt>タグ ({DEFAULT_MIN_MATCHES}試合以上の選手が対象)</dt>
             <dd>

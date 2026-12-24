@@ -1,4 +1,5 @@
-import { ALGO_VERSION, BRIDGE_MIN_MATCHES, CUMULATIVE_ALGO_VERSION, CUMULATIVE_BASELINE, DEFAULT_MIN_MATCHES, INITIAL_ELO, SOFT_RESET_KEEP } from './config';
+import { ALGO_VERSION, BRIDGE_MIN_MATCHES, CUMULATIVE_ALGO_VERSION, CUMULATIVE_BASELINE, DEFAULT_MIN_MATCHES, SOFT_RESET_KEEP } from './config';
+import { playerBases, seasonBases } from './divisionBase';
 import { applyMatch, finalizePlayers, sortedValid } from './eloEngine';
 import type { State } from './eloEngine';
 import { normalizePlayerKey } from './normalize';
@@ -15,6 +16,7 @@ export interface SeasonMember {
 
 /** 1 シーズン分の入力 (`teams` は n01 の ID → 名前、`divisions` は添字がゲームの `division`)。 */
 export interface CumulativeSeasonInput {
+  leagueId: string;
   tournamentId: string;
   title: string;
   teams: readonly (readonly [string, string])[];
@@ -35,8 +37,8 @@ export const isIdentified = (match: MoneyballMatchInput): boolean => [...match.t
 
 const divisionKey = (title: string): string => title.normalize('NFKC').trim().replace(/\s+/gu, ' ');
 
-/** シーズン前のソフトリセット: 1500 との差を一定の割合だけ残す (差の合計が 0 なら 0 のまま)。 */
-export const softReset = (elo: number): number => INITIAL_ELO + SOFT_RESET_KEEP * (elo - INITIAL_ELO);
+/** シーズン前のソフトリセット: 基準レート `base` との差を一定の割合だけ残す。 */
+export const softReset = (elo: number, base: number): number => base + SOFT_RESET_KEEP * (elo - base);
 
 /** ディビジョンを頂点、橋渡しの選手がいることを辺とみなしたときの連結成分の数。 */
 function components(nodes: readonly number[], edges: readonly [number, number][]): number {
@@ -48,7 +50,7 @@ function components(nodes: readonly number[], edges: readonly [number, number][]
 
 /**
  * 純粋関数。`seasons`: 古い順。Elo はシーズンをまたいで持ち越し、シーズンの切れ目で全選手 (休会中も)
- * ソフトリセットする。選手は n01 の `oid` (シーズンで変わった人は `samePersonOids`) で同じ人とみなす。
+ * ソフトリセットする (新しい季の所属部門の基準レートへ。休会中は最後に出た季のもの)。選手は n01 の `oid` (シーズンで変わった人は `samePersonOids`) で同じ人とみなす。
  * 通し順位は、ディビジョン間で選手が行き来して Elo がつながっているとき (`cumulative.connected`) だけ総合順位。
  */
 export function computeCumulative(seasons: readonly CumulativeSeasonInput[], baseline: 'weighted' | 'latest' = CUMULATIVE_BASELINE): MoneyballLeagueResult {
@@ -62,6 +64,8 @@ export function computeCumulative(seasons: readonly CumulativeSeasonInput[], bas
   const divisionOf = (title: string): number => (single ? 0 : names.findIndex((n) => divisionKey(n) === divisionKey(title)));
 
   const states = new Map<string, State>();
+  /** 最後に出場した季の所属部門の基準レート。 */
+  const bases = new Map<string, number>();
   const breaks = new Map<string, number[]>();
   const last = new Map<string, number>();
   const lastDivision = new Map<string, number | null>();
@@ -78,13 +82,6 @@ export function computeCumulative(seasons: readonly CumulativeSeasonInput[], bas
   };
 
   seasons.forEach((season, index) => {
-    if (index > 0) {
-      for (const state of states.values()) {
-        state.elo = softReset(state.elo);
-        state.history.push(state.elo);
-        breaks.set(state.key, [...(breaks.get(state.key) ?? []), state.history.length - 1]);
-      }
-    }
     // シーズンをまたぐ同一人物は `oid` だけで決める。`oid` のない参加者は名前で別シーズンの別人と混ざるので、そのゲームは使わない。
     const identified = season.matches.filter((match) => {
       const known = isIdentified(match);
@@ -92,16 +89,21 @@ export function computeCumulative(seasons: readonly CumulativeSeasonInput[], bas
       return known;
     });
     missingDivision ||= identified.some((match) => match.division !== null && season.divisions[match.division] === undefined);
-    const mapped = identified.map((match) => ({
-      ...match,
-      teamA: { ...match.teamA, players: match.teamA.players.map(same) },
-      teamB: { ...match.teamB, players: match.teamB.players.map(same) },
-      division: match.division === null || season.divisions[match.division] === undefined ? null : divisionOf(season.divisions[match.division]),
-    }));
-    const valid = sortedValid(mapped, skipped);
+    const valid = sortedValid(
+      identified.map((match) => ({ ...match, teamA: { ...match.teamA, players: match.teamA.players.map(same) }, teamB: { ...match.teamB, players: match.teamB.players.map(same) } })),
+      skipped,
+    );
     matchCount += valid.length;
-    for (const match of valid) {
-      applyMatch(states, match);
+    // この季の所属を先に決めてからリセットする。序列はこの季の部門表から (表示用に統合した `names` の添字は使わない)。
+    for (const [key, base] of playerBases(valid, seasonBases(season.leagueId, season.divisions))) bases.set(key, base);
+    for (const state of states.values()) {
+      state.elo = softReset(state.elo, bases.get(state.key)!);
+      state.history.push(state.elo);
+      breaks.set(state.key, [...(breaks.get(state.key) ?? []), state.history.length - 1]);
+    }
+    for (const played of valid) {
+      const match = { ...played, division: played.division === null || season.divisions[played.division] === undefined ? null : divisionOf(season.divisions[played.division]) };
+      applyMatch(states, match, bases);
       for (const player of [...match.teamA.players, ...match.teamB.players]) {
         const key = normalizePlayerKey(player)!;
         last.set(key, index);

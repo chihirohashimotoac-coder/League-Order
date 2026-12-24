@@ -1,6 +1,7 @@
 import { ALGO_VERSION, CACHED_LEAGUES } from './config';
 import { CUMULATIVE_RESULT_VERSION, computeCumulative } from './cumulative';
 import type { CumulativeSeasonInput } from './cumulative';
+import { seasonBases } from './divisionBase';
 import { computeMoneyball } from './eloEngine';
 import { validateMatch } from './normalize';
 import type { MoneyballLeagueResult, MoneyballMatchInput, PlayerBaseStats } from './types';
@@ -112,7 +113,7 @@ export async function saveSnapshot(snapshot: Omit<MoneyballSnapshot, 'key'>, mat
 
 /**
  * 保存した結果。`tournamentId` が分からない (オフラインでシーズン一覧を読めない) ときは、そのリーグの
- * 最後に保存したもの。計算式が変わっていれば、保存した試合から作り直す。
+ * 最後に保存したもの。計算式が変わっていれば、保存した試合と部門名から作り直す (そろわなければ読まない)。
  */
 export function loadSnapshot(leagueId: string, tournamentId: string | null): Promise<MoneyballSnapshot | null> {
   return withDb(async (db) => {
@@ -125,7 +126,8 @@ export function loadSnapshot(leagueId: string, tournamentId: string | null): Pro
     if (!found) return null;
     if (found.result.algoVersion === ALGO_VERSION) return found;
     const matches = (await done(tx.objectStore(MATCHES).getAll(keysOf(found.tournamentId)))) as MoneyballMatchInput[];
-    return { ...found, result: computeMoneyball(matches, found.players) };
+    if (!found.divisions || (matches.length === 0 && found.result.matchCount > 0)) return null;
+    return { ...found, result: computeMoneyball(matches, found.players, seasonBases(leagueId, found.divisions)) };
   });
 }
 
@@ -184,7 +186,6 @@ export const SEASON_RECORD_VERSION = 3;
 /** 通算の元になる、1 シーズン分の入力。 */
 export interface SeasonRecord extends CumulativeSeasonInput {
   key: string;
-  leagueId: string;
   /** リーグ戦 (ディビジョンのある大会) か。年間王者決定戦などは通算に入れない。 */
   league: boolean;
   /** 試合一覧と 3DA を欠けなく読めた (まだ終了していなくてもよい)。欠けた読み込みで、欠けのない保存を置き換えない。 */

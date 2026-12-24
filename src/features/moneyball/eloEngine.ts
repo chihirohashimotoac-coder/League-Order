@@ -1,4 +1,5 @@
-import { ALGO_VERSION, BASE_K, DEFAULT_MIN_MATCHES, INITIAL_ELO, TAG_RULES, UPSET_ELO_DIFF_THRESHOLD } from './config';
+import { ALGO_VERSION, BASE_K, DEFAULT_MIN_MATCHES, TAG_RULES, UPSET_ELO_DIFF_THRESHOLD } from './config';
+import { playerBases } from './divisionBase';
 import { normalizePlayerKey, resolveFormatAndWeight, validateMatch } from './normalize';
 import type { MoneyballLeagueResult, MoneyballMatchInput, MoneyballTag, PlayerBaseStats, PlayerMoneyballMetrics } from './types';
 
@@ -36,12 +37,13 @@ export function sortedValid(matches: readonly MoneyballMatchInput[], skipped: Mo
   return valid.sort((a, b) => a.startTimeMs! - b.startTimeMs! || (a.matchId < b.matchId ? -1 : a.matchId > b.matchId ? 1 : 0));
 }
 
-/** 1 ゲームを `states` に反映する (初出場の選手は初期値から)。ゼロサム。 */
-export function applyMatch(states: Map<string, State>, match: MoneyballMatchInput): void {
+/** 1 ゲームを `states` に反映する (初出場の選手は `bases` の基準レートから)。ゼロサム。 */
+export function applyMatch(states: Map<string, State>, match: MoneyballMatchInput, bases: ReadonlyMap<string, number>): void {
   const stateOf = (playerId: string | null, name: string, key: string): State => {
     let state = states.get(key);
     if (!state) {
-      state = { key, playerId: playerId?.trim() || null, name, teamId: '', division: null, matches: 0, wins: 0, draws: 0, losses: 0, elo: INITIAL_ELO, lastDelta: 0, history: [INITIAL_ELO], upsetGames: 0, upsetWins: 0, upsetPoints: 0, deciderGames: 0, deciderWins: 0, faced: [] };
+      const elo = bases.get(key)!;
+      state = { key, playerId: playerId?.trim() || null, name, teamId: '', division: null, matches: 0, wins: 0, draws: 0, losses: 0, elo, lastDelta: 0, history: [elo], upsetGames: 0, upsetWins: 0, upsetPoints: 0, deciderGames: 0, deciderWins: 0, faced: [] };
       states.set(key, state);
     }
     return state;
@@ -133,11 +135,12 @@ export function finalizePlayers(states: ReadonlyMap<string, State>, baseStats: r
   return players;
 }
 
-/** 純粋関数 (入力は変更しない)。1 シーズン分のゲームを渡す: Elo はここで毎回初期値から始まる。 */
-export function computeMoneyball(matches: readonly MoneyballMatchInput[], baseStats: readonly PlayerBaseStats[]): MoneyballLeagueResult {
+/** 純粋関数 (入力は変更しない)。1 シーズン分のゲームを渡す: Elo は毎回、所属部門の基準レートから始まる。`bases`: `seasonBases` (なければ全員 1500)。 */
+export function computeMoneyball(matches: readonly MoneyballMatchInput[], baseStats: readonly PlayerBaseStats[], bases: readonly number[] = []): MoneyballLeagueResult {
   const skipped: MoneyballLeagueResult['skipped'] = {};
   const valid = sortedValid(matches, skipped);
   const states = new Map<string, State>();
-  for (const match of valid) applyMatch(states, match);
+  const starts = playerBases(valid, bases);
+  for (const match of valid) applyMatch(states, match, starts);
   return { algoVersion: ALGO_VERSION, players: finalizePlayers(states, baseStats), matchCount: valid.length, skipped };
 }

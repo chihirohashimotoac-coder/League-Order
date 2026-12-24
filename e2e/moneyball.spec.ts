@@ -353,6 +353,8 @@ test('Elo算出定義: 解説と計算式を出し、閉じる・Escape・背景
   const boxes = (): Promise<DOMRect[]> => dialog.locator('section').evaluateAll((els) => els.map((el) => el.getBoundingClientRect().toJSON() as DOMRect));
   await button.click();
   await expect(easy).toContainText('+24');
+  await expect(easy).toContainText('A 1575 / B 1500 / C 1425');
+  await expect(easy).toContainText('1520 → 1522.75');
   await expect(formula).toContainText('K_eff = 32 / N');
   const stacked = await boxes();
   expect(stacked[1].y).toBeGreaterThanOrEqual(stacked[0].y + stacked[0].height);

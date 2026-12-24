@@ -5,6 +5,7 @@ import type { MoneyballMatchInput, PlayerBaseStats } from '../types';
 import { play } from './fixtures';
 
 const season = (id: string, matches: MoneyballMatchInput[], over: Partial<CumulativeSeasonInput> = {}): CumulativeSeasonInput => ({
+  leagueId: 'lg', // 序列の分からないリーグ: 全部門が基準 1500
   tournamentId: id,
   title: `2026 ATDO DARTS LEAGUE ${id}`,
   teams: [['AAAA', 'Alpha'], ['BBBB', 'Beta']],
@@ -46,17 +47,17 @@ describe('最終所属が不明な選手', () => {
 });
 
 describe('ソフトリセット', () => {
-  it('1500 との差を 75 % にする', () => {
-    expect(softReset(1516)).toBe(1512);
-    expect(softReset(1484)).toBe(1488);
-    expect(softReset(1500)).toBe(1500);
+  it('1500 との差を 95 % にする', () => {
+    expect(softReset(1516, 1500)).toBeCloseTo(1515.2, 9);
+    expect(softReset(1484, 1500)).toBeCloseTo(1484.8, 9);
+    expect(softReset(1500, 1500)).toBe(1500);
   });
 
   it('休会した選手にも毎シーズンの切れ目で適用し、全員の合計は選手数×1500のまま', () => {
     const result = computeCumulative([season('s1', games('a', 'b', 1)), season('s2', games('c', 'd', 1)), season('s3', games('c', 'd', 1))]);
-    // a は s2・s3 を休んだので、2 回リセットされる: 16 → 12 → 9。
-    expect(find(result, 'a').elo).toBeCloseTo(1509, 9);
-    expect(find(result, 'b').elo).toBeCloseTo(1491, 9);
+    // a は s2・s3 を休んだので、2 回リセットされる: 16 → 15.2 → 14.44。
+    expect(find(result, 'a').elo).toBeCloseTo(1514.44, 9);
+    expect(find(result, 'b').elo).toBeCloseTo(1485.56, 9);
     expect(find(result, 'a').matches).toBe(1);
     expect(result.players).toHaveLength(4);
     expect(Math.abs(total(result) - result.players.length * 1500)).toBeLessThan(1e-9);

@@ -1,6 +1,7 @@
 import { afterEach, describe, expect, it } from 'vitest';
 import { cleanup, fireEvent, render, screen } from '@testing-library/react';
-import { MoneyballStats } from '../ui/MoneyballViews';
+import { EloHelpSheet } from '../ui/EloHelpSheet';
+import { MoneyballSection, MoneyballStats } from '../ui/MoneyballViews';
 import type { MoneyballView } from '../useMoneyball';
 import type { PlayerMoneyballMetrics } from '../types';
 
@@ -105,5 +106,33 @@ describe('Elo+ の選手名検索', () => {
     expect(rows()).toEqual([]);
     expect(screen.getByRole('status')).toBe(status);
     expect(status.textContent).toBe('条件に合う選手がいません。');
+  });
+});
+
+describe('Elo+ の表示範囲と説明', () => {
+  it('1000 未満・2000 超のレートも、一覧・カード・グラフに欠けずに出る', () => {
+    const wide = [player('上位', 2104.6, 0, 'T1'), player('下位', 987.4, 1, 'T3')].map((p) => ({ ...p, playerId: p.name, history: [1912.5, 2104.6, 987.4, p.elo], sos: p.elo }));
+    const shown: MoneyballView = { ...view, result: { ...view.result!, players: wide } };
+    render(<MoneyballStats view={shown} />);
+    expect(screen.getAllByTestId('moneyball-row').map((row) => row.querySelector('.moneyball-value')!.textContent)).toEqual(['2105', '987']);
+    cleanup();
+    for (const [oid, big] of [['上位', '2105'], ['下位', '987']]) {
+      render(<MoneyballSection view={shown} oid={oid} />);
+      expect(document.querySelector('.pc-big')!.textContent).toBe(big);
+      const ys = document.querySelector('.pc-spark polyline')!.getAttribute('points')!.split(' ').map((point) => Number(point.split(',')[1]));
+      expect(Math.min(...ys)).toBeGreaterThanOrEqual(0);
+      expect(Math.max(...ys)).toBeLessThanOrEqual(46);
+      cleanup();
+    }
+  });
+
+  it('説明は新しい仕様の数値: 3 部門の基準値・昇格の例・95%・1500 になる条件', () => {
+    render(<EloHelpSheet onClose={() => {}} />);
+    const text = screen.getByRole('dialog').textContent!;
+    for (const part of ['A 1575 / B 1500 / C 1425', '75点ずつ高く', '1520 → 1522.75 (1575 + 0.95 × (1520 - 1575))', '1650 → 1646.25', '95%', 'ATDO・TDA・TDO', 'R_next = B_d + 0.95 × (R_prev - B_d)', 'B_d = 1500 + ((D - 1) / 2 - d) × 75']) expect(text).toContain(part);
+    expect(text).not.toMatch(/75%|0\.75|全員が/u);
+    cleanup();
+    render(<MoneyballStats view={view} scope="cumulative" />);
+    expect(screen.getByTestId('moneyball-stats').textContent).toContain('新しい所属の基準値との差を 95% にして引き継ぎます');
   });
 });

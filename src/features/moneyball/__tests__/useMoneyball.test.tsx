@@ -6,6 +6,7 @@ import { MatchesApi } from '../../matches/api';
 import type { SeasonData } from '../../matches/ui/useMatchContext';
 import { useSeasonData } from '../../matches/ui/useMatchContext';
 import { c001Rows, fixtures, gameRow, list, side, tournamentDoc, TDID } from '../../matches/testFixtures';
+import { toMatchInputs } from '../adapter';
 import { loadSnapshot, saveSnapshot } from '../cache';
 import { computeMoneyball } from '../eloEngine';
 import { MoneyballSection, MoneyballStats } from '../ui/MoneyballViews';
@@ -44,6 +45,40 @@ const settle = (): Promise<void> => new Promise((resolve) => setTimeout(resolve,
 const otherTab = async (savedAt: number): Promise<void> => {
   await saveSnapshot({ leagueId: 'lg', tournamentId: TDID, savedAt, teams: [], players: [], result: computeMoneyball([], []) }, []);
 };
+
+describe('部門の基準レート', () => {
+  it('3DA を読めたときも読めないときも、保存から作り直したときも、同じ Elo になる', async () => {
+    const answer = globalThis.fetch;
+    const LG = 'lg_l3hI_3397';
+    const doc = tournamentDoc({}, { lgid: LG, lg_title: ['Bディビジョン', 'Aディビジョン', 'Cディビジョン'], lg_table: [['CCCC'], ['AAAA', 'BBBB'], ['DDDD']] });
+    // 試合は 2 番目の部門 (A) で行われた。
+    const rows = JSON.parse(JSON.stringify(c001Rows()).replaceAll('_lg_0_', '_lg_1_'));
+    let failing = true;
+    vi.stubGlobal('fetch', async (input: string) => {
+      if (failing && input.includes('tournament/stats')) return new Response('{}', { status: 500 });
+      return input.includes('tournament/get') ? new Response(JSON.stringify(doc)) : input.includes('match/list') ? new Response(JSON.stringify(list(rows))) : answer(input);
+    });
+    const read = async () => {
+      const api = new MatchesApi();
+      const hook = renderHook((p: Props) => useMoneyball(p), { initialProps: { enabled: true, leagueId: LG, tournamentId: TDID, data: await seasonData(api), failure: null, api } });
+      await waitFor(() => expect(hook.result.current.result).not.toBeNull());
+      return hook.result.current;
+    };
+    const elos = (view: Awaited<ReturnType<typeof read>>) => view.result!.players.map((p) => [p.key, p.history]);
+    const without = await read();
+    expect(without.notice).toContain('3DA を取得できないため');
+    // a1 の初戦はガロンの勝ち (+4)。
+    expect(without.result!.players.find((p) => p.playerId === 'a1')!.history.slice(0, 2)).toEqual([1575, 1579]);
+    failing = false;
+    const online = await read();
+    expect(online.notice ?? '').not.toContain('3DA');
+    expect(elos(online)).toEqual(elos(without));
+    await waitFor(async () => expect(await loadSnapshot(LG, TDID)).not.toBeNull());
+    const saved = (await loadSnapshot(LG, TDID))!;
+    await saveSnapshot({ ...saved, result: { ...saved.result, algoVersion: '1.0.1', players: [] } }, toMatchInputs((await seasonData(new MatchesApi())).season, (await seasonData(new MatchesApi())).games));
+    expect((await loadSnapshot(LG, TDID))!.result.players).toEqual(online.result!.players);
+  });
+});
 
 describe('保存の時刻は試合一覧を取得した時刻', () => {
   afterEach(() => vi.restoreAllMocks());
