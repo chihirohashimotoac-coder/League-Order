@@ -95,7 +95,7 @@ export function useCumulativeMoneyball({
         want: CUMULATIVE_SEASONS - 1,
         api,
         store: {
-          load: (id) => loadSeasonRecord(leagueId, id),
+          load: (id) => loadSeasonRecord(leagueId, id, tournamentId),
           save: async (record) => {
             await saveSeasonRecord(record);
             // 途中で止まっても上限を守る。取りやめたあとは、次に見るリーグの保存で整理する。

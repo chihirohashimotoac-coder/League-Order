@@ -2,7 +2,7 @@ import { ALGO_VERSION, BRIDGE_MIN_MATCHES, CUMULATIVE_ALGO_VERSION, CUMULATIVE_B
 import { playerBases, seasonBases } from './divisionBase';
 import { applyMatch, finalizePlayers, sortedValid } from './eloEngine';
 import type { State } from './eloEngine';
-import { normalizePlayerKey } from './normalize';
+import { normalizePlayerKey, validateMatch } from './normalize';
 import { samePersonOids } from './samePerson';
 import type { CumulativeInfo, MoneyballLeagueResult, MoneyballMatchInput, PlayerBaseStats, PlayerRef } from './types';
 
@@ -34,6 +34,18 @@ export const CUMULATIVE_RESULT_VERSION = `${CUMULATIVE_ALGO_VERSION}/${ALGO_VERS
 
 /** 通算に使えるゲーム: 全参加者に `oid` がある (名前だけでは、別シーズンの同名の別人と混ざる)。 */
 export const isIdentified = (match: MoneyballMatchInput): boolean => [...match.teamA.players, ...match.teamB.players].every((p) => !!p.playerId?.trim());
+
+/** 計算に使えるゲームの延べ出場数。 */
+export const appearances = (matches: readonly MoneyballMatchInput[]): number =>
+  matches.reduce((sum, match) => sum + (isIdentified(match) && !validateMatch(match) ? match.teamA.players.length + match.teamB.players.length : 0), 0);
+
+/** 通算の結果が数えた、`index` 番目 (古い順、全 `count` 季) の季の延べ出場数。選手の `history` を季の切れ目で分けて数える。 */
+export const countedAppearances = (result: MoneyballLeagueResult, index: number, count: number): number =>
+  result.players.reduce((sum, { history, seasonBreaks = [] }) => {
+    // 切れ目は初出場の次の季から 1 つずつある。各季の最初の点は、ゲームではなく開始時の Elo。
+    const at = index - (count - 1 - seasonBreaks.length);
+    return at < 0 ? sum : sum + (seasonBreaks[at] ?? history.length) - (at > 0 ? seasonBreaks[at - 1] : 0) - 1;
+  }, 0);
 
 const divisionKey = (title: string): string => title.normalize('NFKC').trim().replace(/\s+/gu, ' ');
 

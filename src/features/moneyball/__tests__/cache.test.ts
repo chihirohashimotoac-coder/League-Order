@@ -5,6 +5,8 @@ import { SEASON_RECORD_VERSION, loadCumulative, loadSeasonRecord, loadSnapshot, 
 import { ALGO_VERSION, CACHED_LEAGUES } from '../config';
 import { CUMULATIVE_RESULT_VERSION, computeCumulative } from '../cumulative';
 import { computeMoneyball } from '../eloEngine';
+import type { SeasonRecord } from '../cache';
+import type { MoneyballMatchInput } from '../types';
 import { play } from './fixtures';
 
 beforeEach(() => {
@@ -129,6 +131,46 @@ describe('moneyball cache', () => {
     expect(loaded).toEqual(computeCumulative(records));
     await saveCumulative({ ...old, seasonIds: ['s0', 's1', 's2'] });
     expect(await loadCumulative('lg_l3hI_3397', 's2')).toBeNull();
+  });
+
+  describe('旧版の通算と、保存したシーズンの試合の照合', () => {
+    const LG = 'lg_l3hI_3397';
+    const season = (tournamentId: string, used: MoneyballMatchInput[], over: Partial<SeasonRecord> = {}): SeasonRecord => ({ key: seasonKey(LG, tournamentId), leagueId: LG, tournamentId, title: tournamentId, league: true, complete: true, final: true, savedAt: 1, version: SEASON_RECORD_VERSION, teams: [], divisions: ['Aディビジョン', 'Bディビジョン', 'Cディビジョン'], matches: used, players: [], members: [], ...over });
+    const s1 = [play(['a'], ['b'], 2, 0, { division: 1 }), play(['c'], ['d'], 2, 0, { division: 2 })];
+    const s2 = [play(['a'], ['c'], 2, 0), play(['a', 'b'], ['c', 'd'], 2, 1)];
+    /** 旧版の通算は s1・s2 の全試合から作ってあり、端末のシーズン記録だけが `held` になっている。 */
+    const store = async (held: SeasonRecord[]): Promise<void> => {
+      for (const r of held) await saveSeasonRecord(r);
+      await saveCumulative({ leagueId: LG, tournamentId: 's2', seasonIds: ['s1', 's2'], savedAt: 1, result: { ...computeCumulative([season('s1', s1), season('s2', s2)]), algoVersion: '1.1.0/1.0.1' } });
+    };
+
+    it.each([
+      ['過去の季の 1 試合が欠けた', [season('s1', s1.slice(0, 1)), season('s2', s2)]],
+      ['最後の季の 1 試合が欠けた', [season('s1', s1), season('s2', s2.slice(0, 1))]],
+      ['試合がすべて欠けた', [season('s1', []), season('s2', s2)]],
+      ['試合が数えられない形になった', [season('s1', [s1[0], { ...s1[1], startTimeMs: null }]), season('s2', s2)]],
+      ['欠けた数と同じだけ、別の季の試合が増えた', [season('s1', s1.slice(0, 1)), season('s2', [...s2, play(['a'], ['c'], 2, 0)])]],
+    ])('%s: 残りだけの通算を返さず、記録は消さない', async (_name, held) => {
+      await store(held);
+      expect(await loadCumulative(LG, 's2')).toBeNull();
+      expect(await loadCumulative(LG, null)).toBeNull();
+      expect(await loadSeasonRecord(LG, 's1')).toEqual(held[0]);
+    });
+
+    it('そろっていれば作り直す。通算の保存より後に進行中の季の試合が増えていても使える', async () => {
+      const grown = [season('s1', s1), season('s2', [...s2, play(['a'], ['c'], 2, 0)], { final: false })];
+      await store(grown);
+      expect((await loadCumulative(LG, 's2'))?.result).toEqual(computeCumulative(grown));
+    });
+
+    it('欠けた final の記録は、試合の多い final の取得でだけ直せる', async () => {
+      await saveSeasonRecord(season('s1', s1.slice(0, 1)));
+      await saveSeasonRecord(season('s1', s1, { final: false, savedAt: 9 }));
+      expect((await loadSeasonRecord(LG, 's1'))?.matches).toHaveLength(1);
+      await saveSeasonRecord(season('s1', s1, { savedAt: 9 }));
+      await saveSeasonRecord(season('s1', s1.slice(0, 1), { savedAt: 10 }));
+      expect((await loadSeasonRecord(LG, 's1'))?.matches).toHaveLength(2);
+    });
   });
 
   it('replaces the season’s games: a game n01 deleted does not come back', async () => {
