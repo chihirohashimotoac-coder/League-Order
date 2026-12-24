@@ -12091,9 +12091,15 @@ html:has(.sheet.elo-help) body {
 
 .team-card-top {
   display: flex;
+  flex-wrap: wrap;
   align-items: baseline;
-  gap: 8px;
+  gap: 0 8px;
   margin-bottom: 0;
+}
+
+.team-card-top > * {
+  min-width: 0;
+  overflow-wrap: anywhere;
 }
 
 .team-name {
@@ -12732,6 +12738,13 @@ html:has(.sheet.elo-help) body {
     display: grid;
     grid-template-columns: repeat(auto-fit, minmax(min(360px, 100%), 1fr));
     max-width: none;
+  }
+}
+
+/* 左の対戦一覧: 「未確定」のスコアでも 6 文字のチーム名が収まる幅にする。 */
+@media (min-width: 1500px) {
+  .live-hub:not(.is-pair):has(> .board > li + li) {
+    grid-template-columns: 352px minmax(0, 1fr);
   }
 }
 
