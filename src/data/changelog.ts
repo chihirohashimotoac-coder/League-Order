@@ -30,6 +30,18 @@ export interface ChangelogEntry {
  */
 export const CHANGELOG: ChangelogEntry[] = [
   {
+    id: 'pr-98',
+    prs: [98],
+    version: '1.22.0',
+    date: '2026-12-25',
+    title: 'ハリマルの観戦の反応のテストを安定化',
+    internal: true,
+    items: [
+      'アプリの動作に変更はありません',
+      'ハリマルの観戦の反応を確かめる自動テストで、得点と試合の勝利をハリマルが反応できるときに届け、結果が安定するようにしました',
+    ],
+  },
+  {
     id: 'pr-97',
     prs: [97],
     version: '1.22.0',
