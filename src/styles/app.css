@@ -11605,3 +11605,1246 @@ html:has(.sheet.elo-help) body {
 .moneyball-value {
   font-variant-numeric: tabular-nums;
 }
+
+/* ===========================================================================
+   REDESIGN 2026-12 (ui-ux-pro-max: Data-Dense Dashboard + Sports Team/Club + Aurora UI)
+   既存の app.css の後ろに重ねるデザイン層。このブロックを消せば元の見た目に戻る。
+   =========================================================================== */
+
+/* 得点用の数字 (Barlow Condensed Bold, SIL OFL 1.1)。0-9 . % + - / だけのサブセット。 */
+@font-face {
+  font-family: 'LO Score';
+  src: url('data:font/woff2;base64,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') format('woff2');
+  font-weight: 400 900;
+  font-display: block;
+  unicode-range: U+25, U+2B, U+2D-39;
+}
+
+:root {
+  --font-score: 'LO Score', var(--font-body);
+  --radius-sm: 10px;
+  --radius-md: 10px;
+  --radius-lg: 14px;
+  --gutter: 10px;
+  --card-pad: 12px;
+  --section-gap: 14px;
+
+  /* マッチシート: 紙とインク + 深いティールの主役カード。 */
+  --color-success: #14693b;
+  --color-border: #d5dbdf;
+  --color-paper: #f3f5f4;
+  --page-glow: none;
+  --shadow-card: 0 1px 2px rgb(var(--shadow-rgb) / 7%), 0 6px 14px -10px rgb(var(--shadow-rgb) / 22%);
+  --no-bg: #172026;
+  --no-ink: #ffffff;
+
+  --hero-bg: #08323b;
+  --hero-1: #0a5863;
+  --hero-2: #0a4657;
+  --hero-3: #04212b;
+  --hero-ring: 255 255 255;
+  --hero-text: #ffffff;
+  --hero-sub: #e0f0f3;
+  --hero-cta: #ffffff;
+  --hero-cta-hover: #dff2f4;
+  --hero-cta-ink: #07333c;
+  --hero-success: #8df0bb;
+  --hero-warning: #ffd98a;
+  --hero-danger: #ffc9c4;
+}
+
+:root[data-theme='stadium'] {
+  --color-bg: #080d14;
+  --color-surface-1: #0d151b;
+  --color-surface-2: #131d28;
+  --color-surface-3: #1e2b39;
+  --color-paper: #0f1822;
+  --color-input: #0c141d;
+  --color-border: #263545;
+  --color-border-strong: #3a4d61;
+  --color-control-border: #7489a0;
+  --color-text: #f2f6fa;
+  --color-text-secondary: #bfcbd8;
+  --color-text-muted: #aebccb;
+  --color-text-dim: #9fb0c0;
+  --color-decor: #3a4d61;
+
+  /* LED スコアボードのボルト (黄緑)。確定の緑・下書きの琥珀とは色相も明るさも離す。 */
+  --color-accent: #d3f34b;
+  --color-accent-hover: #e2fb78;
+  --color-accent-ink: #141c02;
+  --color-accent-text: #d3f34b;
+  --color-accent-tint: #26310f;
+  --color-selection: #4c5f14;
+  --color-success: #45d692;
+  --color-score-140: #5fd6df;
+  --color-history-out: #26310f;
+  --motif-rgb: 211 243 75;
+  --color-bar-end: #e9ff9a;
+  --page-glow: none;
+  --no-bg: #d3f34b;
+  --no-ink: #141c02;
+
+  --hero-bg: #0f1c3a;
+  --hero-1: #1f4396;
+  --hero-2: #35470f;
+  --hero-3: #070d1c;
+  --hero-ring: 211 243 75;
+  --hero-sub: #d2dcea;
+  --hero-cta: #d3f34b;
+  --hero-cta-hover: #e2fb78;
+  --hero-cta-ink: #141c02;
+}
+
+/* クリーン: 白 × コバルトのブロックカラー。罫線の代わりに面で区切る。 */
+:root[data-theme='clean'] {
+  --color-bg: #eceffa;
+  --color-surface-3: #e6eafa;
+  --color-paper: #f3f5fd;
+  --color-border: #dde2f3;
+  --color-border-strong: #bcc5e4;
+  --color-control-border: #737ea6;
+  --color-text: #0d1333;
+  --color-text-secondary: #3f4869;
+  --color-text-muted: #4d5678;
+  --color-text-dim: #545d80;
+  --color-decor: #bcc5e4;
+  --color-accent: #2a3be0;
+  --color-accent-hover: #1d2bb8;
+  --color-accent-text: #2433cc;
+  --color-accent-tint: #e4e8ff;
+  --color-selection: #c3cbff;
+  --color-season: #006a94;
+  --color-btn-hover: #d9dff8;
+  --color-bar-end: #7a5cff;
+  --color-ink-panel: #0d1333;
+  --color-ink-panel-text: #f7f8ff;
+  --motif-rgb: 42 59 224;
+  --radius-sm: 14px;
+  --radius-md: 12px;
+  --radius-lg: 18px;
+  --shadow-rgb: 24 34 110;
+  --shadow-card: 0 1px 2px rgb(24 34 110 / 8%), 0 8px 18px -12px rgb(24 34 110 / 26%);
+  --no-bg: #2a3be0;
+  --no-ink: #ffffff;
+
+  --hero-bg: #202db4;
+  --hero-1: #5a27b8;
+  --hero-2: #1d44cc;
+  --hero-3: #15198a;
+  --hero-sub: #eff1ff;
+  --hero-cta: #ffffff;
+  --hero-cta-hover: #e4e8ff;
+  --hero-cta-ink: #1c2aa8;
+  --hero-success: #a6f7cd;
+  --hero-warning: #ffe29f;
+  --hero-danger: #ffd9d5;
+}
+
+/* ------------------------------------------------ 数字: 得点用の書体で大きく */
+.scoreboard .v,
+.metric .v,
+.ring-center,
+.next-match-date,
+.order-slide-stats .v,
+.candidate-tab .c-score,
+.opponent-figures .v,
+.order-game-head .no b,
+.t-count b,
+.board-tile .s,
+.focus-head strong,
+.game-tab .r,
+.ns-big,
+.ns-legs,
+.ns-table td,
+.ns-stats td,
+.moneyball-value,
+.moneyball-rank,
+.stats-table td.num,
+.lineup-preview .no {
+  font-family: var(--font-score);
+  font-variant-numeric: tabular-nums;
+  letter-spacing: 0;
+}
+
+/* ------------------------------------------------------- 余白: 端まで使う */
+.app-main {
+  padding: 10px var(--gutter) calc(var(--nav-height) + 20px + var(--safe-bottom));
+}
+
+.app-main.has-action-bar {
+  padding-bottom: calc(var(--nav-height) + 84px + var(--safe-bottom));
+}
+
+.card {
+  padding: var(--card-pad);
+  margin-bottom: 10px;
+  box-shadow: var(--shadow-card);
+}
+
+.section-head,
+.home-section > .section-head {
+  margin: var(--section-gap) 2px 8px;
+}
+
+.section-head:first-child,
+.home-grid > div > .section-head:first-child,
+.home-grid > div > .home-section:first-child > .section-head {
+  margin-top: 0;
+}
+
+.section-title {
+  font-size: 17px;
+  font-weight: 900;
+  line-height: 24px;
+}
+
+.breadcrumbs {
+  margin: -8px 0 0;
+}
+
+.btn.xl {
+  min-height: 56px;
+  font-size: 18px;
+  font-weight: 900;
+}
+
+.notice {
+  gap: 8px;
+  padding: 8px 10px;
+  margin-bottom: 8px;
+}
+
+/* 暗い画面では情報の帯を無彩色にして、黄緑を「選択中・主操作」だけに使う。 */
+:root[data-theme='stadium'] .notice.info {
+  border-color: var(--color-border-strong);
+  background: var(--color-surface-2);
+}
+
+/* ---------------------------------------------------------- ヘッダー・ナビ */
+.app-header {
+  min-height: 56px;
+  padding: 6px 10px;
+  padding-top: calc(6px + var(--safe-top));
+}
+
+.app-header::after {
+  content: none;
+}
+
+.app-header h1 {
+  font-size: 20px;
+  font-weight: 900;
+  line-height: 25px;
+}
+
+.tab-bar button[aria-current='page'] .tab-icon {
+  background: var(--color-accent);
+  color: var(--color-accent-ink);
+}
+
+.tab-bar button[aria-current='page']::before {
+  content: none;
+}
+
+:root[data-theme='clean'] .app-header {
+  --color-text: #ffffff;
+  --color-text-muted: #e6e9ff;
+  --color-text-secondary: #e6e9ff;
+  --color-accent-text: #ffffff;
+  --color-surface-1: #2a3be0;
+  --color-surface-3: #3d4df0;
+  --color-border-strong: #c9d0ff;
+  --color-accent-tint: #1d2bb8;
+  --color-accent: #ffffff;
+  --color-btn-hover: #1d2bb8;
+  color: #ffffff;
+  box-shadow: none;
+}
+
+:root[data-theme='clean'] .app-header .brand-mark {
+  background: #ffffff;
+  color: #2a3be0;
+}
+
+:root[data-theme='clean'] .app-header .status {
+  --tone-bg: #ffffff;
+}
+
+/* ------------------------------------ 主役カード (ホームの次の試合・初回の表紙) */
+.next-match-card,
+.welcome-board {
+  --color-text: var(--hero-text);
+  --color-text-secondary: var(--hero-sub);
+  --color-text-muted: var(--hero-sub);
+  --color-accent: var(--hero-cta);
+  --color-accent-hover: var(--hero-cta-hover);
+  --color-accent-ink: var(--hero-cta-ink);
+  --color-accent-text: var(--hero-text);
+  --color-success: var(--hero-success);
+  --color-warning: var(--hero-warning);
+  --color-danger: var(--hero-danger);
+  --color-input: var(--hero-bg);
+  --color-surface-2: color-mix(in srgb, var(--hero-bg) 88%, #ffffff);
+  --color-surface-3: color-mix(in srgb, var(--hero-bg) 82%, #ffffff);
+  --color-btn-hover: color-mix(in srgb, var(--hero-bg) 74%, #ffffff);
+  --color-border: rgb(255 255 255 / 22%);
+  --color-border-strong: rgb(255 255 255 / 58%);
+  --color-card-border-strong: rgb(255 255 255 / 58%);
+  position: relative;
+  isolation: isolate;
+  overflow: hidden;
+  background: var(--hero-bg);
+  color: var(--color-text);
+}
+
+/* 動く背景 1: 大きな光の面。::before だけを transform で動かす (14 秒で片道)。 */
+.next-match-card::before,
+.welcome-board::before {
+  content: '';
+  position: absolute;
+  z-index: -2;
+  inset: -45%;
+  background:
+    radial-gradient(38% 34% at 30% 34%, var(--hero-1), transparent 72%),
+    radial-gradient(34% 30% at 72% 62%, var(--hero-2), transparent 74%),
+    radial-gradient(40% 36% at 62% 24%, var(--hero-3), transparent 76%);
+  -webkit-mask-image: none;
+  mask-image: none;
+  pointer-events: none;
+}
+
+/* 動く背景 2: ダーツボードの輪と 20 分割の線。2 区画 (36 度) ずつ 16 秒で回し、継ぎ目を見せない。 */
+.next-match-card::after,
+.welcome-board::after {
+  content: '';
+  position: absolute;
+  z-index: -1;
+  top: 50%;
+  right: -120px;
+  width: 340px;
+  height: 340px;
+  margin-top: -170px;
+  border-radius: 50%;
+  background:
+    radial-gradient(closest-side, transparent 0 10%, rgb(var(--hero-ring) / 18%) 10% 11.5%, transparent 11.5% 56%, rgb(var(--hero-ring) / 11%) 56% 62%, transparent 62% 92%, rgb(var(--hero-ring) / 14%) 92% 99%, transparent 99%),
+    repeating-conic-gradient(from -9deg, rgb(var(--hero-ring) / 6%) 0 18deg, transparent 18deg 36deg);
+  pointer-events: none;
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .next-match-card::before {
+    animation: hero-aurora 14s ease-in-out infinite alternate;
+    will-change: transform;
+  }
+
+  .next-match-card::after {
+    animation: hero-board 16s linear infinite;
+    will-change: transform;
+  }
+}
+
+@keyframes hero-aurora {
+  from {
+    transform: translate3d(-9%, -5%, 0) scale(1);
+  }
+
+  to {
+    transform: translate3d(10%, 7%, 0) scale(1.16);
+  }
+}
+
+@keyframes hero-board {
+  to {
+    transform: rotate(36deg);
+  }
+}
+
+.next-match-card {
+  margin: 0 0 var(--section-gap);
+  padding: 12px;
+  border: 0;
+  border-radius: var(--radius-lg);
+}
+
+.next-match-meta {
+  align-items: center;
+  font-size: 14px;
+  font-weight: 700;
+  line-height: 20px;
+}
+
+.next-match-date {
+  color: var(--color-text);
+  font-size: 34px;
+  font-weight: 700;
+  line-height: 36px;
+}
+
+.next-match-title {
+  margin: 2px 0 0;
+  font-size: clamp(28px, 8.4vw, 36px);
+  line-height: 42px;
+  letter-spacing: -0.01em;
+}
+
+.next-match-card > .n01-fresh {
+  margin: 4px 0 0;
+  line-height: 20px;
+}
+
+.next-match-card > .next-match-actions {
+  gap: 8px;
+  margin: 12px 0 0;
+  padding: 0;
+  border-top: 0;
+}
+
+.next-match-actions .btn.xl {
+  flex: 1 1 100%;
+  min-height: 60px;
+  font-size: 20px;
+}
+
+.next-match-actions .btn.small {
+  flex: 1 1 auto;
+  white-space: nowrap;
+}
+
+.next-match-card > .resume-card {
+  min-height: 52px;
+  margin-top: 8px;
+  padding: 6px 10px;
+}
+
+/* 罫線の見出し (オキ・ライン) は主役カードと同じ色の線で引く。 */
+.home-lead .section-title::after {
+  height: 2px;
+  background: var(--color-accent);
+}
+
+/* -------------------------------------------------------------------- ホーム */
+.home-section[aria-labelledby='watch-strip-title'] .list {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+}
+
+.home-section[aria-labelledby='watch-strip-title'] .list > li + li {
+  border-top: 0;
+  border-left: 1px solid var(--color-border);
+}
+
+.home-section[aria-labelledby='watch-strip-title'] .list-row {
+  flex-direction: column;
+  justify-content: flex-start;
+  gap: 4px;
+  height: 100%;
+  padding: 10px 4px;
+  text-align: center;
+}
+
+.home-section[aria-labelledby='watch-strip-title'] .list-row .grow {
+  flex: none;
+}
+
+.home-section[aria-labelledby='watch-strip-title'] .list-row > .icon {
+  display: none;
+}
+
+.home-section[aria-labelledby='watch-strip-title'] .list-row .meta {
+  font-size: 12px;
+  line-height: 16px;
+  text-wrap: balance;
+}
+
+.list-row {
+  min-height: 52px;
+  padding: 7px 12px;
+}
+
+.list-row .lead {
+  width: 36px;
+  height: 36px;
+  border: 0;
+  background: var(--color-accent-tint);
+  color: var(--color-accent-text);
+}
+
+.team-card-top {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  margin-bottom: 0;
+}
+
+.team-name {
+  margin: 0;
+  font-size: 24px;
+  line-height: 30px;
+}
+
+.n01-status {
+  margin: 6px 0 8px;
+  padding: 8px 10px;
+  border: 0;
+}
+
+.scoreboard {
+  border: 0;
+}
+
+.scoreboard > div {
+  padding: 6px;
+}
+
+.scoreboard .v {
+  font-size: 40px;
+  line-height: 42px;
+}
+
+.insight-body {
+  gap: 12px;
+}
+
+.insight-side {
+  gap: 6px;
+}
+
+.ring-center {
+  font-size: 27px;
+}
+
+.carousel-track {
+  gap: 10px;
+  padding-bottom: 6px;
+}
+
+.order-slide,
+.guide-slide {
+  gap: 4px;
+  padding: var(--card-pad);
+}
+
+.order-slide-stats {
+  border: 0;
+}
+
+.order-slide-stats .v {
+  font-size: 30px;
+  line-height: 32px;
+}
+
+.quick-grid {
+  gap: 8px;
+  margin-bottom: 10px;
+}
+
+.quick-tile {
+  flex-direction: row;
+  align-items: center;
+  min-height: 60px;
+  padding: 10px;
+  box-shadow: var(--shadow-card);
+}
+
+.quick-tile .tile-icon {
+  flex: none;
+}
+
+.lineup-preview li {
+  padding: 5px 0;
+}
+
+.lineup-preview .no {
+  color: var(--color-accent-text);
+  font-size: 22px;
+  line-height: 24px;
+}
+
+/* ------------------------------------------------------------------ 初回起動 */
+.welcome {
+  justify-content: flex-start;
+  padding: 0 var(--gutter) calc(20px + var(--safe-bottom));
+}
+
+.welcome-board {
+  flex: none;
+  min-height: 0;
+  margin: 0 calc(var(--gutter) * -1) 12px;
+  padding: calc(18px + var(--safe-top)) 16px 18px;
+}
+
+.welcome-board .brand-mark {
+  position: absolute;
+  top: calc(18px + var(--safe-top));
+  left: 16px;
+}
+
+.welcome-board .brand-mark {
+  background: var(--hero-cta);
+  color: var(--hero-cta-ink);
+}
+
+.welcome-title {
+  margin: 0 0 8px 72px;
+  min-height: 58px;
+  display: flex;
+  align-items: center;
+  font-size: 34px;
+  line-height: 40px;
+}
+
+.welcome-lead {
+  font-weight: 600;
+  line-height: 23px;
+  word-break: auto-phrase;
+}
+
+.start-option {
+  gap: 8px;
+  padding: var(--card-pad);
+  box-shadow: var(--shadow-card);
+}
+
+.start-title {
+  font-size: 18px;
+  line-height: 24px;
+}
+
+.start-note {
+  line-height: 20px;
+}
+
+.welcome-divider {
+  margin: 6px 2px 0;
+  font-size: 18px;
+  line-height: 24px;
+}
+
+.league-picker,
+.picker-section {
+  margin-bottom: 0;
+}
+
+/* 1 画面 1 主役: 「選手の成績を見る」だけを塗り、チーム登録は枠のボタンにする。 */
+.start-option[aria-labelledby='start-manual'] .btn.primary {
+  border: 2px solid var(--color-accent);
+  background: var(--color-accent-tint);
+  color: var(--color-accent-text);
+}
+
+/* -------------------------------------------------------------- 観戦・ライブ */
+.watch,
+.live-hub,
+.match-center,
+.focus-card,
+.stats-tab,
+.standings-tab,
+.watch-panel {
+  gap: 8px;
+}
+
+.segmented {
+  padding: 3px;
+}
+
+.segmented button {
+  min-height: 44px;
+  font-size: 15px;
+  font-weight: 800;
+}
+
+.board-tile {
+  align-items: center;
+  padding: 6px 10px;
+}
+
+.board-tile .t {
+  font-size: 17px;
+  font-weight: 800;
+}
+
+.board-tile .s {
+  font-size: 30px;
+  line-height: 30px;
+}
+
+.focus-card {
+  padding: 8px;
+}
+
+.focus-head {
+  padding: 0 4px;
+  font-size: 18px;
+  font-weight: 900;
+}
+
+.focus-head strong {
+  font-size: 44px;
+  line-height: 44px;
+}
+
+.game-tabs.is-row .game-tab .r {
+  font-size: 20px;
+  line-height: 21px;
+}
+
+.game-tabs.is-row .game-tab .n {
+  font-size: 12px;
+}
+
+.game-tab .r .plan-short,
+.game-tab .r .live-tag {
+  font-family: var(--font-body);
+  font-size: 12px;
+}
+
+.n01-sheet {
+  border-radius: 10px;
+}
+
+.ns-name {
+  font-size: 17px;
+  font-weight: 800;
+  line-height: 22px;
+}
+
+.ns-left {
+  padding: 4px 8px 8px;
+}
+
+.ns-big {
+  padding: 0;
+  font-size: 96px;
+  font-weight: 700;
+  line-height: 0.92;
+  border-radius: 8px;
+}
+
+.ns-member {
+  padding-bottom: 4px;
+  font-family: var(--font-body);
+  font-size: 13px;
+  line-height: 16px;
+}
+
+.ns-left > .ns-legs {
+  font-size: 44px;
+}
+
+@container (max-width: 520px) {
+  .ns-big {
+    font-size: clamp(48px, 20cqi, 76px);
+  }
+
+  .ns-left > .ns-legs {
+    font-size: 32px;
+  }
+}
+
+.ns-legtabs {
+  padding: 6px 8px;
+}
+
+/* 6 ラウンド分が見える高さ。縮めた行に合わせて箱も低くし、指 1 回で先頭まで届いてページごと動くのを防ぐ。 */
+.ns-table td {
+  height: 38px;
+  padding: 0 2px;
+  font-size: 33px;
+  line-height: 37px;
+}
+
+@container (max-width: 819.98px) {
+  .ns-scroll {
+    max-height: 280px;
+  }
+}
+
+.ns-table td.mid {
+  font-size: 22px;
+}
+
+.ns-stats td {
+  font-size: 26px;
+  line-height: 28px;
+}
+
+.ns-stats td,
+.ns-stats th {
+  padding: 2px 6px;
+}
+
+/* ------------------------------------------------------------ スタッツ・Elo+ */
+.matches-meta {
+  margin: 0;
+}
+
+.moneyball-scope-row {
+  float: right;
+  margin-left: 8px;
+}
+
+.moneyball-scope-row:has(.moneyball-scope) {
+  float: none;
+  margin-left: 0;
+}
+
+.moneyball-sorts {
+  clear: both;
+}
+
+.moneyball-list {
+  overflow: hidden;
+  border: 1px solid var(--color-card-border);
+  border-radius: var(--radius-md);
+  background: var(--color-surface-2);
+  box-shadow: var(--shadow-card);
+}
+
+.moneyball-list li {
+  align-items: center;
+  gap: 10px;
+  padding: 6px 12px 6px 8px;
+}
+
+.moneyball-list li:last-child {
+  border-bottom: 0;
+}
+
+.moneyball-rank {
+  min-width: 2ch;
+  font-size: 28px;
+  font-weight: 700;
+  line-height: 30px;
+  text-align: center;
+}
+
+.moneyball-name {
+  font-size: 17px;
+  font-weight: 800;
+}
+
+.moneyball-value {
+  font-size: 36px;
+  line-height: 38px;
+}
+
+.stats-table .th-sort {
+  min-width: var(--tap-target);
+  min-height: var(--tap-target);
+}
+
+.stats-table .name-col .linklike {
+  min-height: 24px;
+}
+
+.pair-toggle {
+  min-height: var(--tap-target);
+}
+
+.stats-table .name-col .linklike:first-child {
+  min-height: 28px;
+  font-size: 15px;
+  font-weight: 800;
+}
+
+.stats-table td.num {
+  font-size: 19px;
+}
+
+.stats-table td.num .td-sub {
+  font-size: 14px;
+}
+
+.stats-table td.sorted {
+  color: var(--color-accent-text);
+  font-size: 26px;
+}
+
+/* -------------------------------------------------------------- オーダー結果 */
+.state-banner {
+  gap: 10px;
+  padding: 8px 10px;
+  margin-bottom: 8px;
+}
+
+.state-banner .state-icon {
+  width: 38px;
+  height: 38px;
+}
+
+.state-banner .state-tag {
+  display: inline;
+  margin-right: 8px;
+  letter-spacing: 0.04em;
+}
+
+.state-banner .state-title {
+  display: inline;
+}
+
+.state-banner .state-note {
+  margin-top: 0;
+}
+
+.candidate-grid {
+  margin-bottom: 8px;
+}
+
+.candidate-tab {
+  padding: 8px 10px;
+}
+
+.candidate-tab[aria-pressed='true'] {
+  padding: 7px 9px;
+}
+
+.candidate-tab .c-label {
+  font-size: 14px;
+  font-weight: 900;
+}
+
+.candidate-tab .c-score {
+  margin-top: 2px;
+  font-size: 42px;
+  line-height: 40px;
+}
+
+.candidate-tab .c-score small {
+  font-family: var(--font-body);
+  line-height: 14px;
+}
+
+.candidate-tab dl {
+  margin-top: 2px;
+  font-size: 12.5px;
+}
+
+.opponent-panel {
+  padding: var(--card-pad);
+  margin-bottom: 8px;
+  box-shadow: var(--shadow-card);
+}
+
+.opponent-head {
+  margin-bottom: 4px;
+}
+
+.opponent-figures .v {
+  font-size: 42px;
+  line-height: 44px;
+}
+
+.metric {
+  padding: 6px 8px;
+}
+
+.metric .v {
+  font-size: 28px;
+  overflow-wrap: normal;
+  line-height: 34px;
+}
+
+.tally-row {
+  padding: 5px 0;
+}
+
+.t-count b {
+  font-size: 34px;
+  line-height: 30px;
+}
+
+.order-list {
+  gap: 8px;
+}
+
+.order-game {
+  box-shadow: var(--shadow-card);
+}
+
+.order-game-head .no {
+  width: 50px;
+  padding: 4px 0;
+  border-right: 0;
+  background: var(--no-bg);
+  color: var(--no-ink);
+}
+
+.order-game-head .no small {
+  padding: 0;
+  margin: 0;
+  border: 0;
+  color: inherit;
+  letter-spacing: 0.04em;
+}
+
+.order-game-head .no b {
+  font-size: 34px;
+  line-height: 32px;
+}
+
+.order-game-head .head-text {
+  padding: 5px 8px;
+}
+
+.order-game-head .name {
+  font-size: 18px;
+  line-height: 22px;
+}
+
+.order-game-head .tags {
+  margin-top: 2px;
+}
+
+.tag {
+  font-size: 12px;
+  letter-spacing: 0.02em;
+}
+
+.tag.predict {
+  background: var(--color-accent-tint);
+}
+
+/* オーダーの行: 入れ替えは左の細い列に置き、1 人 1 行で横幅を使い切る。 */
+.slots {
+  gap: 6px;
+  padding: 8px;
+}
+
+.slot-group {
+  flex-direction: row;
+  align-items: stretch;
+  gap: 6px;
+}
+
+.slot-group > .slot {
+  flex: 1;
+  min-width: 0;
+  gap: 6px;
+}
+
+.slot-group:first-child:not(:only-child)::before {
+  content: '投順';
+  content: '投順' / '';
+  display: grid;
+  place-items: center;
+  flex: none;
+  width: var(--tap-target);
+  color: var(--color-text-muted);
+  font-size: 12px;
+  font-weight: 800;
+}
+
+.swap-throw {
+  flex: none;
+  align-self: stretch;
+  width: var(--tap-target);
+  padding: 0;
+  border-style: solid;
+  border-radius: var(--radius-md);
+}
+
+.swap-throw .icon {
+  transform: rotate(90deg);
+}
+
+.swap-throw > span {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
+
+.slot-field {
+  min-height: 50px;
+  padding: 3px 30px 3px 10px;
+}
+
+.slot-top {
+  letter-spacing: 0.02em;
+  line-height: 15px;
+}
+
+.slot-name {
+  font-size: 19px;
+  font-weight: 900;
+  line-height: 24px;
+}
+
+.action-bar {
+  padding-block: 8px;
+}
+
+.action-bar > .btn.primary {
+  min-height: 48px;
+  font-size: 18px;
+  font-weight: 900;
+}
+
+@media (max-width: 399px) {
+  .action-bar > .btn.primary {
+    font-size: 17px;
+  }
+}
+
+@media (max-width: 359px) {
+  .action-bar > .btn.primary {
+    font-size: 15px;
+  }
+}
+
+/* ---------------------------------------------------------- 横長・タブレット */
+@media (min-width: 600px) {
+  .live-hub:not(.is-pair) > .board {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(280px, 1fr));
+    max-width: none;
+  }
+}
+
+@media (min-width: 720px) {
+  :root {
+    --gutter: 16px;
+  }
+
+  .home-grid {
+    display: grid;
+    grid-template-columns: minmax(0, 1.15fr) minmax(0, 1fr);
+    gap: 14px;
+    align-items: start;
+  }
+
+  .moneyball-list {
+    columns: 2;
+    column-gap: 0;
+    column-rule: 1px solid var(--color-border);
+  }
+
+  .moneyball-list li {
+    break-inside: avoid;
+  }
+
+  .order-list {
+    display: block;
+    columns: 2;
+    column-gap: 10px;
+  }
+
+  .order-game {
+    break-inside: avoid;
+    margin-bottom: 10px;
+  }
+
+  /* 初回起動: 左に「見る」、右に「チームを登録する」。 */
+  .welcome {
+    max-width: 1120px;
+  }
+
+  .welcome-board {
+    margin-inline: 0;
+    border-radius: 0 0 var(--radius-lg) var(--radius-lg);
+  }
+
+  .welcome-actions {
+    display: block;
+    columns: 2;
+    column-gap: 14px;
+  }
+
+  .welcome-actions > * {
+    width: 100%;
+    break-inside: avoid;
+    margin-bottom: 10px;
+  }
+
+  .welcome-actions > .welcome-divider {
+    break-before: column;
+  }
+}
+
+/* 横長のスマホ: 上下のバーを薄くして、本文の高さを残す。 */
+@media (orientation: landscape) and (max-height: 480px) {
+  :root {
+    --nav-height: 46px;
+  }
+
+  .app-header {
+    min-height: 50px;
+    padding-block: 3px;
+  }
+
+  .tab-bar button {
+    flex-direction: row;
+    gap: 6px;
+    padding: 0 4px;
+    font-size: 13px;
+  }
+
+  .tab-bar .tab-icon {
+    width: 38px;
+    height: 30px;
+  }
+
+  .action-bar {
+    padding-block: 4px;
+  }
+
+  .app-main.has-action-bar {
+    padding-bottom: calc(var(--nav-height) + 70px);
+  }
+}
+
+@media (min-width: 1024px) {
+  :root {
+    --gutter: 20px;
+  }
+
+  .stats-tab {
+    max-width: none;
+  }
+
+  .app-main.wide {
+    max-width: 1360px;
+  }
+
+  .next-match-card {
+    padding: 18px;
+  }
+
+  .next-match-title {
+    font-size: 42px;
+    line-height: 52px;
+  }
+
+  .next-match-card::after {
+    right: -60px;
+    width: 420px;
+    height: 420px;
+    margin-top: -210px;
+  }
+
+  .result-grid {
+    grid-template-columns: minmax(0, 1.7fr) minmax(0, 1fr);
+    gap: 16px;
+  }
+
+  .moneyball-filters,
+  .moneyball-search {
+    display: inline-flex;
+    vertical-align: bottom;
+    width: calc(50% - 8px);
+  }
+
+  .moneyball-search {
+    margin-left: 12px;
+  }
+}
+
+/* ハリマルは、本文の外の余白が 24px を超える幅では画面の端からナビへ入る。その前提の余白を残す。 */
+@media (min-width: 1200px) {
+  :root {
+    --gutter: 32px;
+  }
+}
