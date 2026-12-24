@@ -22,7 +22,7 @@ vi.mock('./pwa', () => ({
   initServiceWorker: () => undefined,
 }));
 
-/** 更新後の初回の「今回のアップデート」: 起動中の版の利用者向け項目を 1 回だけ案内する。 */
+/** 更新後の初回の「今回のアップデート」: 前に確認した版より新しい利用者向け項目を 1 回だけ案内する。 */
 
 afterEach(cleanup);
 
@@ -108,11 +108,14 @@ describe('今回のアップデート', () => {
     expect(screen.queryByRole('dialog', { name: '今回のアップデート' })).toBeNull();
   });
 
-  it('opens after an update from an older recorded version', async () => {
+  it('opens after an update from an older recorded version, with the notes of the versions skipped in between', async () => {
     await seed();
-    window.localStorage.setItem(WHATS_NEW_STORAGE_KEY, '1.0.0');
+    window.localStorage.setItem(WHATS_NEW_STORAGE_KEY, '1.20.0');
     renderApp();
-    expect(await dialog()).toBeInTheDocument();
+    const sheet = await dialog();
+    expect(sheet.querySelector('[data-entry="pr-97"]')).toBeTruthy();
+    expect(sheet.querySelector('[data-entry="pr-95"]')).toBeTruthy(); // 飛ばした 1.21.0
+    expect(sheet.querySelector('[data-entry="pr-90"]')).toBeNull(); // 確認済みの 1.20.0
   });
 
   it('waits on the first-run welcome screen and opens once the user is in the app', async () => {
