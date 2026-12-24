@@ -19,22 +19,22 @@ export const THEMES: readonly { key: ThemeId; label: string; hint: string; color
   {
     key: 'sheet',
     label: 'マッチシート (既定)',
-    hint: '紙色のページに白いカードと Teal。明るい会場で読みやすい標準のテーマ',
+    hint: '紙色のページに白いカードと深いティール。明るい会場で読みやすい標準のテーマ',
     color: '#ffffff',
     scheme: 'light',
   },
   {
     key: 'stadium',
     label: 'スタジアム (ダーク)',
-    hint: '濃紺の画面に明るい数字。暗い会場や夜の観戦でまぶしくない',
+    hint: '夜の会場のような濃紺に黄緑の操作色。暗い場所や夜の観戦でまぶしくない',
     color: '#0d151b',
     scheme: 'dark',
   },
   {
     key: 'clean',
     label: 'クリーン (白基調)',
-    hint: '白い画面に濃紺の操作色。罫線を減らした、すっきりした見た目',
-    color: '#ffffff',
+    hint: '白とコバルトの面で区切る、くっきりした見た目',
+    color: '#2a3be0',
     scheme: 'light',
   },
 ];

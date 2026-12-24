@@ -74,7 +74,7 @@ export function WelcomePage({ onCreated, onWatchBack }: { onCreated?: (next: Fir
             選手の成績を見る
             <span className="start-tag">チーム不要</span>
           </h2>
-          <p className="start-note">リーグとシーズンを選び、選手名で検索して今季の成績・直近の試合・推移を見られます。</p>
+          <p className="start-note">選手名で検索。今季の成績・直近の試合・推移</p>
           {statsOpen ? (
             <StatsStart onPick={openStats} />
           ) : (
@@ -90,9 +90,7 @@ export function WelcomePage({ onCreated, onWatchBack }: { onCreated?: (next: Fir
             試合を観戦する
             <span className="start-tag">チーム不要</span>
           </h2>
-          <p className="start-note">
-            n01 のリーグ・トーナメント・個別の試合をライブで観戦し、結果・順位・選手スタッツを見られます。
-          </p>
+          <p className="start-note">n01 の試合をライブ観戦。結果・順位・スタッツも</p>
           <LeaguePicker
             onPick={(target, listed) => {
               if (listed) requestWatchDraw(target.id);
@@ -102,9 +100,7 @@ export function WelcomePage({ onCreated, onWatchBack }: { onCreated?: (next: Fir
         </section>
 
         <h2 className="welcome-divider">チームを登録する</h2>
-        <p className="start-note">
-          自分の所属チームでも、応援しているチームでも登録できます。複数のチームを登録でき、登録したチームの試合・ライブにはホームからすぐ移動できます (オーダー作成も使えます)。
-        </p>
+        <p className="start-note">所属チームも応援チームも、いくつでも登録できます。</p>
         <section className="start-option" aria-labelledby="start-manual">
           <h2 id="start-manual" className="start-title">
             手入力で作成
