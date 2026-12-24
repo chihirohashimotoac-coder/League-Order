@@ -12868,6 +12868,13 @@ html:has(.sheet.elo-help) body {
     padding: 18px;
   }
 
+  /* 操作の段を罫線で区切る。この段はハリマルの足場でもある (なくすと、隣のカードからの移り先が減る)。 */
+  .next-match-card > .next-match-actions {
+    margin: 12px -18px 0;
+    padding: 12px 18px 0;
+    border-top: 1px solid var(--color-border);
+  }
+
   .next-match-title {
     font-size: 42px;
     line-height: 52px;
