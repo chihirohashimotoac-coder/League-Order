@@ -172,6 +172,37 @@ describe('通算', () => {
     expect(find(computeCumulative([s2]), 'a').history[0]).toBe(1612.5);
   });
 
+  it('対象の 4 季が 1〜4 季から 2〜5 季へ進むと、外れた季の成績は消え、残る季の最初の所属から始まる', () => {
+    // a は B → A → A → A → C、相手は毎季別の人。old は 1 季目だけ。
+    const five = [1, 0, 0, 0, 2].map((division, i) => season(`s${i + 1}`, [...games('a', `x${i}`, division), ...(i === 0 ? games('old', 'x9', 1) : [])]));
+    const before = computeCumulative(five.slice(0, 4));
+    const after = computeCumulative(five.slice(1));
+    expect(find(before, 'a')).toMatchObject({ matches: 4, wins: 4, seasonBreaks: [2, 4, 6] });
+    expect(find(before, 'a').history.slice(0, 3)).toEqual([1500, 1516, expect.closeTo(1518.95, 9)]); // 昇格: 1575 - 0.95 × 59
+    expect(find(after, 'a')).toMatchObject({ matches: 4, wins: 4, seasonBreaks: [2, 4, 6] });
+    expect(find(after, 'a').history.slice(0, 3)).toEqual([1575, 1591, expect.closeTo(1590.2, 9)]); // 残留: 1575 + 0.95 × 16
+    const [end, reset] = find(after, 'a').history.slice(5, 7);
+    expect(reset).toBeCloseTo(1425 + 0.95 * (end - 1425), 9); // 降格 (A → C)
+    expect(find(before, 'old').elo).toBeCloseTo(1500 + 0.95 ** 3 * 16, 9);
+    expect(find(after, 'old')).toBeUndefined();
+  });
+
+  it('移籍 (別のチーム・別の部門で oid も変わった同じ人): 履歴を引き継ぎ、移籍先の基準値へ 1 回だけ寄せる', () => {
+    const row = (oid: string, name: string, opid: string | null, teamId: string) => ({ oid, opid, name, teamId });
+    const s1 = season('s1', [...games('old', 'z', 0), ...games('p', 'q', 2)], { members: [row('old', '岩本 拓馬', '02-0123', 'AAAA'), row('z', 'Z', null, 'BBBB'), row('p', 'P', null, 'AAAA'), row('q', 'Q', null, 'BBBB')] });
+    const s2 = season('s2', games('q', 'new', 2), { members: [row('new', '岩本 拓馬', '02-0123', 'BBBB'), row('q', 'Q', null, 'AAAA')] });
+    const r = computeCumulative([s1, s2]);
+    const moved = find(r, 'new');
+    expect(find(r, 'old')).toBeUndefined();
+    expect(moved).toMatchObject({ matches: 2, wins: 1, losses: 1, draws: 0, seasonBreaks: [2], teamId: 'Beta', lastSeasonId: 's2' });
+    expect(moved.history.slice(0, 3)).toEqual([1575, 1591, expect.closeTo(1582.7, 9)]); // 1425 + 0.95 × 166
+    expect(moved.history).toHaveLength(4);
+    expect(moved.lastDelta).toBeLessThan(0);
+    expect(moved.elo).toBeCloseTo(1582.7 + moved.lastDelta, 9);
+    // 相手 q: C の 1409 から残留 (1425 - 0.95 × 16 = 1409.8)。増えた分は moved が減った分と同じ。
+    expect(find(r, 'q').elo).toBeCloseTo(1409.8 - moved.lastDelta, 9);
+  });
+
   it('未終了・使えないゲームは、新しい季の所属を決めない', () => {
     const s1 = season('s1', games('a', 'b', 0));
     const s2 = season('s2', [...games('a', 'b', 2, 1, { finished: false }), ...games('a', 'a', 2), ...games('p', 'q', 2)]);

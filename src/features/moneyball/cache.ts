@@ -126,8 +126,11 @@ export function loadSnapshot(leagueId: string, tournamentId: string | null): Pro
     if (!found) return null;
     if (found.result.algoVersion === ALGO_VERSION) return found;
     const matches = (await done(tx.objectStore(MATCHES).getAll(keysOf(found.tournamentId)))) as MoneyballMatchInput[];
-    if (!found.divisions || (matches.length === 0 && found.result.matchCount > 0)) return null;
-    return { ...found, result: computeMoneyball(matches, found.players, seasonBases(leagueId, found.divisions)) };
+    if (!found.divisions) return null;
+    const result = computeMoneyball(matches, found.players, seasonBases(leagueId, found.divisions));
+    // 数えたゲームが保存に残っていない: 残りだけで計算すると、所属も初期値も変わる。
+    // shortcut: 使えるゲームの条件 (`validateMatch`) を変えた版では数が合わず、n01 から読み直すまで表示できない。条件を変えるときに見直す。
+    return result.matchCount === found.result.matchCount ? { ...found, result } : null;
   });
 }
 

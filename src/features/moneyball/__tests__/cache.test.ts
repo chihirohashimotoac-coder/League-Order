@@ -110,6 +110,11 @@ describe('moneyball cache', () => {
     expect(await loadSnapshot('lg_l3hI_3397', 't1')).toBeNull();
     await saveSnapshot({ ...oldAtdo(), tournamentId: 't2' }, []);
     expect(await loadSnapshot('lg_l3hI_3397', 't2')).toBeNull();
+    // 一部だけ残っている・数えられないゲームに変わっている: 残りだけで計算すると、所属も初期値も変わる。
+    await saveSnapshot({ ...oldAtdo(), tournamentId: 't3' }, ranked.slice(0, 1));
+    expect(await loadSnapshot('lg_l3hI_3397', 't3')).toBeNull();
+    await saveSnapshot({ ...oldAtdo(), tournamentId: 't4' }, [ranked[0], { ...ranked[1], startTimeMs: null }]);
+    expect(await loadSnapshot('lg_l3hI_3397', 't4')).toBeNull();
   });
 
   it('旧版の通算は、保存したシーズンの入力 (同じ版のまま) から作り直す。入力が欠ければ返さない', async () => {
@@ -180,9 +185,10 @@ describe('moneyball cache', () => {
 
   it('a recompute never mixes the games of one save with the season figures of another', async () => {
     const stats = (...ids: string[]) => ids.map((id) => ({ playerId: id, name: id, compositeStatsValue: 60 }));
-    const before = { ...snapshot('t1', 1), players: stats('a', 'b') };
+    const first = [play(['a'], ['b'], 2, 0)];
+    const before = { ...snapshot('t1', 1, first), players: stats('a', 'b') };
     before.result = { ...before.result, algoVersion: '0.9.0' };
-    await saveSnapshot(before, [play(['a'], ['b'], 2, 0)]);
+    await saveSnapshot(before, first);
     const [loaded] = await Promise.all([loadSnapshot('lg', 't1'), saveSnapshot({ ...snapshot('t1', 2), players: stats('c', 'd'), settled: ['0_c1'] }, [play(['c'], ['d'], 2, 0)])]);
     expect(loaded?.result.players.map((p) => p.key)).toEqual(loaded?.players.map((p) => `id:${p.playerId}`));
   });
