@@ -12176,6 +12176,11 @@ html:has(.sheet.elo-help) body {
   flex: none;
 }
 
+/* ホバーは影と枠だけで示す: タイルが動くと、空中にいるハリマルが消えて出直す。 */
+.quick-tile:hover {
+  transform: none;
+}
+
 .lineup-preview li {
   padding: 5px 0;
 }
@@ -12293,6 +12298,12 @@ html:has(.sheet.elo-help) body {
 
 .focus-card {
   padding: 8px;
+}
+
+/* 一覧を通り過ぎて対戦を切り替えると、読み込みの間だけカードが縮む。ページが短くなって
+   スクロールが巻き戻らないよう、その間も高さを保つ (開始前の短いカードは対象外)。 */
+.live-hub:not(.is-pair):has(> .board-dock[data-docked='true']) > .focus-card:has(> .game-block:not(.planned-game), > div:not([hidden]) .n01-sheet) {
+  min-height: calc(100vh + 480px);
 }
 
 .focus-head {
