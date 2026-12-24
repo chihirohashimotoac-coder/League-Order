@@ -4,11 +4,11 @@ import type { PlayerStatsRow } from '../analytics/types';
 import type { MatchesApi } from '../matches/api';
 import { N01_STATUS } from '../../integrations/n01/types';
 import type { N01TournamentSummary } from '../../integrations/n01/types';
-import { toBaseStats, toMatchInputs } from './adapter';
+import { cardKey, toBaseStats, toMatchInputs } from './adapter';
 import { badLegs, validateMatch } from './normalize';
 import { SEASON_RECORD_VERSION, seasonKey } from './cache';
 import type { SeasonRecord } from './cache';
-import { incomplete, latestRows } from './completeness';
+import { checkCards, hasTeamGame, latestRows } from './completeness';
 import { isIdentified } from './cumulative';
 import type { SeasonMember } from './cumulative';
 import type { SeasonGames } from './completeness';
@@ -39,22 +39,35 @@ export interface LoadedSeason {
 /**
  * 読んだシーズンを通算の入力にする。`rows`: 個人成績、`roster`: 名簿 (取得に失敗したら `null`)。`listComplete`: 全試合を読めた。
  * 終了したシーズンを欠けなく読めたときだけ `final`: 以後は n01 に取りに行かない。
+ * 終了したシーズンに残る未終了の行・片側空・不戦・公式結果との差は、読み直しても変わらない n01 側の内容なので、
+ * 欠けとは数えない (集計から除いた件数は `skipped` と `cardGaps` で示す)。進行中なら、応答の欠けかもしれないので確定しない。
  */
 export function buildRecord(leagueId: string, input: SeasonGames & { listComplete: boolean }, rows: readonly PlayerStatsRow[] | null, roster: readonly N01RosterPlayer[] | null, savedAt: number): LoadedSeason {
   const { season } = input;
   const matches = toMatchInputs(season, latestRows(season, input.games));
-  // リーグ戦でないと言えるのは、部門・公式結果・ゲーム・読めない行がどれもなく、一覧を読み切れたときだけ。ほかは欠けとして扱う。
-  const league = season.divisions.length > 0 || season.results.size > 0 || input.games.length > 0 || input.unreadableGames > 0 || !!input.unsureGames || !input.listComplete;
-  // 終了したゲームに欠け (開始時刻・参加者・勝敗、部門表にない部門) がある、または 3DA が空なら、欠けとして扱う。
-  const damaged = matches.some(
+  const finished = season.status === N01_STATUS.FINISHED;
+  const cards = checkCards(input);
+  const listed = input.listComplete && !input.unsureGames && input.unreadableGames === 0;
+  // 通算に入れないシーズン (個人戦・リーグ戦でない大会・未開催) と言えるのは、一覧を読み切れて、チーム戦のゲームも
+  // チーム戦の結果も成績もないときだけ。ほかは欠けとして扱う。
+  // 結果か成績があるのに一覧が空なら、チーム戦の設定も欠けた応答かもしれない。
+  const played = season.results.size > 0 || !rows || rows.length > 0;
+  // どのカードか分からない終了ゲームは応答の欠け: 対象外とも言わず (言えば確定して二度と読まない)、確定もしない。
+  const unknownCards = input.games.filter((game) => game.finished && cardKey(game.tmid, season.tournamentId) === null);
+  // 個人戦 (`order` が空) の壊れた行では、通算の枠を使わない: 出場順がある行だけ (`oid` も欠けうる)。
+  const league = !listed || unknownCards.some((game) => game.sides.some((side) => side.members.length > 0)) || hasTeamGame(input) || (input.games.length === 0 && played) || (season.teamGames && (played || input.games.some((game) => game.finished)));
+  // 終了したゲームに欠け (開始時刻・参加者・勝敗、部門表にない部門) があれば、応答の欠けとして扱う。
+  const broken = finished ? ['invalid_time', 'unidentified_player'] : ['invalid_time', 'unidentified_player', 'empty_team', 'no_result'];
+  // どのカードか分からない終了ゲームも同じ (部門が決まらず、再試合の行とも区別できない)。
+  const damaged = unknownCards.length > 0 || matches.some(
     (match) =>
       (match.division !== null && match.division >= season.divisions.length) ||
       // 勝ちレッグ数の欠けや不正は別に調べる: 人数の不一致もあると、`validateMatch` はそちらを先に返す。
-      (match.finished && [match.teamA.legs, match.teamB.legs].some(badLegs)) ||
-      (match.finished && (!isIdentified(match) || ['invalid_time', 'unidentified_player', 'empty_team', 'no_result'].includes(validateMatch(match) ?? ''))),
+      (match.finished && ([match.teamA.legs, match.teamB.legs].some(badLegs) || !isIdentified(match) || broken.includes(validateMatch(match) ?? ''))),
   );
-  // 人数の合わないゲーム (不戦の入力など) は集計から除くだけ: 通算の保存は止めず、確定はしない (次も n01 から読み直す)。
-  const mismatched = matches.some((match) => validateMatch(match) === 'size_mismatch');
+  // 軽微な不備だけを許す: 終了したシーズンのゲーム (行か、公式結果の合計の多いほう) の半分以上が使えないなら、応答の欠けとして扱う。
+  const official = [...season.results.values()].flatMap((sides) => [...sides.values()]).reduce((sum, side) => sum + side.r, 0);
+  const usable = finished ? matches.filter((match) => !validateMatch(match)).length * 2 > Math.max(matches.length, official) : matches.length > 0 && !cards.gap;
   // 名簿は、出場したチーム (成績か試合がある) がすべて含まれるときだけ照合に使う。登録だけの空の枠は数えない。
   const inPlay = new Set([...(rows ?? []).map((row) => row.teamId ?? ''), ...matches.flatMap((match) => [match.teamA.teamId, match.teamB.teamId])].filter(Boolean));
   const proven = roster !== null && rosterCoverage(roster, inPlay).complete;
@@ -65,7 +78,7 @@ export function buildRecord(leagueId: string, input: SeasonGames & { listComplet
     byOid.set(row.oid, { oid: row.oid, opid: held?.opid || row.opid, name: held?.name || (row.name ?? ''), teamId: held?.teamId || (row.teamId ?? '') });
   }
   const members = proven ? [...byOid.values()] : null;
-  const complete = league ? season.divisions.length > 0 && input.listComplete && !incomplete(input) && rows !== null && rows.length > 0 && members !== null && matches.length > 0 && !damaged : input.listComplete;
+  const complete = league ? listed && usable && !damaged && season.divisions.length > 0 && rows !== null && rows.length > 0 && members !== null : true;
   return {
     complete,
     record: {
@@ -75,7 +88,7 @@ export function buildRecord(leagueId: string, input: SeasonGames & { listComplet
       title: season.title,
       league,
       complete,
-      final: season.status === N01_STATUS.FINISHED && complete && !mismatched,
+      final: finished && complete,
       savedAt,
       version: SEASON_RECORD_VERSION,
       teams: [...season.teams.entries()],
@@ -83,6 +96,7 @@ export function buildRecord(leagueId: string, input: SeasonGames & { listComplet
       matches,
       players: rows ? toBaseStats(rows) : [],
       members,
+      cardGaps: cards.missing,
     },
   };
 }
@@ -90,7 +104,7 @@ export function buildRecord(leagueId: string, input: SeasonGames & { listComplet
 /**
  * 通算に入れる過去シーズン (新しい順に `want` 件まで)。保存済みの終了シーズンは n01 に問い合わせない。
  * 取得は 1 シーズンずつ・1 通信ずつ、シーズンの間に `wait` を挟む。読めなかったら例外 (それまでに読めた
- * シーズンは保存済みで、次はそこから続ける)。`cancelled` なら `null`。
+ * シーズンは保存済みで、次はそこから続ける)。`signal` で取りやめたら `null` (残りは読みに行かない)。
  */
 export async function loadPastSeasons(o: {
   leagueId: string;
@@ -101,7 +115,7 @@ export async function loadPastSeasons(o: {
   wait: (ms: number) => Promise<void>;
   now: () => number;
   onProgress: (loaded: number) => void;
-  cancelled: () => boolean;
+  signal: AbortSignal;
 }): Promise<PastSeasons | null> {
   const found: LoadedSeason[] = [];
   let fetched = false;
@@ -109,7 +123,7 @@ export async function loadPastSeasons(o: {
   for (const candidate of scanned) {
     if (found.length >= o.want) break;
     const held = await o.store.load(candidate.tournamentId);
-    if (o.cancelled()) return null;
+    if (o.signal.aborted) return null;
     if (held?.final) {
       if (held.league) found.push({ record: held, complete: true });
       o.onProgress(found.length);
@@ -117,19 +131,19 @@ export async function loadPastSeasons(o: {
     }
     if (fetched) await o.wait(PAST_SEASON_WAIT_MS);
     fetched = true;
-    if (o.cancelled()) return null;
+    if (o.signal.aborted) return null;
     const season = await o.api.season(candidate.tournamentId);
-    let list: Awaited<ReturnType<LoaderApi['seasonGames']>> = { games: [], truncated: false, unreadable: 0, unsure: false };
     let rows: PlayerStatsRow[] | null = [];
     let roster: N01RosterPlayer[] | null = [];
     // リーグ戦でないと確かめるため、ディビジョンがなくてもゲームの有無を読む (確かめたら二度と読まない)。
-    list = await o.api.seasonGames(candidate.tournamentId);
+    const list = await o.api.seasonGames(candidate.tournamentId, { signal: o.signal });
+    if (o.signal.aborted) return null;
     if (season.divisions.length > 0) {
       rows = await o.api.playerStats(candidate.tournamentId).catch(() => null);
-      if (o.cancelled()) return null;
+      if (o.signal.aborted) return null;
       roster = await o.api.roster(candidate.tournamentId).catch(() => null);
     }
-    if (o.cancelled()) return null;
+    if (o.signal.aborted) return null;
     const loaded = buildRecord(o.leagueId, { season, games: list.games, unreadableGames: list.unreadable, unsureGames: list.unsure, listComplete: !list.truncated }, rows, roster, o.now());
     await o.store.save(loaded.record);
     if (loaded.record.league) found.push(loaded);

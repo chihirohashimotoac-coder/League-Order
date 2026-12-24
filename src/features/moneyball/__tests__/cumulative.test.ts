@@ -145,6 +145,12 @@ describe('ディビジョンの連結', () => {
     expect(computeCumulative([three]).cumulative).toMatchObject({ connected: false, components: 2 });
   });
 
+  it('どのシーズンも部門が 1 つなら、部門名が季ごとに違っても 1 つの部門として扱う (名前は新しい季のもの)', () => {
+    const s1 = season('s1', games('a1', 'a2', 3, 0), { divisions: ['2025 リーグ'] });
+    const s2 = season('s2', games('a1', 'a2', 3, 0), { divisions: ['2026 リーグ'] });
+    expect(computeCumulative([s1, s2]).cumulative).toMatchObject({ divisions: ['2026 リーグ'], connected: true, components: 1 });
+  });
+
   it.each([
     ['一部', ['Aディビジョン']],
     ['全部', []],

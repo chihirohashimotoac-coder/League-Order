@@ -1,4 +1,4 @@
-import { ALGO_VERSION } from './config';
+import { ALGO_VERSION, CACHED_LEAGUES } from './config';
 import { CUMULATIVE_RESULT_VERSION, computeCumulative } from './cumulative';
 import type { CumulativeSeasonInput } from './cumulative';
 import { computeMoneyball } from './eloEngine';
@@ -8,7 +8,7 @@ import type { MoneyballLeagueResult, MoneyballMatchInput, PlayerBaseStats } from
 /**
  * 終了ゲーム (`match_cache`) と計算済みの結果 (`snapshot_cache`)。どの失敗も例外にしない
  * (保存できない端末でも、読んだ値の表示は続ける)。
- * shortcut: 古いシーズンは消さない (1 シーズン数百 KB)。対象リーグを増やすときに上限を決める。
+ * 残すのは直近に保存した `CACHED_LEAGUES` リーグ分 (`pruneLeagues`)。
  */
 
 export const MONEYBALL_DB_NAME = 'league_order_moneyball_db';
@@ -64,7 +64,7 @@ async function withDb<T>(run: (db: IDBDatabase) => Promise<T>): Promise<T | null
   }
 }
 
-const matchRange = (tournamentId: string): IDBKeyRange => IDBKeyRange.bound(`${tournamentId}|`, `${tournamentId}|\uffff`);
+const keysOf = (id: string): IDBKeyRange => IDBKeyRange.bound(`${id}|`, `${id}|\uffff`);
 
 /**
  * そのシーズンの試合と結果を置き換える (n01 で削除された試合を残さない)。全試合そろったときだけ呼ぶ。
@@ -85,7 +85,7 @@ export async function saveSnapshot(snapshot: Omit<MoneyballSnapshot, 'key'>, mat
         const store = tx.objectStore(MATCHES);
         const finished = new Map(matches.filter((match) => match.finished).map((match) => [`${snapshot.tournamentId}|${match.matchId}`, match]));
         const write = (): void => {
-          store.delete(matchRange(snapshot.tournamentId));
+          store.delete(keysOf(snapshot.tournamentId));
           for (const [id, match] of finished) store.put(match, id);
           tx.objectStore(SNAPSHOTS).put({ ...snapshot, key });
           written = true;
@@ -94,7 +94,7 @@ export async function saveSnapshot(snapshot: Omit<MoneyballSnapshot, 'key'>, mat
           const kept = held.result as MoneyballSnapshot | undefined;
           if (!kept) return write();
           if (kept.savedAt > snapshot.savedAt) return;
-          const before = store.getAll(matchRange(snapshot.tournamentId));
+          const before = store.getAll(keysOf(snapshot.tournamentId));
           before.onsuccess = () => {
             const listed = new Set(matches.map((match) => match.matchId));
             const counted = new Set(matches.filter((match) => !validateMatch(match)).map((match) => match.matchId));
@@ -124,8 +124,57 @@ export function loadSnapshot(leagueId: string, tournamentId: string | null): Pro
       : ((await done(snapshots.getAll())) as MoneyballSnapshot[]).filter((s) => s.leagueId === leagueId).sort((a, b) => b.savedAt - a.savedAt)[0];
     if (!found) return null;
     if (found.result.algoVersion === ALGO_VERSION) return found;
-    const matches = (await done(tx.objectStore(MATCHES).getAll(matchRange(found.tournamentId)))) as MoneyballMatchInput[];
+    const matches = (await done(tx.objectStore(MATCHES).getAll(keysOf(found.tournamentId)))) as MoneyballMatchInput[];
     return { ...found, result: computeMoneyball(matches, found.players) };
+  });
+}
+
+/** 端末に保存した Elo+ があるか (`tournamentId` が分からなければ、そのリーグのどのシーズンでも)。 */
+export interface SavedScopes {
+  season: boolean;
+  cumulative: boolean;
+}
+
+export async function savedScopes(leagueId: string, tournamentId: string | null): Promise<SavedScopes> {
+  const found = await withDb(async (db) => {
+    const range = tournamentId ? IDBKeyRange.only(seasonKey(leagueId, tournamentId)) : keysOf(leagueId);
+    const tx = db.transaction([SNAPSHOTS, CUMULATIVES]);
+    const [season, cumulative] = await Promise.all([done(tx.objectStore(SNAPSHOTS).count(range)), done(tx.objectStore(CUMULATIVES).count(range))]);
+    return { season: season > 0, cumulative: cumulative > 0 };
+  });
+  return found ?? { season: false, cumulative: false };
+}
+
+/**
+ * 保存を `CACHED_LEAGUES` リーグまでにする: 最後の保存 (`savedAt`) がいちばん古いリーグから、そのリーグの保存をすべて消す。
+ * 表示のたびに保存し直すので、最後に見た順とほぼ同じ (オフラインで見ただけでは新しくならない)。`keep`: いま見ているリーグ。
+ * `signal`: その画面を離れたら、消さずにやめる (移った先のリーグを消さない)。
+ */
+export async function pruneLeagues(keep: string, signal?: AbortSignal): Promise<void> {
+  await withDb(async (db) => {
+    const stores = [SNAPSHOTS, SEASONS, CUMULATIVES];
+    const leagueOf = (key: IDBValidKey): string => String(key).split('|')[0];
+    const tx = db.transaction([MATCHES, ...stores], 'readwrite');
+    const keys = await Promise.all(stores.map((name) => done(tx.objectStore(name).getAllKeys())));
+    if (new Set(keys.flat().map(leagueOf)).size <= CACHED_LEAGUES) return;
+    const used = new Map<string, number>();
+    for (const name of stores) {
+      for (const row of (await done(tx.objectStore(name).getAll())) as { leagueId: string; savedAt: number }[]) used.set(row.leagueId, Math.max(row.savedAt, used.get(row.leagueId) ?? 0));
+    }
+    if (signal?.aborted) return;
+    used.set(keep, Infinity);
+    const old = new Set([...used].sort(([, a], [, b]) => b - a).slice(CACHED_LEAGUES).map(([leagueId]) => leagueId));
+    for (const [i, name] of stores.entries()) {
+      for (const key of keys[i].filter((k) => old.has(leagueOf(k)))) {
+        tx.objectStore(name).delete(key);
+        // ゲームのキーは `シーズン ID|ゲーム ID`。
+        if (name === SNAPSHOTS) tx.objectStore(MATCHES).delete(keysOf(String(key).split('|')[1]));
+      }
+    }
+    await new Promise<void>((resolve, reject) => {
+      tx.oncomplete = () => resolve();
+      tx.onabort = () => reject(tx.error);
+    });
   });
 }
 

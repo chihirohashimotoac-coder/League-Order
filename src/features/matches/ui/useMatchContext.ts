@@ -106,13 +106,15 @@ export function useSeasonData(api: MatchesApi | null, tournamentId: string | nul
   useEffect(() => {
     if (!api || !tournamentId) return;
     let live = true;
+    // 別のシーズン・リーグに移ったら、残りのページを読みに行かない。
+    const controller = new AbortController();
     setState({ id: tournamentId, load: SEASON_LOADING });
     // シーズン本体 (チーム・ディビジョン・ゲーム枠) が読めた時点で表示する: スタッツ・選手検索はこれだけで使える。
     // 日程・試合一覧 (古い順)・順位は、遅れても失敗しても本体の表示を止めず、使う箇所でその状態を出す。
     const fetchedAt = Date.now();
     // 通信回数の上限は接続エラーと言わない (再試行・更新で取り直せる)。
     const caught = <T,>(promise: Promise<T>): Promise<{ ok: T } | { error: string }> => promise.then((ok) => ({ ok }), (error: unknown) => ({ error: error instanceof MatchBudgetError ? error.message : describeN01Error(error) }));
-    const details = beforeStart ? null : ([caught(api.fixtures(tournamentId)), caught(api.seasonGames(tournamentId)), caught(api.standings(tournamentId))] as const);
+    const details = beforeStart ? null : ([caught(api.fixtures(tournamentId)), caught(api.seasonGames(tournamentId, { signal: controller.signal })), caught(api.standings(tournamentId))] as const);
     api
       .season(tournamentId)
       .then(async (season) => {
@@ -149,6 +151,7 @@ export function useSeasonData(api: MatchesApi | null, tournamentId: string | nul
       .catch((error) => live && setState({ id: tournamentId, load: { kind: 'error', message: describeN01Error(error) } }));
     return () => {
       live = false;
+      controller.abort();
     };
   }, [api, tournamentId, beforeStart]);
   // 季を切り替えた直後の描画 (effect の前) に、前の季の成績を新しい季の下に出さない (要求した季で照合)。

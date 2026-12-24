@@ -18,13 +18,13 @@ const TAG_LABEL: Record<MoneyballTag, string> = {
 
 export type EloScope = 'cumulative' | 'season';
 
-/** 「2026 ATDO DARTS LEAGUE 3rd」→「2026 3rd」。読み取れなければそのまま。 */
+/** 「2026 ATDO DARTS LEAGUE 3rd」→「2026 3rd」、「２０２６年度後期」→「2026 後期」。読み取れなければそのまま。 */
 export function seasonShortLabel(title: string): string {
-  const found = /(\d{4}).*?(\d+(?:st|nd|rd|th))/iu.exec(title);
+  const found = /(\d{4}).*?(\d+(?:st|nd|rd|th)|[前中後]期)/iu.exec(title.normalize('NFKC'));
   return found ? `${found[1]} ${found[2]}` : title;
 }
-/** 「Aディビジョン」→「A」。 */
-const divisionShort = (title: string): string => title.replace(/\s*(ディビジョン|division)$/iu, '');
+/** 「Aディビジョン」→「A」、「Division AA (水)」→「AA (水)」。 */
+const divisionShort = (title: string): string => title.replace(/\s*(ディビジョン|division)$|^division\s+/iu, '');
 
 const signed = (value: number, digits: number): string => `${value > 0 ? '+' : ''}${value.toFixed(digits)}`;
 const percent = (wins: number, games: number): string => (games ? `${Math.round((wins / games) * 100)}%` : '—');
@@ -85,12 +85,15 @@ export function MoneyballStats({
   onPlayer,
   scope = 'season',
   onScope,
+  seasonCount = null,
 }: {
   view: MoneyballView;
   onPlayer?: (player: { oid: string; name: string; teamId: string | null }) => void;
-  /** 通算 (直近のシーズン) か、画面で選んだシーズンだけか。切り替えは `onScope` があるときだけ出す。 */
+  /** 通算 (直近のシーズン) か、画面で選んだシーズンだけか。切り替えは `onScope` があるときだけ出す (1 シーズンだけのリーグには出さない)。 */
   scope?: EloScope;
   onScope?: (scope: EloScope) => void;
+  /** 通算に入るシーズンの数。読み終えるまで `null`。 */
+  seasonCount?: number | null;
 }): React.JSX.Element {
   const [sort, setSort] = useState<SortKey>('elo');
   const [showAll, setShowAll] = useState(false);
@@ -146,7 +149,7 @@ export function MoneyballStats({
         {onScope ? (
           <div className="chip-row moneyball-scope" role="group" aria-label="集計の範囲">
             <button type="button" className="chip" aria-pressed={scope === 'cumulative'} onClick={() => pickScope('cumulative')}>
-              通算（直近4季）
+              通算{seasonCount ? `（直近${seasonCount}季）` : ''}
             </button>
             <button type="button" className="chip" aria-pressed={scope === 'season'} onClick={() => pickScope('season')}>
               今シーズン
@@ -165,10 +168,10 @@ export function MoneyballStats({
       ) : null}
       <p className="small-text muted">
         {scope === 'cumulative' && info?.connected
-          ? `直近${info.seasons.length}シーズン通算（昇降格連動・参考指標）。n01公式レートではなく独自算出した指標です。`
-          : 'n01公式レートではなく独自算出した参考指標です。別ディビジョンの値は比較できません。'}
+          ? `直近${info.seasons.length}シーズン通算（${divided ? '昇降格連動・' : ''}参考指標）。n01公式レートではなく独自算出した指標です。`
+          : `n01公式レートではなく独自算出した参考指標です。${divided ? '別ディビジョンの値は比較できません。' : ''}`}
       </p>
-      {info?.connected && info.divisionAverages.length > 1 ? (
+      {info?.connected && divided && info.divisionAverages.length > 1 ? (
         <p className="tiny muted" data-testid="moneyball-division-averages">
           {info.divisionAverages.map((d) => `${divisionShort(info.divisions[d.division])}平均 ${d.average.toFixed(0)}`).join(' / ')}
         </p>
@@ -235,11 +238,10 @@ export function MoneyballStats({
             <input type="checkbox" checked={showAll} onChange={(event) => setShowAll(event.target.checked)} />
             全選手を表示 (既定は{DEFAULT_MIN_MATCHES}試合以上)
           </label>
-          <p className="tiny muted">
+          <p className="tiny muted" hidden={sort === 'elo'}>
             {sort === 'giant' ? `対戦前の平均Eloが${UPSET_ELO_DIFF_THRESHOLD}以上高い相手への勝利を、人数の重みと期待勝率で加点します。` : null}
-            {sort === 'clutch' ? `Elo の順位と 3DA の順位の差 (${scope === 'cumulative' && info?.connected ? 'リーグ全体' : '同じディビジョン内'}の百分位)。プラスは 3DA の割に勝っている選手です。接戦は、最後の 1 Leg で決まった試合です。` : null}
+            {sort === 'clutch' ? `Elo の順位と 3DA の順位の差 (${!divided || (scope === 'cumulative' && info?.connected) ? 'リーグ全体' : '同じディビジョン内'}の百分位)。プラスは 3DA の割に勝っている選手です。接戦は、最後の 1 Leg で決まった試合です。` : null}
             {sort === 'sos' ? '対戦相手の対戦前 Elo の平均 (人数の重み付き)。' : null}
-            {sort === 'elo' ? (scope === 'cumulative' ? '初期値 1500。シーズンの切れ目で差を 75% に縮めて引き継ぎます。' : '初期値 1500。シーズンごとにリセットします。') : null}
           </p>
           {/* 常に置く: 入力中に 0 件になったことが読み上げられる。 */}
           <div role="status">{rows.length === 0 ? <p className="small-text muted">条件に合う選手がいません。</p> : null}</div>
@@ -282,8 +284,10 @@ export function MoneyballStats({
               );
             })}
           </ol>
+          {/* 既定の並び (総合Elo) の説明は一覧の下に置く: 360×800 で 1 位を画面内に。 */}
           <p className="tiny muted">
-            {view.result.matchCount}試合を集計{skipped ? ` (人数不足・未終了などの${skipped}試合は除外)` : ''}。試合はゲーム (シングルス・ダブルス・ガロンの 1 枠) を数えます。
+            {view.result.matchCount}試合を集計{skipped ? ` (人数不足・未終了などの${skipped}試合は除外)` : ''}{info?.cardGaps ? ` (ほかに、公式結果より記録の少ないカードが${info.cardGaps}件)` : ''}。試合はゲーム (シングルス・ダブルス・ガロンの 1 枠) を数えます。
+            {scope === 'cumulative' ? '初期値 1500。シーズンの切れ目で差を 75% に縮めて引き継ぎます。' : '初期値 1500。シーズンごとにリセットします。'}
           </p>
         </>
       )}

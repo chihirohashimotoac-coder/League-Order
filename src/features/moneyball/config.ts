@@ -1,5 +1,3 @@
-import { knownLeague } from '../../integrations/n01/leagueRegistry';
-
 export const INITIAL_ELO = 1500;
 export const BASE_K = 32;
 export const UPSET_ELO_DIFF_THRESHOLD = 50;
@@ -15,7 +13,7 @@ export const TAG_RULES = {
   topPercentile: 80,
 } as const;
 
-/** 通算 (直近 4 季): ソフトリセットは前のシーズンの Elo の差を 75 % 残す。 */
+/** 通算 (直近の最大 4 季): ソフトリセットは前のシーズンの Elo の差を 75 % 残す。 */
 export const CUMULATIVE_SEASONS = 4;
 export const SOFT_RESET_KEEP = 0.75;
 /** ディビジョン間の橋渡しとみなす最低出場ゲーム数 (両方のディビジョンで)。 */
@@ -24,12 +22,5 @@ export const BRIDGE_MIN_MATCHES = 3;
 export const CUMULATIVE_ALGO_VERSION = '1.1.0';
 /** 通算の勝負強さの基準 3DA (実データでの比較は PR の報告)。 */
 export const CUMULATIVE_BASELINE: 'weighted' | 'latest' = 'weighted';
-
-/** 空にすると機能全体が無効になる (ロールバック用)。 */
-export const MONEYBALL_ENABLED_LEAGUES: ReadonlySet<string> = new Set(['ATDO']);
-
-/** `league`: 既知リーグのキー ("ATDO") か n01 のリーグ ID。 */
-export function isMoneyballEnabled(league: string | null | undefined): boolean {
-  if (!league) return false;
-  return MONEYBALL_ENABLED_LEAGUES.has(knownLeague(league)?.key ?? league);
-}
+/** 端末に保存を残すリーグの数。超えたら、保存がいちばん古いリーグから消す。 */
+export const CACHED_LEAGUES = 5;
