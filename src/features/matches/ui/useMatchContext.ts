@@ -375,8 +375,13 @@ export function useFollowed(): Followed {
     toggle: (name, team, ref) => {
       const key = name.trim();
       if (!key) return;
-      const next = names.has(key) ? list.filter((entry) => entry.name !== key) : list.length >= MAX_FOLLOWED ? list : [...list, { name: key, team, ...(ref ? { ref } : {}) }];
-      store.updateSettings({ followed: next });
+      // 画面に出ている状態の反対にする (同じ操作の中のほかの変更や、別のタブの登録は残す)。
+      const remove = names.has(key);
+      void store.updateSettings(({ followed = [] }) => {
+        const others = followed.filter((entry) => entry.name !== key);
+        if (remove) return { followed: others };
+        return others.length < followed.length || others.length >= MAX_FOLLOWED ? {} : { followed: [...others, { name: key, team, ...(ref ? { ref } : {}) }] };
+      });
     },
   };
 }

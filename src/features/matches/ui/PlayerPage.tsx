@@ -446,7 +446,7 @@ function PlayerActions({ name, teamName, ref_, leagueTitle, seasonTitle, shareUr
   const me = store.settings.me;
   const isMe = !!me && me.season === ref_.season && me.oid === ref_.oid;
   const follow = followStateOf(followed.list, name, ref_, teamName);
-  const saveMe = (): void => store.updateSettings({ me: { ...ref_, name, teamName, leagueTitle, seasonTitle } });
+  const saveMe = (): void => void store.updateSettings({ me: { ...ref_, name, teamName, leagueTitle, seasonTitle } });
   return (
     <div className="player-actions" data-testid="player-actions">
       <div className="row wrap" style={{ gap: 8 }}>

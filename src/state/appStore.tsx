@@ -21,19 +21,22 @@ import type {
   TeamId,
 } from '../domain/types';
 import type { N01CacheRecord } from '../domain/n01/types';
-import { planSeasonCommit, planSeasonWithdrawal } from '../domain/orders/seasonLedger';
-import { Repository, type Snapshot } from '../storage/repository';
-import type { BackendKind } from '../storage/db';
+import { Repository, type N01SyncChange, type SeasonChange, type Snapshot } from '../storage/repository';
+import { StorageRefusal, type BackendKind } from '../storage/db';
 import { buildSeed } from '../storage/seed';
 import { useToast } from '../components/ui';
+import { sameValue } from '../utils/merge';
 
 /**
  * Application data store.
  *
  * All persistent entities live here; the optimizer and the order session never touch
- * storage. Every mutation updates React state first and then writes through to the
+ * storage. An ordinary edit updates React state first and then writes through to the
  * repository, so the UI stays responsive and keeps working if a write fails (which is
  * exactly what happens on the in-memory fallback backend).
+ *
+ * 書き込みの結果は 3 通り: 保存できた / 書き込みに失敗した (画面の内容は残し、失敗を知らせる) /
+ * 断られた (`StorageRefusal`: 別のタブの変更と両立しない。最新の内容を読み直して知らせる)。
  */
 
 export interface AppData {
@@ -49,14 +52,10 @@ export interface AppData {
 }
 
 /** Records an n01 sync writes in one batch (see `integrations/n01/sync.ts`). */
-export interface N01SyncWrite {
-  team: Team;
-  players: readonly Player[];
-  format: LeagueFormat | null;
-  cache: readonly N01CacheRecord[];
-  /** Cache records this sync makes obsolete (removed in the same batch). */
-  removeCache?: readonly string[];
-}
+export type N01SyncWrite = Omit<N01SyncChange, 'activate'>;
+
+/** オーダーの保存の結果。`refused` は、別のタブで変わっていたので上書きしなかったとき。 */
+export type SaveOrderResult = { status: 'stored'; order: SavedOrder } | { status: 'failed' | 'refused'; message: string };
 
 /**
  * Outcome of a delete attempt.
@@ -66,7 +65,7 @@ export interface N01SyncWrite {
  */
 export interface DeleteOrderResult {
   ok: boolean;
-  reason: 'deleted' | 'seasonCommitted' | 'notFound';
+  reason: 'deleted' | 'seasonCommitted' | 'notFound' | 'failed';
   message: string;
 }
 
@@ -87,6 +86,12 @@ export interface SeasonCommitResult {
 
 export interface AppStore extends AppData {
   ready: boolean;
+  /** データ全体を置き換えるたびに増える。作業中の画面の状態は、これをキーに捨てる。 */
+  dataset: number;
+  /** この画面が読んだ後に、別のタブがデータ全体を置き換えた (保存はすべて断られる)。 */
+  outdated: boolean;
+  /** 置き換えられたデータを読み直し、画面を作り直す (`outdated` のとき、利用者が選ぶ)。 */
+  reload(): Promise<void>;
   backendKind: BackendKind | null;
   /** Non-null when persistence is degraded and the user should be told. */
   storageNotice: string | null;
@@ -101,34 +106,38 @@ export interface AppStore extends AppData {
   /** Ledger lookup by order id. */
   seasonCommitFor(orderId: OrderId): SeasonCommit | null;
 
-  setActiveTeam(teamId: TeamId): void;
-  saveTeam(team: Team): void;
+  /*
+   * 編集は、保存できたら true を返す。false のとき、理由はすでに知らせてある。`base` は編集を始めたときの
+   * レコード (新しいレコードなら null、省略すると今の画面の値): 変えた項目だけが、最新のレコードに当たる。
+   */
+  setActiveTeam(teamId: TeamId): Promise<boolean>;
+  saveTeam(team: Team, base?: Team | null): Promise<boolean>;
   /** Resolves once the deletion is stored, so a confirmed delete cannot come back. */
   deleteTeam(teamId: TeamId): Promise<void>;
-  savePlayer(player: Player): void;
-  savePlayers(players: readonly Player[]): void;
-  deletePlayer(playerId: string): void;
-  saveFormat(format: LeagueFormat): void;
-  deleteFormat(formatId: string): void;
-  savePair(pair: PairSetting): void;
-  deletePair(pairId: string): void;
-  saveOrder(order: SavedOrder): void;
+  savePlayer(player: Player, base?: Player | null): Promise<boolean>;
+  deletePlayer(playerId: string): Promise<boolean>;
+  saveFormat(format: LeagueFormat, base?: LeagueFormat | null): Promise<boolean>;
+  deleteFormat(formatId: string): Promise<boolean>;
+  savePair(pair: PairSetting): Promise<boolean>;
+  deletePair(pairId: string): Promise<boolean>;
+  /** `base` は、作業を始めたとき (または最後に保存したとき) のオーダー。新しいオーダーなら null。 */
+  saveOrder(order: SavedOrder, base: SavedOrder | null): Promise<SaveOrderResult>;
   /**
    * Deletes a saved order, or refuses when its season contribution is still counted.
    * Deleting never rolls season totals back by itself — that is `withdrawSeason`.
    */
-  deleteOrder(orderId: string): DeleteOrderResult;
-  saveSettings(settings: AppSettings): void;
+  deleteOrder(orderId: string): Promise<DeleteOrderResult>;
   /**
-   * Merges `change` into the latest settings, including a change made earlier in the same
-   * tick that has not rendered yet (two writes in one handler must not drop each other).
+   * 設定を変える。変更は**最新の**設定に当たるので、同じ操作の中のほかの変更 (まだ描画されていないもの) も、
+   * 別のタブの変更も消さない。今の値から決める変更は、関数で渡す。
    */
-  updateSettings(change: Partial<AppSettings>): void;
+  updateSettings(change: Partial<AppSettings> | ((latest: AppSettings) => Partial<AppSettings>)): Promise<boolean>;
   /**
    * Applies a finalized version's appearances to the season totals, idempotently.
    * Re-running it for the same version changes nothing; running it for a newer version
    * applies only the difference (see `domain/orders/seasonLedger.ts`).
    * Resolves once it is stored (one transaction); the screen changes only then.
+   * 計算は保存済みのオーダー・台帳・累計から行う (`Repository.commitSeason`)。
    */
   commitSeason(order: SavedOrder, version: OrderVersion): Promise<SeasonCommitResult>;
   /** Withdraws an order's season contribution entirely; resolves once it is stored. */
@@ -203,6 +212,9 @@ const STORAGE_NOTICES: Partial<Record<BackendKind, string>> = {
 const WRITE_FAILURE_NOTICE =
   '保存に失敗しました。表示中の内容はこのタブでは有効ですが、保存されていません。JSON エクスポートで控えを取ってください。';
 
+/** 別のタブに「データ全体を置き換えた」と知らせる (再読み込みの案内用。保存を断るのは `Repository` の照合)。 */
+const CHANNEL = 'darts-league-order:replaced';
+
 /** A season commit or withdrawal that could not be stored: nothing was changed. */
 const SEASON_WRITE_FAILED = '保存に失敗したため、シーズン累計は変更していません。もう一度お試しください。';
 
@@ -213,38 +225,86 @@ export function AppStoreProvider({ children }: { children: ReactNode }): React.J
   /** Set once a write has actually failed, so a lost save is never silent (spec §24). */
   const [writeFailed, setWriteFailed] = useState(false);
   const [sessionSyncs, setSessionSyncs] = useState<Record<TeamId, number>>({});
-  const repositoryRef = useRef<Repository | null>(null);
+  const [dataset, setDataset] = useState(0);
+  const [outdated, setOutdated] = useState(false);
   /**
-   * Season commits and withdrawals run one after another, each planned from the state the
-   * previous one left: two in flight at once would both start from the same totals, and
-   * the second write would overwrite the first one's appearances.
+   * 状態に置く: 各操作は、それを作った描画のときの Repository (= データの世代) に結び付く。データ全体を
+   * 置き換えると新しいインスタンスに替わり、置き換え前から続く処理 (n01 の同期など) の書き込みは断られる。
    */
-  const seasonQueue = useRef<Promise<unknown>>(Promise.resolve());
+  const [repository, setRepository] = useState<Repository | null>(null);
+  /** 作成の書き込みに失敗し、画面にだけあるレコード。次の保存も「新しいレコード」として扱う。 */
+  const notStored = useRef(new Set<string>());
+  const channelRef = useRef<BroadcastChannel | null>(null);
   const toast = useToast();
+
+  const load = useCallback(async (from: Repository): Promise<AppData> => {
+    const snapshot = await from.loadAll();
+    // The cache is a convenience: a failure to read it must never stop the app.
+    const n01Cache = await from.loadN01Cache().catch(() => [] as N01CacheRecord[]);
+    return { ...snapshot, n01Cache };
+  }, []);
 
   useEffect(() => {
     let cancelled = false;
     void (async () => {
-      const repository = await Repository.open();
-      repositoryRef.current = repository;
+      const opened = await Repository.open();
+      await opened.claimEpoch().catch(() => undefined);
       // No seeding here: an empty database is the first-run state, where the captain
       // chooses between their own team and the sample (see `loadSample`). Seeding
       // silently made the demo roster look like real data, and "delete everything" could
       // never get back to a clean start.
-      const [snapshot, n01Cache] = await Promise.all([
-        repository.loadAll(),
-        // The cache is a convenience: a failure to read it must never stop the app.
-        repository.loadN01Cache().catch(() => [] as N01CacheRecord[]),
-      ]);
+      const loaded = await load(opened);
       if (cancelled) return;
-      setBackendKind(repository.backendKind);
-      setData({ ...snapshot, n01Cache });
+      setRepository(opened);
+      setBackendKind(opened.backendKind);
+      setData(loaded);
       setReady(true);
     })();
     return () => {
       cancelled = true;
     };
-  }, []);
+  }, [load]);
+
+  useEffect(() => {
+    if (!repository || typeof BroadcastChannel === 'undefined') return;
+    const channel = new BroadcastChannel(CHANNEL);
+    channelRef.current = channel;
+    channel.onmessage = () => {
+      void repository.isCurrent().then((current) => setOutdated(!current), () => undefined);
+    };
+    return () => {
+      channelRef.current = null;
+      channel.close();
+    };
+  }, [repository]);
+
+  /** 書き込みの失敗 (容量不足など): 画面の内容は残し、必ず知らせる。 */
+  const reportFailure = useCallback(() => {
+    setWriteFailed(true);
+    toast.show(WRITE_FAILURE_NOTICE, 'error');
+  }, [toast]);
+
+  const writeFailedRef = useRef(writeFailed);
+  writeFailedRef.current = writeFailed;
+
+  /** 書き込みを断られた: 理由を知らせ、画面を保存済みの最新の内容にそろえる。 */
+  const handleRefusal = useCallback(
+    async (from: Repository, refusal: StorageRefusal, notify = true): Promise<void> => {
+      if (notify) toast.show(refusal.message, 'error');
+      if (refusal.kind === 'stale') setOutdated(true);
+      // 保存できていない内容が画面にだけあるときは、読み直して消さない (書き出しで控えを取れるように)。
+      if (refusal.kind !== 'conflict' || writeFailedRef.current) return;
+      try {
+        const next = from.fork();
+        const loaded = await load(next);
+        if (await from.isCurrent()) setData(loaded);
+        else setOutdated(true);
+      } catch {
+        // 読み直せなくても、断ったこと自体は知らせてある。
+      }
+    },
+    [load, toast],
+  );
 
   /**
    * Applies a state change and persists it.
@@ -255,40 +315,20 @@ export function AppStoreProvider({ children }: { children: ReactNode }): React.J
    * looks successful is how an order disappears on the next reload (spec §24).
    */
   const write = useCallback(
-    (update: (current: AppData) => AppData, persist: (repository: Repository) => Promise<void>) => {
+    async (update: (current: AppData) => AppData, persist: (from: Repository) => Promise<void>): Promise<boolean> => {
       setData((current) => update(current));
-      const repository = repositoryRef.current;
-      if (repository) {
-        void persist(repository).catch(() => {
-          setWriteFailed(true);
-          toast.show(WRITE_FAILURE_NOTICE, 'error');
-        });
+      if (!repository) return false;
+      try {
+        await persist(repository);
+        return true;
+      } catch (error) {
+        if (error instanceof StorageRefusal) await handleRefusal(repository, error);
+        else reportFailure();
+        return false;
       }
     },
-    [toast],
+    [repository, handleRefusal, reportFailure],
   );
-
-  // The settings as last written, ahead of the render that will show them.
-  const settingsRef = useRef(data.settings);
-  settingsRef.current = data.settings;
-
-  // The data as last stored by a season commit or withdrawal, ahead of the render that will
-  // show it: the next queued one is planned from here.
-  const dataRef = useRef(data);
-  dataRef.current = data;
-
-  /** Runs a season commit or withdrawal after the ones already queued. */
-  const enqueueSeason = useCallback(<T,>(task: () => Promise<T>): Promise<T> => {
-    const run = seasonQueue.current.then(task, task);
-    seasonQueue.current = run.catch(() => undefined);
-    return run;
-  }, []);
-
-  /** Shows what was just stored, and makes it the base of the next queued season operation. */
-  const applyStored = useCallback((update: (current: AppData) => AppData) => {
-    dataRef.current = update(dataRef.current);
-    setData(update);
-  }, []);
 
   const store = useMemo<AppStore>(() => {
     const activeTeamId =
@@ -329,9 +369,93 @@ export function AppStoreProvider({ children }: { children: ReactNode }): React.J
     const seasonCommitFor = (orderId: OrderId): SeasonCommit | null =>
       data.seasonCommits.find((commit) => commit.id === orderId) ?? null;
 
+    /**
+     * 1 件の編集を保存する。別のタブの変更が合わさったときは、合わせた後のレコードを画面に出す。
+     * `base` を省くと、今の画面の値を編集前の値とみなす。
+     */
+    const stored = async <K extends 'teams' | 'players' | 'formats' | 'pairs'>(
+      kind: K,
+      next: AppData[K][number],
+      base: AppData[K][number] | null | undefined,
+      save: (known: AppData[K][number] | null) => Promise<AppData[K][number]>,
+    ): Promise<void> => {
+      const rows = data[kind] as AppData[K][number][];
+      const known = notStored.current.has(next.id) ? null : base === undefined ? (rows.find((row) => row.id === next.id) ?? null) : base;
+      try {
+        const merged = await save(known);
+        notStored.current.delete(next.id);
+        if (!sameValue(merged, next)) {
+          setData((current) => ({ ...current, [kind]: upsert(current[kind] as { id: string }[], merged) }));
+        }
+      } catch (error) {
+        if (known === null && !(error instanceof StorageRefusal)) notStored.current.add(next.id);
+        throw error;
+      }
+    };
+
+    const changeSettings: AppStore['updateSettings'] = (change) => {
+      const apply = (latest: AppSettings): AppSettings => ({ ...latest, ...(typeof change === 'function' ? change(latest) : change) });
+      return write(
+        (current) => ({ ...current, settings: apply(current.settings) }),
+        async (from) => {
+          await from.updateSettings(apply);
+        },
+      );
+    };
+
+    /**
+     * 確定してから画面に出す操作 (下記)。失敗も拒否も知らせてから投げ直すので、呼び出し側は成功を表示しない。
+     * 保存先がまだなければ undefined (起動前)。
+     */
+    const confirmed = async <T,>(persist: (from: Repository) => Promise<T>): Promise<T> => {
+      if (!repository) throw new Error('storage is not ready');
+      try {
+        return await persist(repository);
+      } catch (error) {
+        if (error instanceof StorageRefusal) await handleRefusal(repository, error);
+        else reportFailure();
+        throw error;
+      }
+    };
+
+    /** シーズン累計を動かす操作。保存できたものだけを画面に出す。 */
+    const season = async (
+      persist: (from: Repository) => Promise<SeasonChange | null>,
+      describe: (change: SeasonChange) => string,
+      orderId: OrderId,
+    ): Promise<SeasonCommitResult> => {
+      const refused = (message: string): SeasonCommitResult => ({ ok: false, changed: 0, noop: true, clamped: [], message });
+      if (!repository) return refused(SEASON_WRITE_FAILED);
+      let change: SeasonChange | null;
+      try {
+        change = await persist(repository);
+      } catch (error) {
+        if (error instanceof StorageRefusal) {
+          await handleRefusal(repository, error, false);
+          return refused(error.message);
+        }
+        setWriteFailed(true);
+        return refused(SEASON_WRITE_FAILED);
+      }
+      setData((current) => ({
+        ...current,
+        players: (change?.updatedPlayers ?? []).reduce((acc, player) => upsert(acc, player), current.players),
+        orders: change?.order
+          ? upsert(current.orders, change.order)
+          : current.orders.map((order) => (order.id === orderId && !change ? { ...order, seasonApplied: false } : order)),
+        seasonCommits: change?.commit
+          ? upsert(current.seasonCommits, change.commit)
+          : current.seasonCommits.filter((commit) => commit.id !== orderId),
+      }));
+      if (!change) return refused('まだ反映されていません');
+      return { ok: true, changed: change.updatedPlayers.length, noop: change.noop, clamped: change.clamped, message: describe(change) };
+    };
+
     return {
       ...data,
       ready,
+      dataset,
+      outdated,
       backendKind,
       storageNotice: writeFailed
         ? WRITE_FAILURE_NOTICE
@@ -346,13 +470,20 @@ export function AppStoreProvider({ children }: { children: ReactNode }): React.J
       teamOrders,
       seasonCommitFor,
 
-      setActiveTeam: (teamId) =>
-        write(
-          (current) => ({ ...current, settings: { ...current.settings, activeTeamId: teamId } }),
-          (repository) => repository.saveSettings({ ...data.settings, activeTeamId: teamId }),
-        ),
+      reload: async () => {
+        if (!repository) return;
+        const next = repository.fork();
+        const loaded = await load(next);
+        setRepository(next);
+        setData(loaded);
+        setOutdated(false);
+        setSessionSyncs({});
+        setDataset((current) => current + 1);
+      },
 
-      saveTeam: (team) =>
+      setActiveTeam: (teamId) => changeSettings({ activeTeamId: teamId }),
+
+      saveTeam: (team, base) =>
         write(
           (current) => ({
             ...current,
@@ -361,12 +492,7 @@ export function AppStoreProvider({ children }: { children: ReactNode }): React.J
               ? current.settings
               : { ...current.settings, activeTeamId: team.id },
           }),
-          async (repository) => {
-            await repository.saveTeam(team);
-            if (!data.settings.activeTeamId) {
-              await repository.saveSettings({ ...data.settings, activeTeamId: team.id });
-            }
-          },
+          (from) => stored('teams', team, base, (known) => from.saveTeam(team, known)),
         ),
 
       /**
@@ -384,22 +510,8 @@ export function AppStoreProvider({ children }: { children: ReactNode }): React.J
        * moved, leaving stored settings pointing at a team that no longer existed.
        */
       deleteTeam: async (teamId) => {
-        const remaining = data.teams.filter((team) => team.id !== teamId);
-        const settings =
-          data.settings.activeTeamId === teamId
-            ? { ...data.settings, activeTeamId: remaining[0]?.id ?? null }
-            : data.settings;
-
-        const repository = repositoryRef.current;
-        if (repository) {
-          try {
-            await repository.deleteTeam(teamId, settings);
-          } catch (error) {
-            setWriteFailed(true);
-            toast.show(WRITE_FAILURE_NOTICE, 'error');
-            throw error;
-          }
-        }
+        const seen = new Set([...data.players, ...data.orders].filter((row) => row.teamId === teamId).map((row) => row.id));
+        await confirmed((from) => from.deleteTeam(teamId, seen));
 
         setData((current) => {
           const teams = current.teams.filter((team) => team.id !== teamId);
@@ -420,19 +532,10 @@ export function AppStoreProvider({ children }: { children: ReactNode }): React.J
         });
       },
 
-      savePlayer: (player) =>
+      savePlayer: (player, base) =>
         write(
           (current) => ({ ...current, players: upsert(current.players, player) }),
-          (repository) => repository.savePlayer(player),
-        ),
-
-      savePlayers: (players) =>
-        write(
-          (current) => ({
-            ...current,
-            players: players.reduce((acc, player) => upsert(acc, player), current.players),
-          }),
-          (repository) => repository.savePlayers(players),
+          (from) => stored('players', player, base, (known) => from.savePlayer(player, known)),
         ),
 
       deletePlayer: (playerId) =>
@@ -443,90 +546,76 @@ export function AppStoreProvider({ children }: { children: ReactNode }): React.J
             // Pair settings that reference the removed player are meaningless.
             pairs: current.pairs.filter((pair) => pair.a !== playerId && pair.b !== playerId),
           }),
-          (repository) =>
-            repository.deletePlayer(
-              playerId,
-              data.pairs.filter((p) => p.a === playerId || p.b === playerId).map((p) => p.id),
-            ),
+          (from) => from.deletePlayer(playerId),
         ),
 
-      saveFormat: (format) =>
+      saveFormat: (format, base) =>
         write(
           (current) => ({ ...current, formats: upsert(current.formats, format) }),
-          (repository) => repository.saveFormat(format),
+          (from) => stored('formats', format, base, (known) => from.saveFormat(format, known)),
         ),
 
       deleteFormat: (formatId) =>
         write(
           (current) => ({ ...current, formats: current.formats.filter((f) => f.id !== formatId) }),
-          (repository) => repository.deleteFormat(formatId),
+          (from) => from.deleteFormat(formatId),
         ),
 
       savePair: (pair) =>
         write(
           (current) => ({ ...current, pairs: upsert(current.pairs, pair) }),
-          (repository) => repository.savePair(pair),
+          (from) => stored('pairs', pair, undefined, (known) => from.savePair(pair, known)),
         ),
 
       deletePair: (pairId) =>
         write(
           (current) => ({ ...current, pairs: current.pairs.filter((p) => p.id !== pairId) }),
-          (repository) => repository.deletePair(pairId),
+          (from) => from.deletePair(pairId),
         ),
 
-      saveOrder: (order) =>
-        write(
-          (current) => ({ ...current, orders: upsert(current.orders, order) }),
-          (repository) => repository.saveOrder(order),
-        ),
+      saveOrder: async (order, base) => {
+        try {
+          // 保存先が決める値 (反映済みの印) を含む、保存したままのオーダーを画面に出す。
+          const saved = repository ? await repository.saveOrder(order, base) : order;
+          setData((current) => ({ ...current, orders: upsert(current.orders, saved) }));
+          return { status: 'stored', order: saved };
+        } catch (error) {
+          if (error instanceof StorageRefusal) {
+            await handleRefusal(repository!, error, false);
+            return { status: 'refused', message: error.message };
+          }
+          // 保存できていないが、書き出しで控えを取れるように画面には残す。
+          setData((current) => ({ ...current, orders: upsert(current.orders, order) }));
+          setWriteFailed(true);
+          return { status: 'failed', message: WRITE_FAILURE_NOTICE };
+        }
+      },
 
-      deleteOrder: (orderId) => {
+      deleteOrder: async (orderId) => {
         // Season totals are the one thing in this app that cannot be reconstructed from
         // anything else. An order that still has a ledger entry is therefore undeletable
         // until the captain explicitly withdraws the contribution, which keeps the two
-        // steps visible instead of silently changing the standings.
-        if (seasonCommitFor(orderId)) {
-          return {
-            ok: false,
-            reason: 'seasonCommitted',
-            message: SEASON_COMMITTED_DELETE_MESSAGE,
-          };
+        // steps visible instead of silently changing the standings. 台帳は、削除と同じ
+        // トランザクションで保存先のものを確かめる (画面の台帳は古いことがある)。
+        const order = data.orders.find((entry) => entry.id === orderId);
+        if (!order) return { ok: false, reason: 'notFound', message: 'オーダーが見つかりません' };
+        try {
+          if ((await repository?.deleteOrder(orderId, order)) === 'blocked') {
+            await handleRefusal(repository!, new StorageRefusal('conflict', SEASON_COMMITTED_DELETE_MESSAGE), false);
+            return { ok: false, reason: 'seasonCommitted', message: SEASON_COMMITTED_DELETE_MESSAGE };
+          }
+        } catch (error) {
+          if (error instanceof StorageRefusal) {
+            await handleRefusal(repository!, error, false);
+            return { ok: false, reason: 'failed', message: error.message };
+          }
+          return { ok: false, reason: 'failed', message: '保存に失敗したため、削除していません。もう一度お試しください。' };
         }
-        if (!data.orders.some((order) => order.id === orderId)) {
-          return { ok: false, reason: 'notFound', message: 'オーダーが見つかりません' };
-        }
-
-        write(
-          (current) => ({
-            ...current,
-            orders: current.orders.filter((o) => o.id !== orderId),
-          }),
-          async (repository) => {
-            // The repository re-checks against stored state, so the invariant survives
-            // even if this in-memory copy were somehow stale.
-            const outcome = await repository.deleteOrder(orderId);
-            if (outcome === 'blocked') throw new Error(SEASON_COMMITTED_DELETE_MESSAGE);
-          },
-        );
+        setData((current) => ({ ...current, orders: current.orders.filter((entry) => entry.id !== orderId) }));
         return { ok: true, reason: 'deleted', message: '削除しました' };
       },
 
-      saveSettings: (settings) => {
-        settingsRef.current = settings;
-        write(
-          (current) => ({ ...current, settings }),
-          (repository) => repository.saveSettings(settings),
-        );
-      },
-
-      updateSettings: (change) => {
-        const next = { ...settingsRef.current, ...change };
-        settingsRef.current = next;
-        write(
-          (current) => ({ ...current, settings: { ...current.settings, ...change } }),
-          (repository) => repository.saveSettings(next),
-        );
-      },
+      updateSettings: changeSettings,
 
       /*
        * A season commit and its withdrawal store first, in one transaction, and update the
@@ -535,78 +624,25 @@ export function AppStoreProvider({ children }: { children: ReactNode }): React.J
        * a dialog: shown as done while the three writes were still in flight, a reload in
        * that window kept the raised totals without their ledger entry — the next commit
        * then added the same appearances a second time, and nothing was left to withdraw.
-       * They run one at a time (`enqueueSeason`), each planned from the state the previous
-       * one stored: a second tap on the same order finds it already reflected.
+       * 計算も保存先の最新の値から同じトランザクションの中で行うので、続けて押しても、別のタブから
+       * 同時に反映しても、後のものは先のものが確定した累計から始まる。
        */
-      commitSeason: (order, version) => enqueueSeason(async () => {
-        const latest = dataRef.current;
-        const existing = latest.seasonCommits.find((entry) => entry.id === order.id) ?? null;
-        const plan = planSeasonCommit(
+      commitSeason: (order, version) =>
+        season(
+          (from) => from.commitSeason(order.id, version, Date.now()),
+          (change) =>
+            change.noop
+              ? `v${version.version} は既に反映済みです (二重加算はありません)`
+              : `v${version.version} をシーズン累計へ反映しました (${change.updatedPlayers.length} 名を更新)`,
           order.id,
-          order.teamId,
-          version,
-          existing,
-          latest.players,
-          Date.now(),
-        );
-        const commit = plan.commit!;
-        const updatedOrder: SavedOrder = { ...order, seasonApplied: true, updatedAt: Date.now() };
+        ),
 
-        try {
-          await repositoryRef.current?.applySeasonCommit({ players: plan.updatedPlayers, order: updatedOrder, commit });
-        } catch {
-          setWriteFailed(true);
-          return { ok: false, changed: 0, noop: true, clamped: [], message: SEASON_WRITE_FAILED };
-        }
-        applyStored((current) => ({
-          ...current,
-          players: plan.updatedPlayers.reduce((acc, player) => upsert(acc, player), current.players),
-          orders: upsert(current.orders, updatedOrder),
-          seasonCommits: upsert(current.seasonCommits, commit),
-        }));
-
-        return {
-          ok: true,
-          changed: plan.updatedPlayers.length,
-          noop: plan.noop,
-          clamped: plan.clamped,
-          message: plan.noop
-            ? `v${version.version} は既に反映済みです (二重加算はありません)`
-            : `v${version.version} をシーズン累計へ反映しました (${plan.updatedPlayers.length} 名を更新)`,
-        };
-      }),
-
-      withdrawSeason: (orderId) => enqueueSeason(async () => {
-        const latest = dataRef.current;
-        const existing = latest.seasonCommits.find((entry) => entry.id === orderId) ?? null;
-        if (!existing) {
-          return { ok: false, changed: 0, noop: true, clamped: [], message: 'まだ反映されていません' };
-        }
-        const plan = planSeasonWithdrawal(existing, latest.players);
-        const order = latest.orders.find((entry) => entry.id === orderId);
-        const updatedOrder = order ? { ...order, seasonApplied: false, updatedAt: Date.now() } : null;
-
-        try {
-          await repositoryRef.current?.applySeasonWithdrawal({ players: plan.updatedPlayers, order: updatedOrder, orderId });
-        } catch {
-          setWriteFailed(true);
-          return { ok: false, changed: 0, noop: true, clamped: [], message: SEASON_WRITE_FAILED };
-        }
-        applyStored((current) => ({
-          ...current,
-          players: plan.updatedPlayers.reduce((acc, player) => upsert(acc, player), current.players),
-          orders: updatedOrder ? upsert(current.orders, updatedOrder) : current.orders,
-          seasonCommits: current.seasonCommits.filter((commit) => commit.id !== orderId),
-        }));
-
-        return {
-          ok: true,
-          changed: plan.updatedPlayers.length,
-          noop: plan.noop,
-          clamped: plan.clamped,
-          message: `シーズン反映を取り消しました (${plan.updatedPlayers.length} 名を更新)`,
-        };
-      }),
+      withdrawSeason: (orderId) =>
+        season(
+          (from) => from.withdrawSeason(orderId),
+          (change) => `シーズン反映を取り消しました (${change.updatedPlayers.length} 名を更新)`,
+          orderId,
+        ),
 
       /*
        * The operations below store first and update the screen afterwards, which is the
@@ -625,41 +661,35 @@ export function AppStoreProvider({ children }: { children: ReactNode }): React.J
        * `applyN01Sync` below already works this way.
        */
       replaceEverything: async (incoming) => {
-        try {
-          await repositoryRef.current?.replaceAll(incoming);
-        } catch (error) {
-          setWriteFailed(true);
-          toast.show(WRITE_FAILURE_NOTICE, 'error');
-          throw error;
-        }
+        // 置き換え前の画面や処理は、元のインスタンス (古い世代) のまま断られる。
+        const next = await confirmed(async (from) => {
+          const replaced = from.fork();
+          await replaced.replaceAll(incoming);
+          return replaced;
+        });
+        channelRef.current?.postMessage('replaced');
+        setRepository(next);
         // A replace clears every store, the n01 cache included (it is re-fetchable).
         setData({ ...incoming, n01Cache: [] });
+        setSessionSyncs({});
+        setWriteFailed(false);
+        setOutdated(false);
+        setDataset((current) => current + 1);
       },
 
       loadSample: async () => {
         const sample = buildSeed();
-        try {
-          await repositoryRef.current?.replaceAll(sample);
-        } catch (error) {
-          setWriteFailed(true);
-          toast.show(WRITE_FAILURE_NOTICE, 'error');
-          throw error;
-        }
+        const next = await confirmed(async (from) => {
+          const replaced = from.fork();
+          await replaced.replaceAll(sample, { onlyIfEmpty: true });
+          return replaced;
+        });
+        setRepository(next);
         setData({ ...sample, n01Cache: [] });
       },
 
       createTeamSetup: async (team, players, format) => {
-        const settings = { ...data.settings, activeTeamId: team.id };
-        const repository = repositoryRef.current;
-        if (repository) {
-          try {
-            await repository.saveTeamSetup({ team, players, format, settings });
-          } catch (error) {
-            setWriteFailed(true);
-            toast.show(WRITE_FAILURE_NOTICE, 'error');
-            throw error;
-          }
-        }
+        await confirmed((from) => from.saveTeamSetup({ team, players, format }));
         setData((current) => ({
           ...current,
           teams: upsert(current.teams, team),
@@ -670,21 +700,12 @@ export function AppStoreProvider({ children }: { children: ReactNode }): React.J
       },
 
       applyN01Sync: async (change, options = {}) => {
-        const settings = options.activate ? { ...data.settings, activeTeamId: change.team.id } : undefined;
-        const repository = repositoryRef.current;
-        if (repository) {
-          try {
-            await repository.applyN01Sync({ ...change, settings });
-          } catch (error) {
-            setWriteFailed(true);
-            toast.show(WRITE_FAILURE_NOTICE, 'error');
-            throw error;
-          }
-        }
+        const stored = await confirmed((from) => from.applyN01Sync({ ...change, activate: options.activate }));
+        const { team, players } = stored ?? change;
         setData((current) => ({
           ...current,
-          teams: upsert(current.teams, change.team),
-          players: change.players.reduce((acc, player) => upsert(acc, player), current.players),
+          teams: upsert(current.teams, team),
+          players: players.reduce((acc, player) => upsert(acc, player), current.players),
           formats: change.format ? upsert(current.formats, change.format) : current.formats,
           n01Cache: change.cache.reduce(
             (acc, record) => upsert(acc, record),
@@ -704,7 +725,7 @@ export function AppStoreProvider({ children }: { children: ReactNode }): React.J
 
       snapshot,
     };
-  }, [data, ready, backendKind, writeFailed, write, toast, sessionSyncs, enqueueSeason, applyStored]);
+  }, [data, ready, dataset, outdated, backendKind, writeFailed, repository, load, write, sessionSyncs, handleRefusal, reportFailure]);
 
   return <AppStoreContext.Provider value={store}>{children}</AppStoreContext.Provider>;
 }

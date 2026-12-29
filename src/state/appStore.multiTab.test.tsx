@@ -1,0 +1,289 @@
+import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import 'fake-indexeddb/auto';
+import { act, cleanup, render, waitFor } from '@testing-library/react';
+import { AppStoreProvider, useAppStore, type AppStore } from './appStore';
+import { ToastProvider } from '../components/ui';
+import { openBackend, resetBackendCache } from '../storage/db';
+import { Repository } from '../storage/repository';
+import { buildSeed } from '../storage/seed';
+import { finalizedOrder, revised } from '../test/seasonFixtures';
+
+/** 2 つのタブ: 同じデータベースを、別々の接続と別々の画面の状態で開く。 */
+
+const seed = buildSeed();
+const player = seed.players[0];
+
+beforeEach(async () => {
+  resetBackendCache();
+  await (await openBackend()).clearAll();
+  await new Repository(await openBackend()).replaceAll({
+    ...seed,
+    orders: [finalizedOrder(seed, 'ord_a', player.id), finalizedOrder(seed, 'ord_b', player.id)],
+  });
+});
+
+afterEach(() => {
+  cleanup();
+});
+
+async function openTab(): Promise<() => AppStore> {
+  resetBackendCache();
+  let current: AppStore | null = null;
+  function Probe(): null {
+    current = useAppStore();
+    return null;
+  }
+  render(
+    <ToastProvider>
+      <AppStoreProvider>
+        <Probe />
+      </AppStoreProvider>
+    </ToastProvider>,
+  );
+  await waitFor(() => expect(current?.ready).toBe(true));
+  return () => current!;
+}
+
+const stored = async () => new Repository(await openBackend()).loadAll();
+const orderOf = (store: AppStore, id: string) => store.orders.find((order) => order.id === id)!;
+const playerIn = (rows: { players: AppStore['players'] }) => rows.players.find((entry) => entry.id === player.id)!;
+
+describe('2 つのタブからの保存', () => {
+  it('別々のオーダーを反映しても、累計・内訳・台帳がそろう (2 回 + 2 回 = 4 回)', async () => {
+    const a = await openTab();
+    const b = await openTab();
+    await act(async () => {
+      const order = orderOf(a(), 'ord_a');
+      expect((await a().commitSeason(order, order.versions[0])).ok).toBe(true);
+    });
+    await act(async () => {
+      const order = orderOf(b(), 'ord_b');
+      expect((await b().commitSeason(order, order.versions[0])).ok).toBe(true);
+    });
+    const after = await stored();
+    expect(after.seasonCommits).toHaveLength(2);
+    expect(playerIn(after).seasonAppearances).toBe(4);
+    expect(playerIn(after).seasonAppearancesByKind).toEqual({ SINGLES: 4 });
+    // 反映した画面も、保存した値を示す。
+    expect(playerIn(b()).seasonAppearances).toBe(4);
+  });
+
+  it('同時に反映しても同じ', async () => {
+    const a = await openTab();
+    const b = await openTab();
+    await act(async () => {
+      const [first, second] = [orderOf(a(), 'ord_a'), orderOf(b(), 'ord_b')];
+      await Promise.all([a().commitSeason(first, first.versions[0]), b().commitSeason(second, second.versions[0])]);
+    });
+    const after = await stored();
+    expect(after.seasonCommits).toHaveLength(2);
+    expect(playerIn(after).seasonAppearances).toBe(4);
+  });
+
+  it('古い画面でメンバーの名前を直しても、別のタブが反映した累計は戻らない', async () => {
+    const a = await openTab();
+    const b = await openTab();
+    await act(async () => {
+      const order = orderOf(a(), 'ord_a');
+      await a().commitSeason(order, order.versions[0]);
+    });
+    await act(async () => {
+      await b().savePlayer({ ...playerIn(b()), name: '改名' });
+    });
+    await waitFor(async () => expect(playerIn(await stored()).name).toBe('改名'));
+    expect(playerIn(await stored()).seasonAppearances).toBe(2);
+  });
+
+  it('別のタブが反映したオーダーは、古い画面から削除できない', async () => {
+    const a = await openTab();
+    const b = await openTab();
+    await act(async () => {
+      const order = orderOf(a(), 'ord_a');
+      await a().commitSeason(order, order.versions[0]);
+    });
+    await act(async () => {
+      expect((await b().deleteOrder('ord_a')).reason).toBe('seasonCommitted');
+    });
+    expect((await stored()).orders.map((order) => order.id)).toContain('ord_a');
+  });
+
+  it('反映と削除を同時に行っても、台帳だけ・累計だけが残ることはない', async () => {
+    const a = await openTab();
+    const b = await openTab();
+    await act(async () => {
+      const order = orderOf(a(), 'ord_a');
+      await Promise.all([b().deleteOrder('ord_a'), a().commitSeason(order, order.versions[0])]);
+    });
+    const after = await stored();
+    const kept = after.orders.some((order) => order.id === 'ord_a');
+    expect(after.seasonCommits).toHaveLength(kept ? 1 : 0);
+    expect(playerIn(after).seasonAppearances).toBe(kept ? 2 : 0);
+  });
+
+  it('同じ版を両方のタブから反映しても 1 回分、改版は差分だけ、古い画面の版では反映しない', async () => {
+    const a = await openTab();
+    const b = await openTab();
+    const v1 = orderOf(a(), 'ord_a');
+    await act(async () => {
+      const results = await Promise.all([a().commitSeason(v1, v1.versions[0]), b().commitSeason(v1, v1.versions[0])]);
+      expect(results.map((result) => result.noop)).toEqual([false, true]);
+    });
+    expect(playerIn(await stored()).seasonAppearances).toBe(2);
+    // タブ A が v2 (出場 3 回) を確定して反映する。
+    const v2 = revised(v1, player.id, 3);
+    await act(async () => {
+      expect((await a().saveOrder(v2, v1)).status).toBe('stored');
+      expect((await a().commitSeason(v2, v2.versions[1])).ok).toBe(true);
+    });
+    expect(playerIn(await stored()).seasonAppearances).toBe(3);
+    // タブ B はまだ v1 を見ている: 反映も保存も断られ、最新の内容に替わる。
+    await act(async () => {
+      expect(await b().commitSeason(v1, v1.versions[0])).toMatchObject({ ok: false, changed: 0 });
+      expect((await b().saveOrder({ ...v1, title: '古い画面' }, v1)).status).toBe('refused');
+    });
+    const after = await stored();
+    expect(playerIn(after).seasonAppearances).toBe(3);
+    expect(after.orders.find((order) => order.id === 'ord_a')).toMatchObject({ seasonApplied: true, versions: [{ version: 1 }, { version: 2 }] });
+    expect(orderOf(b(), 'ord_a').versions).toHaveLength(2);
+  });
+
+  it('下書きの保存は、別のタブが付けた「反映済み」を外さない', async () => {
+    const a = await openTab();
+    const b = await openTab();
+    const order = orderOf(b(), 'ord_a');
+    await act(async () => {
+      await a().commitSeason(order, order.versions[0]);
+      expect((await b().saveOrder({ ...order, title: '改題', updatedAt: 9 }, order)).status).toBe('stored');
+    });
+    expect((await stored()).orders.find((entry) => entry.id === 'ord_a')).toMatchObject({ title: '改題', seasonApplied: true });
+  });
+
+  it('取り消しは、別のタブの反映を残して自分の分だけを差し戻す', async () => {
+    const a = await openTab();
+    const b = await openTab();
+    await act(async () => {
+      await a().commitSeason(orderOf(a(), 'ord_a'), orderOf(a(), 'ord_a').versions[0]);
+      await b().commitSeason(orderOf(b(), 'ord_b'), orderOf(b(), 'ord_b').versions[0]);
+      expect((await a().withdrawSeason('ord_a')).ok).toBe(true);
+    });
+    const after = await stored();
+    expect(playerIn(after).seasonAppearances).toBe(2);
+    expect(after.seasonCommits.map((entry) => entry.id)).toEqual(['ord_b']);
+  });
+
+  it('累計の手直しが別のタブの反映とぶつかったら、最新の値を出して断る (ぶつからなければ保存する)', async () => {
+    const a = await openTab();
+    const b = await openTab();
+    const editing = playerIn(b());
+    await act(async () => {
+      await a().commitSeason(orderOf(a(), 'ord_a'), orderOf(a(), 'ord_a').versions[0]);
+      expect(await b().savePlayer({ ...editing, seasonAppearances: 10 }, editing)).toBe(false);
+    });
+    expect(playerIn(await stored()).seasonAppearances).toBe(2);
+    expect(playerIn(b()).seasonAppearances).toBe(2);
+    await act(async () => {
+      const latest = playerIn(b());
+      expect(await b().savePlayer({ ...latest, seasonAppearances: 10 }, latest)).toBe(true);
+    });
+    expect(playerIn(await stored()).seasonAppearances).toBe(10);
+  });
+
+  it('n01 の同期は、計画の後に反映された累計を戻さず、先に終わった同期の選手を二重に加えない', async () => {
+    const a = await openTab();
+    const b = await openTab();
+    const team = b().teams[0];
+    const base = { team, players: b().players, syncedAt: null };
+    const synced = (at: number) => ({ ...team, n01: { lastSuccessfulSyncAt: at } as unknown as NonNullable<typeof team.n01> });
+    const write = { players: [{ ...playerIn(b()), name: '同期の名前' }], format: null, cache: [], base };
+    await act(async () => {
+      await a().commitSeason(orderOf(a(), 'ord_a'), orderOf(a(), 'ord_a').versions[0]);
+      await b().applyN01Sync({ ...write, team: synced(5) });
+    });
+    expect(playerIn(await stored())).toMatchObject({ name: '同期の名前', seasonAppearances: 2 });
+    await act(async () => {
+      const added = { ...write, team: synced(6), players: [{ ...player, id: 'added_twice' }] };
+      await expect(a().applyN01Sync(added)).rejects.toThrow('同期が先に終わりました');
+    });
+    expect((await stored()).players).toHaveLength(seed.players.length);
+  });
+
+  it('消したチーム・選手は、古い画面の編集で復活しない。見ていないオーダーごとチームを消さない', async () => {
+    const a = await openTab();
+    const b = await openTab();
+    const team = a().teams[0];
+    await act(async () => {
+      expect(await a().deletePlayer(player.id)).toBe(true);
+      expect(await b().savePlayer({ ...playerIn(b()), name: '復活' })).toBe(false);
+      await b().saveOrder({ ...finalizedOrder(seed, 'ord_c', seed.players[1].id) }, null);
+      await expect(a().deleteTeam(team.id)).rejects.toThrow('追加されています');
+    });
+    expect((await stored()).players.map((entry) => entry.id)).not.toContain(player.id);
+    expect((await stored()).orders).toHaveLength(3);
+    // 断られた画面は最新になっているので、確認してもう一度消せる。
+    await act(async () => {
+      await a().deleteTeam(team.id);
+      expect(await b().saveTeam({ ...b().teams[0], name: '復活' })).toBe(false);
+      expect((await b().saveOrder(finalizedOrder(seed, 'ord_d', player.id), null)).status).toBe('refused');
+    });
+    const after = await stored();
+    expect([after.teams, after.players, after.orders]).toEqual([[], [], []]);
+  });
+
+  it('反映の書き込みに失敗したら何も変わらず、もう一度で 1 回分だけ反映する', async () => {
+    const a = await openTab();
+    const order = orderOf(a(), 'ord_a');
+    const put = IDBObjectStore.prototype.put;
+    IDBObjectStore.prototype.put = function (this: IDBObjectStore, ...args: Parameters<IDBObjectStore['put']>) {
+      if (this.name === 'seasonCommits') throw new DOMException('quota', 'QuotaExceededError');
+      return put.apply(this, args);
+    };
+    try {
+      await act(async () => {
+        expect(await a().commitSeason(order, order.versions[0])).toMatchObject({ ok: false, message: expect.stringContaining('保存に失敗') });
+      });
+    } finally {
+      IDBObjectStore.prototype.put = put;
+    }
+    expect(playerIn(a()).seasonAppearances).toBe(0);
+    expect(playerIn(await stored()).seasonAppearances).toBe(0);
+    await act(async () => {
+      expect((await a().commitSeason(order, order.versions[0])).ok).toBe(true);
+    });
+    expect(playerIn(await stored()).seasonAppearances).toBe(2);
+  });
+
+  it('データ全体の置き換え前から開いている画面は、同じチーム ID でも保存できず、読み直すと使える', async () => {
+    const a = await openTab();
+    const b = await openTab();
+    const old = b();
+    await act(async () => {
+      await a().replaceEverything({ ...seed, orders: [] });
+    });
+    await act(async () => {
+      expect((await b().saveOrder(finalizedOrder(seed, 'ord_a', player.id), null)).status).toBe('refused');
+      expect(await b().savePlayer({ ...player, name: '古い画面' })).toBe(false);
+    });
+    expect(b().outdated).toBe(true);
+    const after = await stored();
+    expect(after.orders).toEqual([]);
+    expect(playerIn(after).name).toBe(player.name);
+    await act(async () => b().reload());
+    expect(b().outdated).toBe(false);
+    await act(async () => {
+      expect(await b().savePlayer({ ...player, name: '読み直した画面' })).toBe(true);
+      // 読み直す前から続いていた処理は、断られたまま。
+      expect(await old.savePlayer({ ...player, name: '古い処理' })).toBe(false);
+    });
+    expect(playerIn(await stored()).name).toBe('読み直した画面');
+  });
+
+  it('同じ操作の中のチーム切替と設定の保存は、互いの変更を消さない', async () => {
+    const a = await openTab();
+    await act(async () => {
+      a().updateSettings({ lastPreset: 'WIN_FIRST' });
+      a().setActiveTeam('team_other');
+    });
+    await waitFor(async () => expect((await stored()).settings.activeTeamId).toBe('team_other'));
+    expect((await stored()).settings.lastPreset).toBe('WIN_FIRST');
+  });
+});

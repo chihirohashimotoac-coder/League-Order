@@ -721,8 +721,9 @@ export function SetupPage({
               confirmLabel={asking === 'generate' ? 'この条件で生成' : '保存'}
               onCancel={() => setAsking(null)}
               onConfirm={(caps) => {
-                const answers = withAnswers(store.settings.ruleAnswers, resolution.scope, caps, Date.now());
-                store.updateSettings({ ruleAnswers: answers });
+                const now = Date.now();
+                const answers = withAnswers(store.settings.ruleAnswers, resolution.scope, caps, now);
+                void store.updateSettings((latest) => ({ ruleAnswers: withAnswers(latest.ruleAnswers, resolution.scope, caps, now) }));
                 const mode = asking;
                 setAsking(null);
                 if (mode === 'generate') {
@@ -777,7 +778,7 @@ export function SetupPage({
           onSave={(saved) => {
             // An ordinary roster player from now on, whether or not n01 knows them yet; the
             // roster sync adds them to this order as here today.
-            store.savePlayer(finalizeMember(saved));
+            void store.savePlayer(finalizeMember(saved), null);
             // Here today: ticked at once (players that arrive any other way start unticked here).
             onDraftChange({ ...draft, participants: [...draft.participants, createParticipantConfig(saved.id, true)] });
             setMemberDraft(null);

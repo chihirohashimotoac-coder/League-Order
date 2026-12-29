@@ -126,6 +126,7 @@ describe('season commits run one at a time', () => {
     await act(async () => {
       // Both started from the same render, before either is stored.
       const now = store();
+      await Promise.all([now.saveOrder(a.order, null), now.saveOrder(b.order, null)]);
       results = await Promise.all([now.commitSeason(a.order, a.version), now.commitSeason(b.order, b.version)]);
     });
 
@@ -145,6 +146,7 @@ describe('season commits run one at a time', () => {
     let results: Awaited<ReturnType<AppStore['commitSeason']>>[] = [];
     await act(async () => {
       const now = store();
+      await now.saveOrder(a.order, null);
       results = await Promise.all([now.commitSeason(a.order, a.version), now.commitSeason(a.order, a.version)]);
     });
 
@@ -160,7 +162,9 @@ describe('season commits run one at a time', () => {
 
     await act(async () => {
       const now = store();
-      await Promise.all([now.commitSeason(a.order, a.version), now.withdrawSeason(a.order.id)]);
+      await now.saveOrder(a.order, null);
+      const [committed] = await Promise.all([now.commitSeason(a.order, a.version), now.withdrawSeason(a.order.id)]);
+      expect(committed.changed).toBe(1);
     });
 
     expect(store().players.find((entry) => entry.id === player.id)!.seasonAppearances).toBe(before);

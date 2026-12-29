@@ -20,7 +20,7 @@ import {
   type AutoMatchValues,
 } from './domain/orders/matchInfo';
 import { createRunner, type OrderRunner } from './optimizer/runner';
-import { useAppStore } from './state/appStore';
+import { useAppStore, type SaveOrderResult } from './state/appStore';
 import {
   createUndoable,
   undoableReducer,
@@ -69,6 +69,12 @@ const ArrangePage = lazy(() => import('./features/arrange/ArrangePage'));
  * draft: it is only cleared when the captain explicitly starts a new order.
  */
 export function App(): React.JSX.Element {
+  // データ全体を置き換えたら (復元・全データ削除)、画面ごと作り直す。作業中のオーダー・開いていた履歴・
+  // 当日の条件・進行中の生成は、置き換え前のデータのものなので、同じチーム ID でも引き継がない。
+  return <AppShell key={useAppStore().dataset} />;
+}
+
+function AppShell(): React.JSX.Element {
   const store = useAppStore();
   const toast = useToast();
   // A link to a card or a game (new tab, reload) opens 観戦 straight away.
@@ -91,8 +97,19 @@ export function App(): React.JSX.Element {
     <>
       {shell}
       {arrangeView}
+      {store.outdated && !keepOutdated ? (
+        <ConfirmDialog
+          title="データが置き換えられました"
+          message="別のタブで、データ全体が置き換えられました (復元・全データ削除など)。この画面で行う変更は、もう保存できません。読み込み直すと、この画面で作業中の内容 (未保存のオーダーなど) は破棄されます。"
+          confirmLabel="読み込み直す"
+          onCancel={() => setKeepOutdated(true)}
+          onConfirm={() => void store.reload().catch(() => toast.show('読み込めませんでした。ページを再読み込みしてください。', 'error'))}
+        />
+      ) : null}
     </>
   );
+  /** 置き換えの案内を閉じた (作業中の内容を見る・書き写すため)。保存は断られ続ける。 */
+  const [keepOutdated, setKeepOutdated] = useState(false);
   const watchLink = useWatchLink();
   const [session, setSession] = useState<UndoableState | null>(null);
   const [diagnostics, setDiagnostics] = useState<Diagnostic[]>([]);
@@ -548,6 +565,15 @@ export function App(): React.JSX.Element {
     return seasonCommitStatus(commit, latestVersion(record.versions)?.version ?? null);
   }, [record, store]);
 
+  // 別のタブ (または履歴の画面) で消えたオーダーには、もう保存できない。画面の内容は未保存の新しい
+  // オーダーとして残す。
+  useEffect(() => {
+    setRecord((current) => (current && !store.orders.some((order) => order.id === current.id) ? null : current));
+  }, [store.orders]);
+
+  const savingOrder = useRef(false);
+  const failedOrder = useRef<{ id: string; solution: SavedOrder['solution'] } | null>(null);
+
   /**
    * Creates or updates the persisted record for the current working order.
    *
@@ -556,15 +582,18 @@ export function App(): React.JSX.Element {
    * updated (`orderOwnershipIssue`): nothing is written rather than something repaired.
    */
   const persist = useCallback(
-    (mutate: (base: SavedOrder) => SavedOrder): { ok: true; order: SavedOrder } | { ok: false; message: string | null } => {
-      if (!session?.present.current) return { ok: false, message: null };
+    async (mutate: (base: SavedOrder) => SavedOrder): Promise<SaveOrderResult | null> => {
+      // 保存中にもう一度押しても、2 件目や次の版を作らない。
+      if (!session?.present.current || savingOrder.current) return null;
       const issue = orderOwnershipIssue({ activeTeamId: store.activeTeamId, input: session.present.input, record });
-      if (issue) return { ok: false, message: issue.message };
+      if (issue) return { status: 'refused', message: issue.message };
       const now = Date.now();
+      // 失敗した保存のやり直しは、同じオーダーの保存 (履歴に 2 件並べない)。
+      if (failedOrder.current?.solution !== session.present.current) failedOrder.current = null;
       const base: SavedOrder =
         record ??
         {
-          id: createId('ord'),
+          id: failedOrder.current?.id ?? createId('ord'),
           teamId: session.present.input.teamId,
           title: `${new Date(now).toLocaleDateString('ja-JP')} ${session.present.current.meta.label}`,
           createdAt: now,
@@ -583,17 +612,30 @@ export function App(): React.JSX.Element {
         solution: session.present.current,
         match,
       });
-      setRecord(next);
-      store.saveOrder(next);
-      return { ok: true, order: next };
+      savingOrder.current = true;
+      const generation = generationRef.current;
+      try {
+        const result = await store.saveOrder(next, record);
+        if (result.status === 'failed' && !record) failedOrder.current = { id: base.id, solution: next.solution };
+        // 保存を待つ間に別のオーダーに移っていたら、その画面には結び付けない。
+        if (generation === generationRef.current && workingTeam.current === next.teamId) {
+          if (result.status === 'stored') setRecord(result.order);
+          // 別のタブの版は上書きしない。画面の内容は、未保存の新しいオーダーとして残す。
+          if (result.status === 'refused') setRecord(null);
+        }
+        return result;
+      } finally {
+        savingOrder.current = false;
+      }
     },
     [record, session, store, match],
   );
 
-  const handleSaveDraft = useCallback(() => {
-    const saved = persist((base) => base);
-    if (saved.ok) toast.show('履歴に保存しました', 'ok');
-    else toast.show(saved.message ?? '保存できませんでした', 'error');
+  const handleSaveDraft = useCallback(async () => {
+    const saved = await persist((base) => base);
+    if (!saved) return;
+    if (saved.status === 'stored') toast.show('履歴に保存しました', 'ok');
+    else toast.show(saveProblem(saved), 'error');
   }, [persist, toast]);
 
   /**
@@ -602,7 +644,7 @@ export function App(): React.JSX.Element {
    * Re-validates every hard constraint before freezing a version: a line-up that breaks
    * one must never be handed to the team as confirmed.
    */
-  const handleFinalize = useCallback(() => {
+  const handleFinalize = useCallback(async () => {
     if (!session?.present.current) return;
     const violations = validateHardConstraints(session.present.input, session.present.current.assignments);
     if (violations.length > 0) {
@@ -621,15 +663,16 @@ export function App(): React.JSX.Element {
       return;
     }
 
-    const saved = persist((base) => ({
+    const saved = await persist((base) => ({
       ...base,
       versions: [
         ...base.versions,
         createVersion(session.present.input, session.present.current!, match, base.versions, Date.now()),
       ],
     }));
-    if (!saved.ok) {
-      toast.show(saved.message ? `確定できません: ${saved.message}` : '確定できませんでした', 'error');
+    if (!saved) return;
+    if (saved.status !== 'stored') {
+      toast.show(`確定できません: ${saveProblem(saved)}`, 'error');
       return;
     }
     const version = latestVersion(saved.order.versions)!;
@@ -977,6 +1020,13 @@ export function App(): React.JSX.Element {
       ) : null}
     </div>,
   );
+}
+
+/** 保存できなかった理由と、画面に残っている内容の扱い。 */
+function saveProblem(result: Exclude<SaveOrderResult, { status: 'stored' }>): string {
+  return result.status === 'refused'
+    ? `${result.message} 画面の内容は残っています。もう一度保存すると、新しいオーダーとして保存します。`
+    : result.message;
 }
 
 /** Same header as far as a shared order is concerned (the fields `orderFingerprint` reads). */

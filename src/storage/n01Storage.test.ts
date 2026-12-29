@@ -131,7 +131,7 @@ describe('IndexedDB v3 (n01Cache)', () => {
     const backend = await openBackend();
     await backend.clearAll();
     const repository = new Repository(backend);
-    await repository.applyN01Sync({ team, players: [player], format, cache: [cache] });
+    await repository.applyN01Sync({ team, players: [player], format, cache: [cache], base: null });
     const loaded = await repository.loadAll();
     expect(loaded.teams[0].n01).toEqual(team.n01);
     expect(loaded.players[0].n01).toEqual(player.n01);
@@ -141,20 +141,20 @@ describe('IndexedDB v3 (n01Cache)', () => {
     // A record without a key makes IndexedDB abort the transaction: nothing lands.
     const renamed = { ...team, name: 'renamed' };
     await expect(
-      repository.applyN01Sync({ team: renamed, players: [{ ...player, id: undefined } as unknown as Player], format, cache: [] }),
+      repository.applyN01Sync({ team: renamed, players: [{ ...player, id: undefined } as unknown as Player], format, cache: [], base: null }),
     ).rejects.toBeTruthy();
     expect((await repository.loadAll()).teams[0].name).toBe('kalavinka');
   });
 
   it('deleting a team removes its cached n01 data too', async () => {
     const repository = new Repository(await openBackend());
-    await repository.deleteTeam('team_n', (await repository.loadAll()).settings);
+    await repository.deleteTeam('team_n');
     expect(await repository.loadN01Cache()).toEqual([]);
   });
 
   it('the memory fallback applies a batch with the same result', async () => {
     const repository = new Repository(new MemoryBackend());
-    await repository.applyN01Sync({ team, players: [player], format, cache: [cache] });
+    await repository.applyN01Sync({ team, players: [player], format, cache: [cache], base: null });
     expect((await repository.loadAll()).players[0].pprSource).toBe('manual');
     expect(await repository.loadN01Cache()).toHaveLength(1);
   });

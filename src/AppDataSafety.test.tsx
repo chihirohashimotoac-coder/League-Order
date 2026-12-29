@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { cleanup, screen, waitFor, within } from '@testing-library/react';
+import { cleanup, fireEvent, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { IDBFactory } from 'fake-indexeddb';
 import 'fake-indexeddb/auto';
@@ -78,4 +78,49 @@ describe('data safety in the app', () => {
     expect(after.players.length).toBe(8);
     expect(after.settings.activeTeamId).toBe(TEAM_A);
   });
+
+  /** オーダーを 1 つ生成して、結果画面まで進む。 */
+  async function generate(user: ReturnType<typeof userEvent.setup>): Promise<void> {
+    await user.click(await screen.findByRole('button', { name: 'オーダーを作る' }));
+    await waitFor(() => expect(screen.getByRole('button', { name: /オーダーを生成/ })).toBeEnabled());
+    const all = screen.queryByRole('button', { name: '全員を選択' });
+    if (all) await user.click(all);
+    await user.click(screen.getByRole('button', { name: /オーダーを生成/ }));
+    await screen.findByRole('heading', { name: 'オーダー結果' }, { timeout: 10_000 });
+  }
+
+  it('保存に失敗したら成功と表示せず、やり直しても続けて押しても履歴は 1 件', async () => {
+    await seed();
+    const user = userEvent.setup();
+    renderApp();
+    await generate(user);
+    failWrites();
+    await user.click(screen.getByRole('button', { name: '下書きを保存' }));
+    await screen.findByText(/保存に失敗しました/);
+    expect(screen.queryByText('履歴に保存しました')).not.toBeInTheDocument();
+    vi.restoreAllMocks();
+    window.scrollTo = vi.fn() as never;
+    const save = screen.getByRole('button', { name: '下書きを保存' });
+    fireEvent.click(save);
+    fireEvent.click(save);
+    await screen.findByText('履歴に保存しました');
+    expect((await stored()).orders).toHaveLength(1);
+  }, 30_000);
+
+  it('別のタブが確定した版を上書きせず、画面の内容は新しいオーダーとして保存できる', async () => {
+    await seed();
+    const user = userEvent.setup();
+    renderApp();
+    await generate(user);
+    await user.click(screen.getByRole('button', { name: '下書きを保存' }));
+    await screen.findByText('履歴に保存しました');
+    const [order] = (await stored()).orders;
+    await new Repository(await openBackend()).saveOrder({ ...order, title: '別のタブの保存', updatedAt: order.updatedAt + 1 });
+
+    await user.click(screen.getByRole('button', { name: '下書きを保存' }));
+    await screen.findByText(/別のタブで保存または確定されています/);
+    expect((await stored()).orders.map((entry) => entry.title)).toEqual(['別のタブの保存']);
+    await user.click(screen.getByRole('button', { name: '下書きを保存' }));
+    await waitFor(async () => expect((await stored()).orders).toHaveLength(2));
+  }, 30_000);
 });

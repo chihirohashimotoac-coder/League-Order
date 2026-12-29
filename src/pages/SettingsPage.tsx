@@ -51,7 +51,7 @@ export function SettingsPage(): React.JSX.Element {
   const arrangeReview = useArrangeReviewEnabled();
   const n01 = settings.n01 ?? DEFAULT_N01_SETTINGS;
 
-  const update = (change: Partial<AppSettings>): void => store.saveSettings({ ...settings, ...change });
+  const update = (change: Partial<AppSettings>): void => void store.updateSettings(change);
 
   const handleFile = async (file: File): Promise<void> => {
     const raw = await file.text();

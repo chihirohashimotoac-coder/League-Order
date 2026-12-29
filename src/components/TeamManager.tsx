@@ -36,7 +36,8 @@ export function TeamManager({
   // チームを切り替えると、作業中のオーダーは (元のチームのものなので) 切り離される。
   // そのため未保存の作業は、新しいオーダーを始めるときと同じく、先に確認する。
   const switchTeam = (target: Team): void => {
-    store.setActiveTeam(target.id);
+    // 切り替えは画面だけで成り立つ (保存できなければ、ストアが知らせる)。
+    void store.setActiveTeam(target.id);
     onClose();
     toast.show(`${target.name} に切り替えました`, 'ok');
   };
@@ -115,14 +116,14 @@ export function TeamManager({
           team={editingTeam}
           canDelete={store.teams.length > 1 && store.teams.some((entry) => entry.id === editingTeam.id)}
           onClose={() => setEditingTeam(null)}
-          onSave={(next) => {
+          onSave={async (next) => {
             if (!next.name.trim()) {
               toast.show('チーム名を入力してください', 'error');
               return;
             }
-            store.saveTeam(next);
+            const isNew = !store.teams.some((entry) => entry.id === editingTeam.id);
             setEditingTeam(null);
-            toast.show('保存しました', 'ok');
+            if (await store.saveTeam(next, isNew ? null : editingTeam)) toast.show('保存しました', 'ok');
           }}
           onDelete={() => {
             setConfirmDelete(editingTeam);

@@ -306,6 +306,8 @@ export interface N01SyncPlan {
   snapshot: N01SyncSnapshot;
   changes: N01ChangeSummary;
   roster: RosterSyncResult;
+  /** 計画の元にした画面の値 (`Repository.applyN01Sync`)。新しいチームなら null。 */
+  base?: { team: Team; players: readonly Player[]; syncedAt: number | null } | null;
 }
 
 export function planN01Sync(input: N01SyncPlanInput): N01SyncPlan {

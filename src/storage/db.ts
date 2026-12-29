@@ -10,6 +10,7 @@
  *    still works for the session; the UI warns that nothing will be saved.
  *
  * All three implement one interface, so nothing above this file knows which is active.
+ * 2 と 3 に切り替えるのは、IndexedDB をこの端末で一度も使えていないときだけ (`openBackend`)。
  */
 
 export const STORE_NAMES = [
@@ -40,21 +41,96 @@ export interface BatchOperation {
   remove?: readonly string[];
 }
 
-export interface StorageBackend {
-  readonly kind: BackendKind;
+/** 1 つのトランザクションの中の読み書き。`run` の中では、これ以外の非同期処理 (通信・画面) を待たない。 */
+export interface StorageTransaction {
   getAll<T extends Identified>(store: StoreName): Promise<T[]>;
   get<T extends Identified>(store: StoreName, id: string): Promise<T | undefined>;
-  put<T extends Identified>(store: StoreName, value: T): Promise<void>;
-  putMany<T extends Identified>(store: StoreName, values: readonly T[]): Promise<void>;
-  remove(store: StoreName, id: string): Promise<void>;
-  clear(store: StoreName): Promise<void>;
-  clearAll(): Promise<void>;
+  put(store: StoreName, value: Identified): void;
+  remove(store: StoreName, id: string): void;
+  clear(store: StoreName): void;
+}
+
+export interface TransactOptions {
+  /** ほかのタブを締め出せる保存先でだけ実行する (締め出せなければ `StorageRefusal('unsupported')`)。 */
+  exclusive?: boolean;
+}
+
+/**
+ * 保存先が書き込みを断った理由。書き込みの失敗 (容量不足など) とは別で、保存済みのデータは変わっていない。
+ * - `stale`: データ全体が、この画面が読んだ後に置き換えられた (復元・全データ削除)。
+ * - `conflict`: 対象のレコードが、この画面が読んだ後に別のタブで変わった。
+ * - `unsupported`: ほかのタブとの同時更新を防げない環境なので、この操作は行わない。
+ */
+export class StorageRefusal extends Error {
+  constructor(
+    readonly kind: 'stale' | 'conflict' | 'unsupported',
+    message: string,
+  ) {
+    super(message);
+    this.name = 'StorageRefusal';
+  }
+}
+
+export abstract class StorageBackend {
+  abstract readonly kind: BackendKind;
+
   /**
-   * Applies writes to several stores as one unit. On IndexedDB this is a single
-   * transaction: either every write lands or none does, so a sync can never leave a team
-   * pointing at a format that was not saved.
+   * `run` の読み取りと書き込みを 1 つの単位として行い、**確定してから**結果を返す。`run` が例外を投げたら
+   * 何も書かない。読み取りから書き込みまでの間に、ほかのタブの書き込みは入らない。
    */
-  writeBatch(operations: readonly BatchOperation[]): Promise<void>;
+  abstract transact<T>(
+    stores: readonly StoreName[],
+    run: (tx: StorageTransaction) => Promise<T>,
+    options?: TransactOptions,
+  ): Promise<T>;
+
+  /** 1 つのトランザクションでまとめて読む (別々の時点のストアを混ぜない)。 */
+  abstract read<T>(stores: readonly StoreName[], run: (tx: Pick<StorageTransaction, 'get' | 'getAll'>) => Promise<T>): Promise<T>;
+
+  getAll<T extends Identified>(store: StoreName): Promise<T[]> {
+    return this.read([store], (tx) => tx.getAll<T>(store));
+  }
+
+  get<T extends Identified>(store: StoreName, id: string): Promise<T | undefined> {
+    return this.read([store], (tx) => tx.get<T>(store, id));
+  }
+
+  put<T extends Identified>(store: StoreName, value: T): Promise<void> {
+    return this.writeBatch([{ store, put: [value] }]);
+  }
+
+  putMany<T extends Identified>(store: StoreName, values: readonly T[]): Promise<void> {
+    return this.writeBatch([{ store, put: values }]);
+  }
+
+  remove(store: StoreName, id: string): Promise<void> {
+    return this.writeBatch([{ store, remove: [id] }]);
+  }
+
+  clear(store: StoreName): Promise<void> {
+    return this.writeBatch([{ store, clear: true }]);
+  }
+
+  clearAll(): Promise<void> {
+    return this.writeBatch(STORE_NAMES.map((store) => ({ store, clear: true })));
+  }
+
+  /** Applies writes to several stores as one unit: either every write lands or none does. */
+  async writeBatch(operations: readonly BatchOperation[]): Promise<void> {
+    if (operations.length === 0) return;
+    await this.transact(
+      operations.map((operation) => operation.store),
+      async (tx) => applyBatch(tx, operations),
+    );
+  }
+}
+
+export function applyBatch(tx: StorageTransaction, operations: readonly BatchOperation[]): void {
+  for (const operation of operations) {
+    if (operation.clear) tx.clear(operation.store);
+    for (const id of operation.remove ?? []) tx.remove(operation.store, id);
+    for (const value of operation.put ?? []) tx.put(operation.store, value);
+  }
 }
 
 const DB_NAME = 'darts-league-order';
@@ -70,180 +146,175 @@ function promisify<T>(request: IDBRequest<T>): Promise<T> {
   });
 }
 
-class IndexedDbBackend implements StorageBackend {
+/**
+ * 接続の知らせ。
+ * - `blocked`: 別のタブの古い接続が閉じるのを待っている (閉じれば自動で続く)。
+ * - `versionchange`: 別のタブが新しい版で開こうとして、この接続が閉じるのを待っている。
+ */
+export type ConnectionEvent = 'blocked' | 'versionchange';
+const connectionListeners = new Set<(event: ConnectionEvent) => void>();
+let blocked = false;
+
+export function onConnectionEvent(listener: (event: ConnectionEvent) => void): () => void {
+  connectionListeners.add(listener);
+  if (blocked) listener('blocked');
+  return () => {
+    connectionListeners.delete(listener);
+  };
+}
+
+class IndexedDbBackend extends StorageBackend {
   readonly kind = 'indexeddb' as const;
 
-  private constructor(private readonly db: IDBDatabase) {}
-
-  static async open(): Promise<IndexedDbBackend> {
-    const db = await new Promise<IDBDatabase>((resolve, reject) => {
-      const request = indexedDB.open(DB_NAME, DB_VERSION);
-      request.onupgradeneeded = () => {
-        const upgraded = request.result;
-        for (const store of STORE_NAMES) {
-          if (!upgraded.objectStoreNames.contains(store)) {
-            upgraded.createObjectStore(store, { keyPath: 'id' });
-          }
-        }
-      };
-      request.onsuccess = () => resolve(request.result);
-      request.onerror = () => reject(request.error ?? new Error('IndexedDB open failed'));
-      request.onblocked = () => reject(new Error('IndexedDB open blocked by another tab'));
-    });
-    return new IndexedDbBackend(db);
+  private constructor(private readonly db: IDBDatabase) {
+    super();
+    db.onversionchange = () => {
+      // 画面があれば、未保存の作業を保存する機会を残して画面が閉じる。なければすぐ閉じる。
+      if (connectionListeners.size === 0) db.close();
+      for (const listener of [...connectionListeners]) listener('versionchange');
+    };
   }
 
-  private tx(store: StoreName, mode: IDBTransactionMode): IDBObjectStore {
-    return this.db.transaction(store, mode).objectStore(store);
+  static async open(): Promise<IndexedDbBackend> {
+    try {
+      const db = await new Promise<IDBDatabase>((resolve, reject) => {
+        const request = indexedDB.open(DB_NAME, DB_VERSION);
+        request.onupgradeneeded = () => {
+          const upgraded = request.result;
+          for (const store of STORE_NAMES) {
+            if (!upgraded.objectStoreNames.contains(store)) {
+              upgraded.createObjectStore(store, { keyPath: 'id' });
+            }
+          }
+        };
+        request.onsuccess = () => resolve(request.result);
+        request.onerror = () => reject(request.error ?? new Error('IndexedDB open failed'));
+        // 失敗ではない: 古い接続が閉じれば、この要求はそのまま続く。
+        request.onblocked = () => {
+          blocked = true;
+          for (const listener of [...connectionListeners]) listener('blocked');
+        };
+      });
+      return new IndexedDbBackend(db);
+    } finally {
+      blocked = false;
+    }
+  }
+
+  /** 接続を閉じる (進行中のトランザクションは最後まで行われる)。以後の読み書きは失敗する。 */
+  close(): void {
+    this.db.close();
+  }
+
+  private view(transaction: IDBTransaction): StorageTransaction {
+    return {
+      getAll: <T extends Identified>(store: StoreName) => promisify(transaction.objectStore(store).getAll() as IDBRequest<T[]>),
+      get: <T extends Identified>(store: StoreName, id: string) => promisify(transaction.objectStore(store).get(id) as IDBRequest<T | undefined>),
+      put: (store, value) => void transaction.objectStore(store).put(value),
+      remove: (store, id) => void transaction.objectStore(store).delete(id),
+      clear: (store) => void transaction.objectStore(store).clear(),
+    };
+  }
+
+  async read<T>(stores: readonly StoreName[], run: (tx: StorageTransaction) => Promise<T>): Promise<T> {
+    return run(this.view(this.db.transaction([...new Set(stores)], 'readonly')));
   }
 
   /**
-   * Runs writes in one readwrite transaction and resolves once it has **committed**.
-   *
    * A request's `success` comes before its transaction commits: resolving there let the
-   * app move on (a reload, a closed tab) while the write could still be lost. A request
-   * that throws synchronously (a record it cannot key) aborts the whole transaction, so
-   * the writes queued before it never land on their own.
+   * app move on (a reload, a closed tab) while the write could still be lost. So this waits
+   * for `complete`. A `run` that throws (a refusal, a record it cannot key) aborts the whole
+   * transaction, so the writes queued before it never land on their own.
    */
-  private async write(stores: StoreName | readonly StoreName[], apply: (transaction: IDBTransaction) => void): Promise<void> {
-    const transaction = this.db.transaction(stores as StoreName | StoreName[], 'readwrite');
+  async transact<T>(stores: readonly StoreName[], run: (tx: StorageTransaction) => Promise<T>): Promise<T> {
+    const transaction = this.db.transaction([...new Set(stores)], 'readwrite');
     const done = new Promise<void>((resolve, reject) => {
       transaction.oncomplete = () => resolve();
       transaction.onerror = () => reject(transaction.error ?? new Error('IndexedDB write failed'));
       transaction.onabort = () => reject(transaction.error ?? new Error('IndexedDB write aborted'));
     });
+    // `run` がまだ待っている間に中断されても、未処理の拒否にしない (下で必ず待つ)。
+    done.catch(() => undefined);
+    let result: T;
     try {
-      apply(transaction);
+      result = await run(this.view(transaction));
     } catch (error) {
-      transaction.abort();
+      try {
+        transaction.abort();
+      } catch {
+        // 書き込みの失敗で、すでに中断されている。
+      }
       await done.catch(() => undefined);
-      throw error;
+      throw transaction.error ?? error;
     }
     await done;
-  }
-
-  async getAll<T extends Identified>(store: StoreName): Promise<T[]> {
-    return promisify(this.tx(store, 'readonly').getAll() as IDBRequest<T[]>);
-  }
-
-  async get<T extends Identified>(store: StoreName, id: string): Promise<T | undefined> {
-    return promisify(this.tx(store, 'readonly').get(id) as IDBRequest<T | undefined>);
-  }
-
-  put<T extends Identified>(store: StoreName, value: T): Promise<void> {
-    return this.write(store, (transaction) => {
-      transaction.objectStore(store).put(value);
-    });
-  }
-
-  async putMany<T extends Identified>(store: StoreName, values: readonly T[]): Promise<void> {
-    if (values.length === 0) return;
-    await this.write(store, (transaction) => {
-      const target = transaction.objectStore(store);
-      for (const value of values) target.put(value);
-    });
-  }
-
-  remove(store: StoreName, id: string): Promise<void> {
-    return this.write(store, (transaction) => {
-      transaction.objectStore(store).delete(id);
-    });
-  }
-
-  clear(store: StoreName): Promise<void> {
-    return this.write(store, (transaction) => {
-      transaction.objectStore(store).clear();
-    });
-  }
-
-  async clearAll(): Promise<void> {
-    for (const store of STORE_NAMES) await this.clear(store);
-  }
-
-  async writeBatch(operations: readonly BatchOperation[]): Promise<void> {
-    const stores = [...new Set(operations.map((operation) => operation.store))];
-    if (stores.length === 0) return;
-    await this.write(stores, (transaction) => {
-      for (const operation of operations) {
-        const target = transaction.objectStore(operation.store);
-        if (operation.clear) target.clear();
-        for (const id of operation.remove ?? []) target.delete(id);
-        for (const value of operation.put ?? []) target.put(value);
-      }
-    });
+    return result;
   }
 }
 
 /** Shared implementation for the two synchronous fallbacks. */
-abstract class MapBackend implements StorageBackend {
-  abstract readonly kind: BackendKind;
+abstract class MapBackend extends StorageBackend {
+  private queue: Promise<unknown> = Promise.resolve();
 
-  protected abstract read(store: StoreName): Identified[];
-  protected abstract write(store: StoreName, values: Identified[]): void;
+  protected abstract load(store: StoreName): Identified[];
+  protected abstract store(store: StoreName, values: Identified[]): void;
+
+  /** `task` を、ほかの読み書きが終わってから 1 つずつ行う (この基本形はタブの中だけ)。 */
+  protected serialise<T>(task: () => Promise<T>, _options: TransactOptions): Promise<T> {
+    const run = this.queue.then(task, task);
+    this.queue = run.catch(() => undefined);
+    return run;
+  }
 
   /** ストアの今の状態を控え、それを書き戻す関数を返す (まとめ書きの失敗時に使う)。 */
   protected saved(store: StoreName): () => void {
-    const values = this.read(store);
-    return () => this.write(store, values);
+    const values = this.load(store);
+    return () => this.store(store, values);
   }
 
-  async getAll<T extends Identified>(store: StoreName): Promise<T[]> {
-    return this.read(store) as T[];
+  read<T>(_stores: readonly StoreName[], run: (tx: StorageTransaction) => Promise<T>): Promise<T> {
+    return this.serialise(() => run(this.view(new Map())), {});
   }
 
-  async get<T extends Identified>(store: StoreName, id: string): Promise<T | undefined> {
-    return this.read(store).find((entry) => entry.id === id) as T | undefined;
-  }
-
-  async put<T extends Identified>(store: StoreName, value: T): Promise<void> {
-    await this.putMany(store, [value]);
-  }
-
-  async putMany<T extends Identified>(store: StoreName, values: readonly T[]): Promise<void> {
-    const current = this.read(store);
-    for (const value of values) {
-      const index = current.findIndex((entry) => entry.id === value.id);
-      if (index >= 0) current[index] = value;
-      else current.push(value);
-    }
-    this.write(store, current);
-  }
-
-  async remove(store: StoreName, id: string): Promise<void> {
-    this.write(
-      store,
-      this.read(store).filter((entry) => entry.id !== id),
-    );
-  }
-
-  async clear(store: StoreName): Promise<void> {
-    this.write(store, []);
-  }
-
-  async clearAll(): Promise<void> {
-    for (const store of STORE_NAMES) await this.clear(store);
-  }
-
-  async writeBatch(operations: readonly BatchOperation[]): Promise<void> {
-    // Synchronous stores: compute every new store state first, then write them all, so a
-    // failure while computing leaves nothing half-applied.
-    const next = new Map<StoreName, Identified[]>();
-    for (const operation of operations) {
-      const current = operation.clear ? [] : (next.get(operation.store) ?? this.read(operation.store));
-      const removed = new Set(operation.remove ?? []);
-      const kept = current.filter((entry) => !removed.has(entry.id));
-      for (const value of operation.put ?? []) {
+  /** 読み書きを `next` (このトランザクションで変えたストアの新しい中身) の上で行う。 */
+  private view(next: Map<StoreName, Identified[]>): StorageTransaction {
+    const rows = (store: StoreName): Identified[] => next.get(store) ?? this.load(store);
+    return {
+      getAll: async <T extends Identified>(store: StoreName) => [...rows(store)] as T[],
+      get: async <T extends Identified>(store: StoreName, id: string) => rows(store).find((entry) => entry.id === id) as T | undefined,
+      put: (store, value) => {
+        const kept = [...rows(store)];
         const index = kept.findIndex((entry) => entry.id === value.id);
         if (index >= 0) kept[index] = value;
         else kept.push(value);
-      }
-      next.set(operation.store, kept);
-    }
+        next.set(store, kept);
+      },
+      remove: (store, id) => void next.set(store, rows(store).filter((entry) => entry.id !== id)),
+      clear: (store) => void next.set(store, []),
+    };
+  }
+
+  transact<T>(_stores: readonly StoreName[], run: (tx: StorageTransaction) => Promise<T>, options: TransactOptions = {}): Promise<T> {
+    return this.serialise(async () => {
+      // Compute every new store state first, then write them all, so a failure while
+      // computing leaves nothing half-applied.
+      const next = new Map<StoreName, Identified[]>();
+      const result = await run(this.view(next));
+      this.commit(next);
+      return result;
+    }, options);
+  }
+
+  /**
+   * shortcut: 途中の `setItem` の失敗は元に戻すが、書き込みの最中にブラウザごと止まると一部のストアだけが
+   * 新しくなりうる (localStorage には複数キーの確定がない)。台帳を localStorage で守る必要が出たら控えを先に書く。
+   */
+  private commit(next: ReadonlyMap<StoreName, Identified[]>): void {
     // 縮むストアから書く。localStorage は容量を全キーで共有するので、先に空きを作れば、結果が
     // 容量に収まるまとめ書きは途中で容量を超えない (例: 置き換えで n01Cache を消してから teams を増やす)。
     const size = (values: readonly Identified[]): number => JSON.stringify(values).length;
     const writes = [...next]
-      .map(([store, values]) => ({ store, values, growth: size(values) - size(this.read(store)) }))
+      .map(([store, values]) => ({ store, values, growth: size(values) - size(this.load(store)) }))
       .sort((a, b) => a.growth - b.growth);
     // 書き込みが失敗したら (localStorage の容量超過)、書いたストアだけを元に戻す。まだ書いていない
     // ストアには触らない (その間に別のタブが保存した内容を、古い値で消さない)。
@@ -251,7 +322,7 @@ abstract class MapBackend implements StorageBackend {
     try {
       for (const { store, values } of writes) {
         const restore = this.saved(store);
-        this.write(store, values);
+        this.store(store, values);
         written.push(restore);
       }
     } catch (error) {
@@ -278,7 +349,26 @@ abstract class MapBackend implements StorageBackend {
 class LocalStorageBackend extends MapBackend {
   readonly kind = 'localstorage' as const;
 
-  protected read(store: StoreName): Identified[] {
+  /**
+   * localStorage は `getItem` と `setItem` の間に別のタブが書けるので、読み書きはすべて Web Locks で
+   * 全タブを通して 1 つずつ行う。Web Locks のない環境では、通常の編集だけを受け付け、
+   * 同時更新で壊れる操作 (`exclusive`) は断る。
+   */
+  protected override serialise<T>(task: () => Promise<T>, options: TransactOptions): Promise<T> {
+    const locks = typeof navigator === 'undefined' ? undefined : navigator.locks;
+    if (locks) return locks.request(DB_NAME, task) as Promise<T>;
+    if (options.exclusive) {
+      return Promise.reject(
+        new StorageRefusal(
+          'unsupported',
+          'このブラウザでは、ほかのタブとの同時更新を防げないため、この操作はできません (データは変更していません)。ブラウザを更新するか、別のブラウザをお使いください。',
+        ),
+      );
+    }
+    return super.serialise(task, options);
+  }
+
+  protected load(store: StoreName): Identified[] {
     try {
       const raw = localStorage.getItem(`${DB_NAME}:${store}`);
       const parsed = raw ? JSON.parse(raw) : [];
@@ -288,7 +378,7 @@ class LocalStorageBackend extends MapBackend {
     }
   }
 
-  protected write(store: StoreName, values: Identified[]): void {
+  protected store(store: StoreName, values: Identified[]): void {
     // 容量超過や途中で保存が無効になったときは例外を投げる。保存できたように見せず、
     // ストアが保存の失敗を通知する。
     localStorage.setItem(`${DB_NAME}:${store}`, JSON.stringify(values));
@@ -306,11 +396,11 @@ class MemoryBackend extends MapBackend {
   readonly kind = 'memory' as const;
   private readonly data = new Map<StoreName, Identified[]>();
 
-  protected read(store: StoreName): Identified[] {
+  protected load(store: StoreName): Identified[] {
     return [...(this.data.get(store) ?? [])];
   }
 
-  protected write(store: StoreName, values: Identified[]): void {
+  protected store(store: StoreName, values: Identified[]): void {
     this.data.set(store, values);
   }
 }
@@ -326,16 +416,47 @@ async function probeLocalStorage(): Promise<boolean> {
   }
 }
 
+/** この端末で IndexedDB を使えたことの印 (データではない)。 */
+export const BACKEND_MARK_KEY = `${DB_NAME}:backend`;
+
+function markedIndexedDb(): boolean {
+  try {
+    return localStorage.getItem(BACKEND_MARK_KEY) === 'indexeddb';
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * 開けなかったデータベースに、すでにデータがありうるか。あるのに別の保存先へ切り替えると、データが
+ * 消えたように見え、空の保存先で作業を続けることになる。
+ */
+function mayHoldData(error: unknown): boolean {
+  const name = (error as { name?: unknown } | null)?.name;
+  // VersionError: この版より新しいデータベース。AbortError: 版の更新の途中で中断。
+  return name === 'VersionError' || name === 'AbortError' || markedIndexedDb();
+}
+
 let cached: Promise<StorageBackend> | null = null;
 
-/** Opens (once per page load) the best backend this environment supports. */
+/**
+ * Opens (once per page load) the best backend this environment supports. 既存のデータベースを開けないときは
+ * 例外を投げる (空の別の保存先には切り替えない)。次の呼び出しで開き直す。
+ */
 export function openBackend(): Promise<StorageBackend> {
   if (!cached) {
-    cached = (async () => {
+    const opening = (async () => {
       if (typeof indexedDB !== 'undefined') {
         try {
-          return await IndexedDbBackend.open();
-        } catch {
+          const backend = await IndexedDbBackend.open();
+          try {
+            localStorage.setItem(BACKEND_MARK_KEY, 'indexeddb');
+          } catch {
+            // 印がなくても動く。
+          }
+          return backend;
+        } catch (error) {
+          if (mayHoldData(error)) throw error;
           // Fall through to the next backend.
         }
       }
@@ -344,6 +465,10 @@ export function openBackend(): Promise<StorageBackend> {
       }
       return new MemoryBackend();
     })();
+    cached = opening;
+    opening.catch(() => {
+      if (cached === opening) cached = null;
+    });
   }
   return cached;
 }

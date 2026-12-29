@@ -264,8 +264,10 @@ function AnalyticsBody({
                     savedAt: now,
                   };
                   // 同じリーグ・同じチームの条件だけを置き換える (別のチームの保存は残す)。
-                  const others = (store.settings.analyticsCompare ?? []).filter((held) => !(held.leagueId === binding.leagueId && (held.teamId ?? '') === binding.lastTeamId));
-                  store.updateSettings({ analyticsCompare: [entry, ...others].slice(0, MAX_SAVED_COMPARES) });
+                  void store.updateSettings(({ analyticsCompare = [] }) => {
+                    const others = analyticsCompare.filter((held) => !(held.leagueId === binding.leagueId && (held.teamId ?? '') === binding.lastTeamId));
+                    return { analyticsCompare: [entry, ...others].slice(0, MAX_SAVED_COMPARES) };
+                  });
                   setSavedAt(now);
                 }}
               >
@@ -354,7 +356,7 @@ export default function AnalyticsPage({
   const [acceptedCandidate, setAcceptedCandidate] = useState<number | null>(null);
   const useCandidate = !!picked.candidate && acceptedCandidate === picked.candidate.savedAt;
   const saved = picked.saved ?? (useCandidate ? picked.candidate : null);
-  const setTarget = (next: AnalyticsTarget | undefined): void => store.updateSettings({ analytics: next });
+  const setTarget = (next: AnalyticsTarget | undefined): void => void store.updateSettings({ analytics: next });
 
   const bar = (
     <TargetBar

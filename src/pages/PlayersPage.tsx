@@ -125,14 +125,14 @@ export function PlayersPage(): React.JSX.Element {
         <PlayerEditor
           player={editing}
           onClose={() => setEditing(null)}
-          onSave={(player) => {
+          onSave={async (player) => {
             if (!player.name.trim()) {
               toast.show('名前を入力してください', 'error');
               return;
             }
-            store.savePlayer(player);
+            const isNew = !store.teamPlayers.some((candidate) => candidate.id === editing.id);
             setEditing(null);
-            toast.show(`${player.name} を保存しました`, 'ok');
+            if (await store.savePlayer(player, isNew ? null : editing)) toast.show(`${player.name} を保存しました`, 'ok');
           }}
           onDelete={() => {
             setConfirmDelete(editing);
@@ -149,10 +149,9 @@ export function PlayersPage(): React.JSX.Element {
           confirmLabel="削除する"
           destructive
           onCancel={() => setConfirmDelete(null)}
-          onConfirm={() => {
-            store.deletePlayer(confirmDelete.id);
-            toast.show(`${confirmDelete.name} を削除しました`, 'ok');
+          onConfirm={async () => {
             setConfirmDelete(null);
+            if (await store.deletePlayer(confirmDelete.id)) toast.show(`${confirmDelete.name} を削除しました`, 'ok');
           }}
         />
       ) : null}

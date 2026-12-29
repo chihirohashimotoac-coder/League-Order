@@ -14,3 +14,22 @@ export function mergeDefined<T extends object>(base: T, overrides: Partial<T> | 
   }
   return result;
 }
+
+/** 保存する値として同じか (キーの順と、値が `undefined` のキーは無視する)。 */
+export function sameValue(a: unknown, b: unknown): boolean {
+  if (Object.is(a, b)) return true;
+  if (typeof a !== 'object' || typeof b !== 'object' || a === null || b === null) return false;
+  if (Array.isArray(a) !== Array.isArray(b)) return false;
+  const [left, right] = [a as Record<string, unknown>, b as Record<string, unknown>];
+  return [...new Set([...Object.keys(left), ...Object.keys(right)])].every((key) => sameValue(left[key], right[key]));
+}
+
+/** `base` から `next` への変更だけを `current` に当てる (変えていない項目は `current` のまま)。 */
+export function rebase<T extends object>(base: T, next: T, current: T): T {
+  const result = { ...current } as Record<string, unknown>;
+  const [from, to] = [base as Record<string, unknown>, next as Record<string, unknown>];
+  for (const key of new Set([...Object.keys(from), ...Object.keys(to)])) {
+    if (!sameValue(from[key], to[key])) result[key] = to[key];
+  }
+  return result as T;
+}

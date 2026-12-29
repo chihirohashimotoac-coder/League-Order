@@ -72,9 +72,11 @@ export function useN01Sync(): N01SyncActions {
       options?: { deferAmbiguous?: boolean },
     ): N01SyncPlan => {
       const existingFormatId = team.n01?.managedFormatId ?? null;
-      return planN01Sync({
+      const known = store.teams.find((entry) => entry.id === team.id);
+      const localPlayers = store.players.filter((player) => player.teamId === team.id);
+      const planned = planN01Sync({
         team,
-        localPlayers: store.players.filter((player) => player.teamId === team.id),
+        localPlayers,
         existingFormat: store.formats.find((format) => format.id === existingFormatId) ?? null,
         data,
         now: env.now(),
@@ -82,8 +84,10 @@ export function useN01Sync(): N01SyncActions {
         explicit,
         deferAmbiguous: options?.deferAmbiguous,
       });
+      // 計画の元にした値を持たせる: 保存するときは、同期が変えた項目だけを最新のレコードに当てる。
+      return { ...planned, base: known ? { team, players: localPlayers, syncedAt: known.n01?.lastSuccessfulSyncAt ?? null } : null };
     },
-    [env, store.players, store.formats],
+    [env, store.teams, store.players, store.formats],
   );
 
   const { applyN01Sync, n01CacheFor } = store;
@@ -125,7 +129,7 @@ export function useN01Sync(): N01SyncActions {
         const intelId = intelligenceSnapshotId(result.team.id);
         const removeCache = cache.some((record) => record.id === intelId) ? [] : [intelId];
         return applyN01Sync(
-          { team: result.team, players: result.players, format: result.format, cache, removeCache },
+          { team: result.team, players: result.players, format: result.format, cache, removeCache, base: result.base ?? null },
           { activate: options?.activate },
         );
       },
