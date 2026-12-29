@@ -140,7 +140,7 @@ describe('保存の時刻は試合一覧を取得した時刻', () => {
 
   it('a season that could not be read shows the saved result without repeating the error the screen already shows', async () => {
     const games = [play(['a'], ['b'], 2, 0)];
-    await saveSnapshot({ leagueId: 'lg', tournamentId: TDID, savedAt: 1, teams: [], players: [], result: computeMoneyball(games, []) }, games);
+    await saveSnapshot({ leagueId: 'lg', tournamentId: TDID, savedAt: 1, teams: [], players: [], result: computeMoneyball(games, []), replaysDropped: true }, games);
     const hook = renderHook((p: Props) => useMoneyball(p), { initialProps: { enabled: true, leagueId: 'lg', tournamentId: TDID, data: null, failure: '接続できません', api: new MatchesApi() } });
     await waitFor(() => expect(hook.result.current.isStale).toBe(true));
     // 一覧は上の再試行欄があるので省き、選手カード (その欄が隠れる) には残す。

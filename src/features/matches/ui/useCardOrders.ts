@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
+import { describeMatchError } from '../api';
 import type { MatchesApi } from '../api';
 import type { CardOrder } from '../parse';
-import { describeN01Error } from '../../../integrations/n01/client';
 
 /**
  * The orders of one league card (`team/order/list` by `tmid`), shared by every 観戦 view of a card
@@ -83,7 +83,7 @@ export function useCardOrders(api: MatchesApi, tournamentId: string, tmid: strin
         .catch((error: unknown) => {
           if (!alive || controller !== mine) return;
           failures += 1;
-          setState((held) => (held.tmid === tmid ? { ...held, loading: false, error: describeN01Error(error), failedAt: Date.now() } : held));
+          setState((held) => (held.tmid === tmid ? { ...held, loading: false, error: describeMatchError(error), failedAt: Date.now() } : held));
         })
         .finally(() => {
           if (controller === mine) controller = null;

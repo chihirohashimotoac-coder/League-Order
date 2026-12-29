@@ -5,9 +5,13 @@ import { cleanup, fireEvent, render, screen, within } from '@testing-library/rea
 import { AppStoreProvider } from '../../../state/appStore';
 import { resetBackendCache } from '../../../storage/db';
 import { sharedGovernor } from '../../matches/governor';
-import { c001Rows, fixtures, list, tournamentDoc, TDID } from '../../matches/testFixtures';
+import { c001Rows, fixtures, gameRow, list, side, tournamentDoc, TDID } from '../../matches/testFixtures';
 import WatchPage from '../../matches/ui/WatchPage';
-import { loadSnapshot, saveCumulative } from '../cache';
+import { parseGameRows, parseSeasonDocument } from '../../matches/parse';
+import { toMatchInputs } from '../adapter';
+import { loadSnapshot, saveCumulative, saveSnapshot } from '../cache';
+import { seasonBases } from '../divisionBase';
+import { computeMoneyball } from '../eloEngine';
 import { CUMULATIVE_RESULT_VERSION } from '../cumulative';
 
 const ATDO = 'lg_l3hI_3397';
@@ -414,5 +418,97 @@ describe('Elo+ (スタッツの切替)', () => {
     await vi.waitFor(() => expect(screen.getByTestId('moneyball-stale').textContent).toContain('最新とは限りません'));
     // どのシーズンの保存かを示す。
     expect(screen.getByTestId('moneyball-stale').textContent).toContain('Test League 1st');
+  });
+
+  it.each([
+    ['試合一覧の 429 が先', ['match/list', 'tournament/get']],
+    ['シーズン本体が先', ['tournament/get', 'match/list']],
+  ])('応答の順番に関係なく、保存した結果を表示し続け、画面を作り直さない (%s)', async (_name, order) => {
+    stubN01(ATDO);
+    open(ATDO);
+    await openElo();
+    await vi.waitFor(async () => expect(await loadSnapshot(ATDO, TDID)).not.toBeNull());
+    cleanup();
+
+    stubN01(ATDO, (path) => (path === 'match/list' ? 429 : null));
+    const answer = globalThis.fetch as unknown as (input: string) => Promise<Response>;
+    const gates = new Map(['league/tournament/list', ...order].map((path) => {
+      let release = (): void => undefined;
+      const wait = new Promise<void>((resolve) => (release = resolve));
+      return [path, { wait, release }] as const;
+    }));
+    vi.stubGlobal('fetch', async (input: string) => {
+      await gates.get(new URL(input).pathname.replace('/api/v1/', ''))?.wait;
+      return answer(input);
+    });
+    open(ATDO);
+    // シーズン一覧が届く前に、保存があることだけで Elo+ を開ける。
+    await openElo();
+    const section = await screen.findByTestId('moneyball-stats');
+    gates.get('league/tournament/list')!.release();
+    fireEvent.click(await screen.findByRole('checkbox'));
+    for (const path of order) {
+      expect(await screen.findAllByTestId('moneyball-row')).toHaveLength(8);
+      gates.get(path)!.release();
+      await new Promise((resolve) => setTimeout(resolve, 20));
+    }
+    await vi.waitFor(() => expect(screen.getByTestId('moneyball-stale').textContent).toContain('最新とは限りません'));
+    expect(screen.getAllByTestId('moneyball-row')).toHaveLength(8);
+    expect(screen.getByTestId('moneyball-stats')).toBe(section);
+  });
+});
+
+/** sg01 の再試合: 最初は A1 が勝ち、やり直しで B1 が勝った。n01 には両方の行が残る。 */
+const replayed = (): unknown[] => [
+  ...c001Rows(),
+  gameRow('c001', 'AAAA', 'BBBB', 'sg01', [side('AAAA', [['a1', 'A1']], 0, 700, 45), side('BBBB', [['b1', 'B1']], 2, 1002, 42)], { start: 1_800_000_900, mid: 'c001_sg01_again' }),
+];
+
+describe('再試合のあるシーズン', () => {
+  it('単年の Elo+ も、枠ごとに最新の行だけを数える (カード・通算と同じ)', async () => {
+    stubN01(ATDO, () => null, {}, replayed);
+    open(ATDO, TDID);
+    await openElo();
+    await vi.waitFor(() => expect(screen.getByTestId('moneyball-stats').textContent).toContain('5試合を集計'));
+    await vi.waitFor(async () => expect((await loadSnapshot(ATDO, TDID))?.result.matchCount).toBe(5));
+    const saved = (await loadSnapshot(ATDO, TDID))!.result.players.find((p) => p.playerId === 'a1')!;
+    expect(saved.wins).toBe(2);
+  });
+
+  it('後から再試合が行われたら、置き換えられた試合を「消えた試合」と扱わず、保存も新しくする', async () => {
+    stubN01(ATDO);
+    open(ATDO, TDID);
+    await openElo();
+    await vi.waitFor(async () => expect((await loadSnapshot(ATDO, TDID))?.result.matchCount).toBe(5));
+    const before = (await loadSnapshot(ATDO, TDID))!;
+    cleanup();
+
+    stubN01(ATDO, () => null, {}, replayed);
+    open(ATDO, TDID);
+    await openElo();
+    await vi.waitFor(async () => expect((await loadSnapshot(ATDO, TDID))!.savedAt).toBeGreaterThan(before.savedAt));
+    expect((await loadSnapshot(ATDO, TDID))!.result.matchCount).toBe(5);
+  });
+
+  it('再試合を区別できない旧版の保存は、そのことを示し、オンラインで読めたら置き換える', async () => {
+    const season = parseSeasonDocument(tournamentDoc({}, { lgid: ATDO }), TDID);
+    const rows = parseGameRows(list(replayed())).games;
+    // 旧版は、同じ枠の古い行も数えて保存していた。
+    const matches = toMatchInputs(season, rows);
+    const old = { leagueId: ATDO, tournamentId: TDID, savedAt: 1, title: 'Test League 1st', teams: [], divisions: ['A Division'], players: [], result: computeMoneyball(matches, [], seasonBases(ATDO, ['A Division'])) };
+    expect(old.result.matchCount).toBe(6);
+    await saveSnapshot(old, matches);
+
+    stubN01(ATDO, () => 0);
+    open(ATDO, TDID);
+    await openElo();
+    await vi.waitFor(() => expect(screen.getByTestId('moneyball-stats').textContent).toContain('再試合を重ねて数えている可能性'));
+    cleanup();
+
+    stubN01(ATDO, () => null, {}, replayed);
+    open(ATDO, TDID);
+    await openElo();
+    await vi.waitFor(async () => expect((await loadSnapshot(ATDO, TDID))!.result.matchCount).toBe(5));
+    expect(screen.getByTestId('moneyball-stats').textContent).not.toContain('再試合を重ねて');
   });
 });

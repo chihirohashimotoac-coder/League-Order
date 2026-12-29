@@ -1,7 +1,7 @@
 import { useContext, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { onTabListKeyDown } from '../../../components/ui';
 import { Icon } from '../../../components/icons';
-import { describeN01Error } from '../../../integrations/n01/client';
+import { describeMatchError } from '../api';
 import type { MatchesApi } from '../api';
 import type { MatchesApiFactory } from '../environment';
 import type { BrowseCategory, BrowsePage, LeagueItem, LightLeaguePage, OnlineCard, TournamentItem } from '../browse';
@@ -144,7 +144,7 @@ function useBrowseList<T>(category: BrowseCategory, load: PageLoader<T>, id: (it
       },
       (reason: unknown) => {
         if (ticket !== sequence.current) return;
-        const message = describeN01Error(reason);
+        const message = describeMatchError(reason);
         setState((held) => (append ? { ...held, loadingMore: false, error: message } : { ...initial<T>(query), status: 'error', error: message }));
       },
     );
@@ -524,7 +524,7 @@ function OnlineList({ api, current, onGame }: { api: MatchesApi; current: string
         if (ticket === relaySequence.current) setRelay({ status: 'ready', ...page });
       },
       (reason: unknown) => {
-        if (ticket === relaySequence.current) setRelay({ status: 'error', error: describeN01Error(reason) });
+        if (ticket === relaySequence.current) setRelay({ status: 'error', error: describeMatchError(reason) });
       },
     );
   };

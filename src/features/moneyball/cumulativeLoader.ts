@@ -1,14 +1,16 @@
 import { rosterCoverage } from '../../domain/n01/identity';
 import type { N01RosterPlayer } from '../../integrations/n01/types';
 import type { PlayerStatsRow } from '../analytics/types';
+import { MatchBudgetError } from '../matches/api';
 import type { MatchesApi } from '../matches/api';
+import { latestRows } from '../matches/cards';
 import { N01_STATUS } from '../../integrations/n01/types';
 import type { N01TournamentSummary } from '../../integrations/n01/types';
 import { cardKey, toBaseStats, toMatchInputs } from './adapter';
 import { badLegs, validateMatch } from './normalize';
 import { SEASON_RECORD_VERSION, seasonKey } from './cache';
 import type { SeasonRecord } from './cache';
-import { checkCards, hasTeamGame, latestRows } from './completeness';
+import { checkCards, hasTeamGame } from './completeness';
 import { isIdentified } from './cumulative';
 import type { SeasonMember } from './cumulative';
 import type { SeasonGames } from './completeness';
@@ -17,6 +19,12 @@ import type { SeasonGames } from './completeness';
 export const PAST_SEASON_WAIT_MS = 300;
 /** 通算に入れるシーズンを探すときに調べる、過去シーズンの最大数 (年間王者決定戦など、通算に入れないものがあるため)。 */
 export const PAST_SEASON_SCAN = 12;
+
+/** 読めなければ `null`。通信回数の上限は欠けとして進めず、そこで止める (再試行で続きから読める)。 */
+export const orNull = (error: unknown): null => {
+  if (error instanceof MatchBudgetError) throw error;
+  return null;
+};
 
 export type LoaderApi = Pick<MatchesApi, 'season' | 'seasonGames' | 'playerStats' | 'roster'>;
 export interface LoaderStore {
@@ -138,10 +146,11 @@ export async function loadPastSeasons(o: {
     // リーグ戦でないと確かめるため、ディビジョンがなくてもゲームの有無を読む (確かめたら二度と読まない)。
     const list = await o.api.seasonGames(candidate.tournamentId, { signal: o.signal });
     if (o.signal.aborted) return null;
+    if (list.budget) throw list.budget;
     if (season.divisions.length > 0) {
-      rows = await o.api.playerStats(candidate.tournamentId).catch(() => null);
+      rows = await o.api.playerStats(candidate.tournamentId).catch(orNull);
       if (o.signal.aborted) return null;
-      roster = await o.api.roster(candidate.tournamentId).catch(() => null);
+      roster = await o.api.roster(candidate.tournamentId).catch(orNull);
     }
     if (o.signal.aborted) return null;
     const loaded = buildRecord(o.leagueId, { season, games: list.games, unreadableGames: list.unreadable, unsureGames: list.unsure, listComplete: !list.truncated }, rows, roster, o.now());

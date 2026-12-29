@@ -1,4 +1,4 @@
-import { N01Error, N01_ERROR_MESSAGES, teamMatchFilter } from '../../integrations/n01/client';
+import { N01Error, N01_ERROR_MESSAGES, describeN01Error, teamMatchFilter } from '../../integrations/n01/client';
 import { N01_API_BASE_URL, isAllowedN01Url } from '../../integrations/n01/endpoints';
 import { parseLeagueTournaments } from '../../integrations/n01/validation';
 import type { N01LeagueTournaments } from '../../integrations/n01/types';
@@ -29,7 +29,8 @@ import { LEAGUE_LIST_PARAMS, LIGHT_LEAGUE_LIST_PARAMS, ONLINE_LIST_PARAMS, TOURN
  *
  * Two different limits, never mixed up:
  * - **budget** (`maxRequests`): a cumulative cap on the one-off reads of a visit (season
- *   documents, finished games' throws …). It stops a runaway loop and does not recover.
+ *   documents, finished games' throws …). It stops a runaway loop; only the viewer's own action
+ *   (another target, a retry) starts a new count (`renewBudget`).
  * - **polling rate** (`pollPerMinute`): the reads a screen repeats while it stays open (today's
  *   board, the live list, `since` reads, orders). They are not counted in the budget — a
  *   spectator may keep the screen open all evening — but each instance may send at most
@@ -74,6 +75,11 @@ export class MatchBudgetError extends Error {
     super(`通信回数の上限 (${limit} 回) に達したため、取得を止めました。`);
     this.name = 'MatchBudgetError';
   }
+}
+
+/** 読めなかった理由。通信回数の上限は接続エラーと言わない (再試行・更新で取り直せる)。 */
+export function describeMatchError(error: unknown): string {
+  return error instanceof MatchBudgetError ? error.message : describeN01Error(error);
 }
 
 export interface MatchesApiOptions {
@@ -166,6 +172,14 @@ export class MatchesApi {
     this.governor = options.governor ?? sharedGovernor;
     this.now = options.now ?? (() => Date.now());
     this.pollGovernor = options.pollGovernor ?? new RequestGovernor(options.pollPerMinute ?? MATCHES_POLL_PER_MINUTE, this.now);
+  }
+
+  /**
+   * 通信回数を数え直す: 利用者が対象を替えた・再試行を押したとき。読めた応答は使い回し、1 分あたりの制限と
+   * HTTP 429 の停止 (`RequestGovernor`) はそのまま。
+   */
+  renewBudget(): void {
+    this.requestCount = 0;
   }
 
   private key(operation: AnalyticsOperation, params: Record<string, string>): string {
@@ -279,7 +293,7 @@ export class MatchesApi {
    * 1 回で読み直してそろえる。確かめられなければ `unsure`。`signal` は次のページから先を止める
    * (送信済みの 1 件は、使い回す応答なので中断しない)。
    */
-  async seasonGames(tournamentId: string, options: { live?: boolean; signal?: AbortSignal } = {}): Promise<GameList & { failedAfter?: string }> {
+  async seasonGames(tournamentId: string, options: { live?: boolean; signal?: AbortSignal } = {}): Promise<GameList & { failedAfter?: string; budget?: MatchBudgetError }> {
     const params = (skip: number, count: number, at?: number): Record<string, string> => {
       const out: Record<string, string> = { tdid: tournamentId, tmid__regex: '_lg_', sort: 'startTime', order: 'asc', count: String(count), fields: GAME_FIELDS };
       if (options.live) out.live = '1';
@@ -311,7 +325,7 @@ export class MatchesApi {
     let previous: GameRow[] = [];
     const seen = new Set<string>();
     let readAt: number | undefined;
-    const stopped = (error: unknown): GameList & { failedAfter: string } => ({ games, unreadable, truncated: true, unsure, readAt, failedAfter: error instanceof Error ? error.message : String(error) });
+    const stopped = (error: unknown): GameList & { failedAfter: string; budget?: MatchBudgetError } => ({ games, unreadable, truncated: true, unsure, readAt, failedAfter: error instanceof Error ? error.message : String(error), ...(error instanceof MatchBudgetError ? { budget: error } : {}) });
     for (let page = 0; page < SEASON_ROWS_MAX_PAGES; page += 1) {
       let result: RowsPage;
       try {

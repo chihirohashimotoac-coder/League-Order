@@ -29,6 +29,8 @@ export interface MoneyballSnapshot {
   partial?: boolean;
   /** 公式結果と行が一致するカード: ここから消えたゲームは、n01 で削除されたもの。 */
   settled?: string[];
+  /** 同じ枠の行を最新だけに絞ってから計算した。旧版の保存にはなく、再試合を重ねて数えている可能性がある (枠を保存していないので区別できない)。 */
+  replaysDropped?: boolean;
   /** 保存表示でどのシーズンかを示す。 */
   title?: string;
   /** 名前を出すためのチーム (`tpid`, 名前)。 */
@@ -100,11 +102,11 @@ const keysOf = (id: string): IDBKeyRange => IDBKeyRange.bound(`${id}|`, `${id}|\
 /**
  * そのシーズンの試合と結果を置き換える (n01 で削除された試合を残さない)。全試合そろったときだけ呼ぶ。
  * 次の場合は置き換えない: 保存のほうが新しく取得した / 保存で数えたゲームが、欠けのある (`partial`)
- * 一覧に使えない形で残る / `settled` でないカードから消える。
+ * 一覧に使えない形で残る / `settled` でないカードから消える。`replaced`: 再試合に置き換えられた行 (消えたとは数えない)。
  * shortcut: 公式結果と行が合わないカード (未入力・不戦・手入力) のゲームを n01 が削除すると、
  * 合うまで保存は更新されない (削除と欠けを区別できない)。
  */
-export async function saveSnapshot(snapshot: Omit<MoneyballSnapshot, 'key'>, matches: readonly MoneyballMatchInput[]): Promise<boolean> {
+export async function saveSnapshot(snapshot: Omit<MoneyballSnapshot, 'key'>, matches: readonly MoneyballMatchInput[], replaced: ReadonlySet<string> = new Set()): Promise<boolean> {
   const saved = await writeDb(
     (db) =>
       new Promise<boolean>((resolve, reject) => {
@@ -130,7 +132,7 @@ export async function saveSnapshot(snapshot: Omit<MoneyballSnapshot, 'key'>, mat
             const listed = new Set(matches.map((match) => match.matchId));
             const counted = new Set(matches.filter((match) => !validateMatch(match)).map((match) => match.matchId));
             const settled = new Set<string | null>(snapshot.settled);
-            const lost = (match: MoneyballMatchInput): boolean => !validateMatch(match) && !counted.has(match.matchId) && (listed.has(match.matchId) ? !!snapshot.partial : !settled.has(match.card));
+            const lost = (match: MoneyballMatchInput): boolean => !validateMatch(match) && !counted.has(match.matchId) && !replaced.has(match.matchId) && (listed.has(match.matchId) ? !!snapshot.partial : !settled.has(match.card));
             if (!(before.result as MoneyballMatchInput[]).some(lost)) write();
           };
         };

@@ -2,9 +2,9 @@ import { useEffect, useMemo, useState } from 'react';
 import { Card } from '../../../components/ui';
 import { Icon } from '../../../components/icons';
 import { useAppStore } from '../../../state/appStore';
-import { describeN01Error } from '../../../integrations/n01/client';
 import { normalizeName } from '../../../domain/n01/names';
 import type { PlayerRef } from '../../../domain/types';
+import { describeMatchError } from '../api';
 import type { GameList, MatchesApi } from '../api';
 import { pooledRate } from '../insights';
 import { playerGames } from '../playerCard';
@@ -164,7 +164,7 @@ export function PlayerPage({
     api
       .teamGamesNewest(tdid, team)
       .then((list) => alive && setNewestRead({ tdid, team, result: list, error: null }))
-      .catch((error) => alive && setNewestRead({ tdid, team, result: 'failed', error: describeN01Error(error) }));
+      .catch((error) => alive && setNewestRead({ tdid, team, result: 'failed', error: describeMatchError(error) }));
     return () => {
       alive = false;
     };

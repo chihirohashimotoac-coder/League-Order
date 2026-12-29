@@ -1,7 +1,7 @@
 import { useContext, useEffect, useMemo, useRef, useState } from 'react';
 import { Sheet, onRadioGroupKeyDown, rovingTabIndex } from '../../../components/ui';
-import { describeN01Error } from '../../../integrations/n01/client';
 import { isBeforeStart, seasonStatusLabel } from '../../../integrations/n01/seasonResolver';
+import { describeMatchError } from '../api';
 import type { MatchesApi } from '../api';
 import type { CompetitionDoc, CompetitionMatch, StandingGroup } from '../competition';
 import { TTYPE_LABELS, bracketLinks, groupMatches, matchesOfPlayer, stageLabel } from '../competition';
@@ -212,7 +212,7 @@ export function TournamentHub({
           }
           const fresh = again
             ? await api.competitionNow(tdid, controller.signal).catch((reason: unknown) => {
-                docError = describeN01Error(reason);
+                docError = describeMatchError(reason);
                 return null;
               })
             : null;
@@ -234,7 +234,7 @@ export function TournamentHub({
           delay = live ? HUB_LIVE_MS : HUB_IDLE_MS;
         } catch (reason) {
           if (!alive) return;
-          setError(describeN01Error(reason));
+          setError(describeMatchError(reason));
           delay = HUB_ERROR_MS;
         }
       }
@@ -616,7 +616,7 @@ export function NowView({ factory, onCompetition, onGame }: { factory: MatchesAp
           setFetchedAt(Date.now());
           setError(null);
         } catch (reason) {
-          if (alive) setError(describeN01Error(reason));
+          if (alive) setError(describeMatchError(reason));
         }
       }
       if (alive) timer = setTimeout(() => void load(), 15_000 * (0.8 + Math.random() * 0.4));

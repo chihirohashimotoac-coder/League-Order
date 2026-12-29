@@ -2,7 +2,7 @@ import { useEffect, useMemo, useState } from 'react';
 import { MAX_FOLLOWED } from '../watchSettings';
 import type { FollowedPlayer, PlayerRef } from '../../../domain/types';
 import { useAppStore } from '../../../state/appStore';
-import { MatchBudgetError } from '../api';
+import { describeMatchError } from '../api';
 import type { MatchesApi } from '../api';
 import type { Fixture, GameRow, SeasonDocument } from '../parse';
 import type { PlayerStatsRow } from '../../analytics/types';
@@ -10,7 +10,6 @@ import type { MatchCard } from '../cards';
 import { buildCards } from '../cards';
 import type { N01TournamentSummary } from '../../../integrations/n01/types';
 import { isBeforeStart, newestFirst } from '../../../integrations/n01/seasonResolver';
-import { describeN01Error } from '../../../integrations/n01/client';
 import type { OfficialStandingGroup } from '../../analytics/types';
 
 /**
@@ -53,7 +52,7 @@ export function useSeasons(api: MatchesApi | null, leagueId: string | null): Loa
         const sorted = newestFirst(result.tournaments);
         setState({ leagueId, load: { kind: 'ready', value: sorted, fetchedAt: Date.now() } });
       })
-      .catch((error) => live && setState({ leagueId, load: { kind: 'error', message: describeN01Error(error) } }));
+      .catch((error) => live && setState({ leagueId, load: { kind: 'error', message: describeMatchError(error) } }));
     return () => {
       live = false;
     };
@@ -113,7 +112,7 @@ export function useSeasonData(api: MatchesApi | null, tournamentId: string | nul
     // 日程・試合一覧 (古い順)・順位は、遅れても失敗しても本体の表示を止めず、使う箇所でその状態を出す。
     const fetchedAt = Date.now();
     // 通信回数の上限は接続エラーと言わない (再試行・更新で取り直せる)。
-    const caught = <T,>(promise: Promise<T>): Promise<{ ok: T } | { error: string }> => promise.then((ok) => ({ ok }), (error: unknown) => ({ error: error instanceof MatchBudgetError ? error.message : describeN01Error(error) }));
+    const caught = <T,>(promise: Promise<T>): Promise<{ ok: T } | { error: string }> => promise.then((ok) => ({ ok }), (error: unknown) => ({ error: describeMatchError(error) }));
     const details = beforeStart ? null : ([caught(api.fixtures(tournamentId)), caught(api.seasonGames(tournamentId, { signal: controller.signal })), caught(api.standings(tournamentId))] as const);
     api
       .season(tournamentId)
@@ -148,7 +147,7 @@ export function useSeasonData(api: MatchesApi | null, tournamentId: string | nul
           },
         } });
       })
-      .catch((error) => live && setState({ id: tournamentId, load: { kind: 'error', message: describeN01Error(error) } }));
+      .catch((error) => live && setState({ id: tournamentId, load: { kind: 'error', message: describeMatchError(error) } }));
     return () => {
       live = false;
       controller.abort();
@@ -246,7 +245,7 @@ export function useTodayBoard(api: MatchesApi | null, tournamentId: string | nul
       } catch (error) {
         if (!alive) return;
         delay = 20_000;
-        setState((current) => ({ ...current, error: describeN01Error(error) }));
+        setState((current) => ({ ...current, error: describeMatchError(error) }));
       }
       // ±20 % so phones on one Wi-Fi do not poll in step.
       if (alive) timer = setTimeout(() => {
@@ -338,7 +337,7 @@ export function usePlayerStats(api: MatchesApi | null, tournamentId: string | nu
         }));
     load
       .then((result) => alive && setState({ kind: 'ready', fetchedAt: Date.now(), value: result.rows, unit: result.unit }))
-      .catch((error) => alive && setState({ kind: 'error', message: describeN01Error(error) }));
+      .catch((error) => alive && setState({ kind: 'error', message: describeMatchError(error) }));
     return () => {
       alive = false;
     };

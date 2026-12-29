@@ -7,7 +7,7 @@ import { parseGameRows, parseSeasonDocument } from '../../matches/parse';
 import type { LoaderApi, LoaderStore } from '../cumulativeLoader';
 import { CUMULATIVE_RESULT_VERSION, computeCumulative } from '../cumulative';
 import { PAST_SEASON_WAIT_MS, loadPastSeasons } from '../cumulativeLoader';
-import { latestRows } from '../completeness';
+import { latestRows } from '../../matches/cards';
 import { loadCumulative, loadSeasonRecord, saveCumulative, saveSeasonRecord } from '../cache';
 import { c001Rows, list, tournamentDoc, TDID } from '../../matches/testFixtures';
 

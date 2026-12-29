@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { describeN01Error } from '../../../integrations/n01/client';
+import { describeMatchError } from '../api';
 import type { MatchesApi } from '../api';
 import type { ThrowLeg } from '../parse';
 import { mergeLegs } from '../parse';
@@ -120,7 +120,7 @@ export function useGameLegs(api: MatchesApi, mid: string, options: { finished: b
       })
       .catch((reason) => {
         if (!alive) return;
-        setHeld({ mid, legs: [], status: 'error', error: describeN01Error(reason), replyLeg: null });
+        setHeld({ mid, legs: [], status: 'error', error: describeMatchError(reason), replyLeg: null });
         const wait = LEGS_RETRY_MS[firstFailures.current];
         firstFailures.current += 1;
         if (wait !== undefined) {

@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { Icon } from '../../../components/icons';
-import { describeN01Error } from '../../../integrations/n01/client';
+import { describeMatchError } from '../api';
 import type { MatchesApiFactory } from '../environment';
 import type { GameRow } from '../parse';
 import { NOW_KIND_LABEL, followedGames, nowKind } from '../followedNow';
@@ -38,7 +38,7 @@ export function FollowedView({ factory, backLabel, onBack, onGame }: { factory: 
       },
       (reason: unknown) => {
         if (mine !== ticket.current) return;
-        setState((held) => ({ kind: 'error', rows: held.rows, message: describeN01Error(reason) }));
+        setState((held) => ({ kind: 'error', rows: held.rows, message: describeMatchError(reason) }));
       },
     );
   };

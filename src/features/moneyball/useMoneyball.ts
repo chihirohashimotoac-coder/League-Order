@@ -1,8 +1,9 @@
 import { useEffect, useState } from 'react';
-import { describeN01Error } from '../../integrations/n01/client';
+import { describeMatchError } from '../matches/api';
 import type { MatchesApi } from '../matches/api';
 import { seasonGamesGap } from '../matches/ui/useMatchContext';
 import type { SeasonData } from '../matches/ui/useMatchContext';
+import { latestRows } from '../matches/cards';
 import { toBaseStats, toMatchInputs } from './adapter';
 import { loadSnapshot, pruneLeagues, saveSnapshot } from './cache';
 import { PARTIAL, checkCards, incomplete } from './completeness';
@@ -38,6 +39,9 @@ interface Live {
   /** 3DA を読めなかった: 保存済みがあればそちらを優先する。 */
   withoutStats: string | null;
 }
+
+/** 枠ごとに最新の行だけを数える前の版の保存。オンラインで読めれば置き換わる。 */
+const MAYBE_REPLAYS = '以前の版で保存した結果のため、再試合を重ねて数えている可能性があります。オンラインで更新すると計算し直します。';
 
 const NO_TEAMS: ReadonlyMap<string, string> = new Map();
 
@@ -80,14 +84,16 @@ export function useMoneyball({
     if (!enabled || !leagueId || !tournamentId || !season || gap) return;
     let alive = true;
     const controller = new AbortController();
-    const matches = toMatchInputs(season.season, season.games);
+    const rows = new Set(latestRows(season.season, season.games));
+    const matches = toMatchInputs(season.season, [...rows]);
+    const replaced = new Set(season.games.filter((game) => !rows.has(game)).map((game) => game.mid));
     const teams = [...season.season.teams.entries()];
     const divisions = season.season.divisions.map((d) => d.title);
     const bases = seasonBases(leagueId, divisions);
     api.playerStats(tournamentId).then(
-      (rows) => {
+      (stats) => {
         if (!alive) return;
-        const players = toBaseStats(rows);
+        const players = toBaseStats(stats);
         const result = computeMoneyball(matches, players, bases);
         // 成功の応答でも 3DA が 1 件もなければ、取得の失敗と同じ扱い (保存済みを優先し、保存しない)。
         if (result.players.length > 0 && !players.some((p) => p.compositeStatsValue !== null)) {
@@ -100,12 +106,12 @@ export function useMoneyball({
         // 読めない行、ゲームのない一覧、終了ゲームの項目欠けがある結果は、欠けがありうる。
         const partial = incomplete(season) || matches.length === 0 || Object.keys(result.skipped).some((reason) => reason !== 'unfinished');
         // 見送られた (別のタブのほうが新しい) ときも読み直す。
-        void saveSnapshot({ leagueId, tournamentId, savedAt, title: season.season.title, teams, divisions, players, result, partial, settled: checkCards(season).settled }, matches).then(() => {
+        void saveSnapshot({ leagueId, tournamentId, savedAt, title: season.season.title, teams, divisions, players, result, partial, settled: checkCards(season).settled, replaysDropped: true }, matches, replaced).then(() => {
           setSaves((n) => n + 1);
           return pruneLeagues(leagueId, controller.signal);
         });
       },
-      (error: unknown) => alive && setLive({ key, result: computeMoneyball(matches, [], bases), withoutStats: describeN01Error(error) }),
+      (error: unknown) => alive && setLive({ key, result: computeMoneyball(matches, [], bases), withoutStats: describeMatchError(error) }),
     );
     return () => {
       alive = false;
@@ -124,7 +130,7 @@ export function useMoneyball({
     ].filter(Boolean);
     return { result: current.result, teams: season?.season.teams ?? NO_TEAMS, divisions: season?.season.divisions.map((d) => d.title) ?? [], isStale: false, savedAt: null, title: null, loading: false, notice: notices.join(' ') || null };
   }
-  const partial = snapshot?.partial ? PARTIAL : null;
+  const partial = snapshot ? [snapshot.partial ? PARTIAL : null, snapshot.replaysDropped ? null : MAYBE_REPLAYS].filter(Boolean).join(' ') || null : null;
   return {
     result: snapshot?.result ?? null,
     teams: snapshot ? new Map(snapshot.teams) : NO_TEAMS,

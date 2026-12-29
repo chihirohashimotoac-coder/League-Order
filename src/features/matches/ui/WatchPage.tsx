@@ -112,6 +112,8 @@ export default function WatchPage({ initialTab, onNavigate }: { initialTab: Watc
   const shownText = shownName ? watchNameText(shownName) : '';
   const [refresh, setRefresh] = useState(0);
   const api = useMemo(() => factory(), [factory, refresh]);
+  // 別の対象に移ったら、前の対象で使った通信回数を引き継がない (読み取りの effect より先に数え直す)。
+  useEffect(() => api.renewBudget(), [api, target?.id]);
   const seasons = useSeasons(league ? api : null, league?.id ?? null);
   const [tournamentId, setTournamentId] = useState<string | null>(link?.season ?? null);
   // Another league: its own current season — unless a link names the season.
@@ -135,6 +137,7 @@ export default function WatchPage({ initialTab, onNavigate }: { initialTab: Watc
   // 開催中、なければ最新の終了 (準備中・受付中・作成中は開催中と扱わない)。選んだ・リンクで指定したシーズンはそのまま。
   const current = seasons.kind === 'ready' ? defaultSeasonId(seasons.value) : null;
   const tdid = league ? (tournamentId ?? current) : null;
+  useEffect(() => api.renewBudget(), [api, tdid]);
   const listed = seasons.kind === 'ready' ? seasons.value.find((entry) => entry.tournamentId === tdid) : undefined;
   // 開催前 (準備中・受付中・リーグ表作成中) は、日程・試合・順位を読まない (確定していないものを出さない)。
   const data = useSeasonData(tdid ? api : null, tdid, listed ? isBeforeStart(listed.status) : false);

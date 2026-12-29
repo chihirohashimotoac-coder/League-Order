@@ -1,6 +1,6 @@
 import { useId, useState } from 'react';
 import { KNOWN_LEAGUES } from '../../../integrations/n01/leagueRegistry';
-import { describeN01Error } from '../../../integrations/n01/client';
+import { describeMatchError } from '../api';
 import type { WatchSettings } from '../../../domain/types';
 import type { WatchName } from '../watchName';
 import { useMatchesApiFactory } from '../environment';
@@ -106,12 +106,12 @@ export function LeaguePicker({
     const api = factory();
     const [leagues, tournaments] = await Promise.allSettled([api.browseLeagues({ keyword: text }), api.browseTournaments({ keyword: text })]);
     if (leagues.status === 'rejected' && tournaments.status === 'rejected') {
-      setState({ kind: 'error', message: describeN01Error(leagues.reason) });
+      setState({ kind: 'error', message: describeMatchError(leagues.reason) });
       return;
     }
     // 公式と同じ順のまま。同じ ID が重なったら最初の位置だけ残す。
     const groups: HitGroup[] = [];
-    if (leagues.status === 'rejected') groups.push({ category: 'league', hits: [], more: false, failed: describeN01Error(leagues.reason) });
+    if (leagues.status === 'rejected') groups.push({ category: 'league', hits: [], more: false, failed: describeMatchError(leagues.reason) });
     else {
       groups.push({
         category: 'league',
@@ -119,7 +119,7 @@ export function LeaguePicker({
         more: mayHaveMore(leagues.value.rows, LEAGUE_PAGE),
       });
     }
-    if (tournaments.status === 'rejected') groups.push({ category: 'tournament', hits: [], more: false, failed: describeN01Error(tournaments.reason) });
+    if (tournaments.status === 'rejected') groups.push({ category: 'tournament', hits: [], more: false, failed: describeMatchError(tournaments.reason) });
     else {
       groups.push({
         category: 'tournament',
