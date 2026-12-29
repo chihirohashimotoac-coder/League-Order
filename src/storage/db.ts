@@ -87,6 +87,9 @@ export abstract class StorageBackend {
   /** 1 つのトランザクションでまとめて読む (別々の時点のストアを混ぜない)。 */
   abstract read<T>(stores: readonly StoreName[], run: (tx: Pick<StorageTransaction, 'get' | 'getAll'>) => Promise<T>): Promise<T>;
 
+  /** 接続を閉じる (進行中のトランザクションは最後まで行われる)。以後の読み書きは失敗する。接続のない保存先では何もしない。 */
+  close(): void {}
+
   getAll<T extends Identified>(store: StoreName): Promise<T[]> {
     return this.read([store], (tx) => tx.getAll<T>(store));
   }
@@ -204,8 +207,7 @@ class IndexedDbBackend extends StorageBackend {
     }
   }
 
-  /** 接続を閉じる (進行中のトランザクションは最後まで行われる)。以後の読み書きは失敗する。 */
-  close(): void {
+  override close(): void {
     this.db.close();
   }
 

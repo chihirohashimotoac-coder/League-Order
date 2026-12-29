@@ -17,10 +17,23 @@ let offlineReady = false;
 export function initServiceWorker(): void {
   if (typeof navigator === 'undefined' || !('serviceWorker' in navigator)) return;
 
+  let chosen = false;
+  // vite-plugin-pwa は、どこか 1 つのタブで更新すると、更新の案内を出している全タブを再読み込みする。この画面で
+  // 選んでいなければ止めて (先に登録するので先に呼ばれる)、作業を失わない時に再読み込みしてもらう。
+  navigator.serviceWorker.addEventListener('controllerchange', (event) => {
+    if (chosen || !pendingApply) return;
+    event.stopImmediatePropagation();
+    pendingApply = () => window.location.reload();
+    listener?.(pendingApply);
+  });
+
   const updateSW = registerSW({
     immediate: true,
     onNeedRefresh() {
-      pendingApply = () => void updateSW(true);
+      pendingApply = () => {
+        chosen = true;
+        void updateSW(true);
+      };
       listener?.(pendingApply);
     },
     onOfflineReady() {

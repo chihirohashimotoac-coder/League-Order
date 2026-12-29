@@ -70,7 +70,10 @@ export async function seed(
       },
     },
   };
-  await new Repository(await openBackend()).replaceAll(snapshot);
+  const backend = await openBackend();
+  await new Repository(backend).replaceAll(snapshot);
+  // 別のタブのように残って、版の更新を待たせないように閉じる。
+  backend.close();
   resetBackendCache();
 }
 

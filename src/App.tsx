@@ -106,6 +106,19 @@ function AppShell(): React.JSX.Element {
           onConfirm={() => void store.reload().catch(() => toast.show('読み込めませんでした。ページを再読み込みしてください。', 'error'))}
         />
       ) : null}
+      {confirmLeave ? (
+        <ConfirmDialog
+          title="アプリを更新する"
+          message={`更新すると、この画面だけにある次の内容は失われます: ${losing.join('、')}。残す場合は、取りやめて保存してから更新してください。`}
+          confirmLabel="破棄して更新"
+          destructive
+          onCancel={() => setConfirmLeave(null)}
+          onConfirm={() => {
+            setConfirmLeave(null);
+            confirmLeave();
+          }}
+        />
+      ) : null}
     </>
   );
   /** 置き換えの案内を閉じた (作業中の内容を見る・書き写すため)。保存は断られ続ける。 */
@@ -139,6 +152,8 @@ function AppShell(): React.JSX.Element {
   const [applyUpdate, setApplyUpdate] = useState<(() => void) | null>(null);
   /** What to do once the captain agrees to discard unsaved work (null = no dialog). */
   const [confirmDiscard, setConfirmDiscard] = useState<(() => void) | null>(null);
+  /** 再読み込みで失う内容があるときに、確かめた後で行うこと (null = 確認なし)。 */
+  const [confirmLeave, setConfirmLeave] = useState<(() => void) | null>(null);
   const [menuOpen, setMenuOpen] = useState(false);
   /** チーム管理シート。ヘッダーと HOME のどちらの入口からも、この 1 つを開く。 */
   const [teamManagerOpen, setTeamManagerOpen] = useState(false);
@@ -395,6 +410,44 @@ function AppShell(): React.JSX.Element {
       record.solution !== session.present.current ||
       record.input !== session.present.input ||
       !sameMatch(record.match ?? match, match));
+
+  /** 再読み込みすると失われる、この画面だけにある内容。 */
+  const losing = [
+    unsaved ? '保存していないオーダー' : null,
+    generating ? '生成中のオーダー' : null,
+    page === 'setup' ? 'オーダー設定で入力中の条件' : null,
+    store.hasFailedWrites ? '保存に失敗した変更' : null,
+  ].filter((entry) => entry !== null);
+  /** 失う内容があれば確かめてから行う。 */
+  const leaveWith = (action: () => void): void => {
+    if (losing.length > 0) setConfirmLeave(() => action);
+    else action();
+  };
+  // 新しい版のタブが待っている: 失うものがなければ譲る。あれば、保存するか破棄を選ぶまで接続を保つ。
+  const mayRelease = store.connection === 'wanted' && losing.length === 0 && !otherDialogOpen;
+  useEffect(() => {
+    if (mayRelease) store.release();
+  }, [mayRelease, store]);
+  const updateNotice =
+    store.connection === 'wanted' ? (
+      <div className="notice warn" role="status">
+        <Icon name="refresh" size={18} />
+        <span className="grow small-text">
+          {`別のタブで、新しいバージョンのアプリが待っています。${losing.length > 0 ? `この画面だけにある内容 (${losing.join('、')}) を保存すると切り替わります。` : '開いているダイアログを閉じると切り替わります。'}`}
+        </span>
+        <button type="button" className="btn small" onClick={() => leaveWith(store.release)}>
+          切り替える
+        </button>
+      </div>
+    ) : applyUpdate ? (
+      <div className="notice info">
+        <Icon name="refresh" size={18} />
+        <span className="grow small-text">新しいバージョンがあります。</span>
+        <button type="button" className="btn small primary" onClick={() => leaveWith(applyUpdate)}>
+          更新
+        </button>
+      </div>
+    ) : null;
 
   const startNewOrder = useCallback(
     (force = false) => {
@@ -703,10 +756,28 @@ function AppShell(): React.JSX.Element {
       <WhatsNewSheet version={__APP_VERSION__} entries={whatsNew} onClose={() => closeWhatsNew(false)} onShowHistory={() => closeWhatsNew(true)} />
     ) : null;
 
+  if (store.connection === 'released' || store.connection === 'newer' || store.connection === 'failed') {
+    return (
+      <div className="app">
+        <main className="app-main">
+          <StorageStopped connection={store.connection} onRetry={store.retryOpen} onUpdate={applyUpdate} />
+        </main>
+      </div>
+    );
+  }
+
   if (!store.ready) {
     return (
       <div className="app">
         <main className="app-main">
+          {store.connection === 'blocked' ? (
+            <div className="notice warn" role="status">
+              <Icon name="alert" size={18} />
+              <span className="small-text">
+                ほかのタブやウィンドウで、このアプリの以前のバージョンが開いています。作業中の内容を保存してから、すべて閉じてください。閉じると、保存済みのデータのまま自動で続きます。
+              </span>
+            </div>
+          ) : null}
           <div className="loading">
             <span className="spinner" aria-hidden="true" />
             <p>読み込み中…</p>
@@ -747,15 +818,7 @@ function AppShell(): React.JSX.Element {
           </button>
         </header>
         <main className={['app-main', watching || viewerPage === 'analytics' || viewerPage === 'home' ? 'wide' : ''].filter(Boolean).join(' ')}>
-          {applyUpdate ? (
-            <div className="notice info">
-              <Icon name="refresh" size={18} />
-              <span className="grow small-text">新しいバージョンがあります。</span>
-              <button type="button" className="btn small primary" onClick={applyUpdate}>
-                更新
-              </button>
-            </div>
-          ) : null}
+          {updateNotice}
           <div className="page-view" key={viewerPage}>
             {viewerPage === 'home' ? <ViewerHome onRegister={register} onNavigate={setPage} /> : null}
             {watching ? (
@@ -852,15 +915,7 @@ function AppShell(): React.JSX.Element {
           .join(' ')}
       >
         <Breadcrumbs page={page} onNavigate={setPage} />
-        {applyUpdate ? (
-          <div className="notice info">
-            <Icon name="refresh" size={18} />
-            <span className="grow small-text">新しいバージョンがあります。</span>
-            <button type="button" className="btn small primary" onClick={applyUpdate}>
-              更新
-            </button>
-          </div>
-        ) : null}
+        {updateNotice}
         {/* Keyed by the screen: its sections enter in a short stagger (CSS, `.page-view`).
             チームに属する画面は使用中のチームも鍵に含める: 切替の前後で画面が作り直され、
             元のチームの選手の絞り込みや選択が新しいチームに残らない (観戦の画面はチームに依存しない)。 */}
@@ -1015,6 +1070,37 @@ function AppShell(): React.JSX.Element {
         />
       ) : null}
     </div>,
+  );
+}
+
+/** 保存先を使えない画面。データは残っているので、空の状態では始めない。 */
+function StorageStopped({ connection, onRetry, onUpdate }: { connection: 'released' | 'newer' | 'failed'; onRetry: () => void; onUpdate: (() => void) | null }): React.JSX.Element {
+  const reload = (): void => window.location.reload();
+  return (
+    <div className="notice warn" role="alert">
+      <Icon name="alert" size={18} />
+      <span className="grow small-text">
+        {connection === 'released'
+          ? '別のタブで新しいバージョンのアプリが開かれたため、この画面では保存できなくなりました。再読み込みすると、保存済みのデータで続けられます。'
+          : connection === 'newer'
+            ? 'この端末のデータは、新しいバージョンのアプリで保存されています。アプリを更新してください (データは変更していません)。'
+            : '保存データを開けませんでした。データは変更していません。ほかのタブを閉じてから再試行してください。'}
+      </span>
+      {connection === 'failed' ? (
+        <button type="button" className="btn small primary" onClick={onRetry}>
+          再試行
+        </button>
+      ) : null}
+      {connection === 'newer' && onUpdate ? (
+        <button type="button" className="btn small primary" onClick={onUpdate}>
+          更新
+        </button>
+      ) : (
+        <button type="button" className="btn small" onClick={reload}>
+          再読み込み
+        </button>
+      )}
+    </div>
   );
 }
 

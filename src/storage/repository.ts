@@ -139,6 +139,11 @@ export class Repository {
     return next;
   }
 
+  /** 新しい版のタブに保存先を譲る。以後、このページからは読み書きできない。 */
+  close(): void {
+    this.backend.close();
+  }
+
   /** 保存先のデータが、このインスタンスが読んだ世代のままか。 */
   async isCurrent(): Promise<boolean> {
     return this.epoch === undefined || (await this.backend.get<EpochRecord>('settings', EPOCH_ID))?.value === (this.epoch ?? undefined);

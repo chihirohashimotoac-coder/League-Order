@@ -22,7 +22,7 @@ import type {
 } from '../domain/types';
 import type { N01CacheRecord } from '../domain/n01/types';
 import { Repository, type N01SyncChange, type SeasonChange, type Snapshot } from '../storage/repository';
-import { StorageRefusal, type BackendKind } from '../storage/db';
+import { onConnectionEvent, StorageRefusal, type BackendKind } from '../storage/db';
 import { buildSeed } from '../storage/seed';
 import { adoptDeviceTicket } from '../storage/deviceTicket';
 import { useToast } from '../components/ui';
@@ -85,8 +85,23 @@ export interface SeasonCommitResult {
   message: string;
 }
 
+/**
+ * 保存先との接続。
+ * - `blocked`: 別のタブの古い接続が閉じるのを待っている (閉じれば自動で続く)。
+ * - `newer`: データベースがこの版のアプリより新しい。`failed`: そのほかの理由で開けない。
+ * - `wanted`: 新しい版のタブが、この画面が接続を譲るのを待っている。`released`: 譲った (もう保存できない)。
+ */
+export type StorageConnection = 'opening' | 'blocked' | 'newer' | 'failed' | 'open' | 'wanted' | 'released';
+
 export interface AppStore extends AppData {
   ready: boolean;
+  connection: StorageConnection;
+  /** 開けなかった保存先を開き直す。 */
+  retryOpen(): void;
+  /** 新しい版のタブに接続を譲る。 */
+  release(): void;
+  /** 保存に失敗した変更が、この画面にだけある。 */
+  hasFailedWrites: boolean;
   /** データ全体を置き換えるたびに増える。作業中の画面の状態は、これをキーに捨てる。 */
   dataset: number;
   /** この画面が読んだ後に、別のタブがデータ全体を置き換えた (保存はすべて断られる)。 */
@@ -223,6 +238,8 @@ const SEASON_WRITE_FAILED = '保存に失敗したため、シーズン累計は
 export function AppStoreProvider({ children }: { children: ReactNode }): React.JSX.Element {
   const [data, setData] = useState<AppData>(EMPTY);
   const [ready, setReady] = useState(false);
+  const [connection, setConnection] = useState<StorageConnection>('opening');
+  const [openAttempt, setOpenAttempt] = useState(0);
   const [backendKind, setBackendKind] = useState<BackendKind | null>(null);
   /** Set once a write has actually failed, so a lost save is never silent (spec §24). */
   const [writeFailed, setWriteFailed] = useState(false);
@@ -246,9 +263,14 @@ export function AppStoreProvider({ children }: { children: ReactNode }): React.J
     return { ...snapshot, n01Cache };
   }, []);
 
+  useEffect(
+    () => onConnectionEvent((event) => setConnection((current) => (event === 'blocked' ? 'blocked' : current === 'released' ? current : 'wanted'))),
+    [],
+  );
+
   useEffect(() => {
     let cancelled = false;
-    void (async () => {
+    (async () => {
       const opened = await Repository.open();
       await opened.claimEpoch().catch(() => undefined);
       // No seeding here: an empty database is the first-run state, where the captain
@@ -260,12 +282,17 @@ export function AppStoreProvider({ children }: { children: ReactNode }): React.J
       setRepository(opened);
       setBackendKind(opened.backendKind);
       setData(loaded);
+      // 読み込みの間に、新しい版のタブが待ち始めていることがある。
+      setConnection((current) => (current === 'wanted' ? current : 'open'));
       setReady(true);
-    })();
+    })().catch((error: unknown) => {
+      // 空の状態で始めない: データはそのまま残っている。
+      if (!cancelled) setConnection((error as { name?: unknown } | null)?.name === 'VersionError' ? 'newer' : 'failed');
+    });
     return () => {
       cancelled = true;
     };
-  }, [load]);
+  }, [load, openAttempt]);
 
   useEffect(() => {
     if (!repository || typeof BroadcastChannel === 'undefined') return;
@@ -456,6 +483,16 @@ export function AppStoreProvider({ children }: { children: ReactNode }): React.J
     return {
       ...data,
       ready,
+      connection,
+      retryOpen: () => {
+        setConnection('opening');
+        setOpenAttempt((n) => n + 1);
+      },
+      release: () => {
+        repository?.close();
+        setConnection('released');
+      },
+      hasFailedWrites: writeFailed,
       dataset,
       outdated,
       backendKind,
@@ -729,7 +766,7 @@ export function AppStoreProvider({ children }: { children: ReactNode }): React.J
 
       snapshot,
     };
-  }, [data, ready, dataset, outdated, backendKind, writeFailed, repository, load, write, sessionSyncs, handleRefusal, reportFailure]);
+  }, [data, ready, connection, dataset, outdated, backendKind, writeFailed, repository, load, write, sessionSyncs, handleRefusal, reportFailure]);
 
   return <AppStoreContext.Provider value={store}>{children}</AppStoreContext.Provider>;
 }
