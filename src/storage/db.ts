@@ -139,6 +139,9 @@ const DB_NAME = 'darts-league-order';
 // its data intact.
 const DB_VERSION = 3;
 
+/** localStorage に保存するときの、そのストアのキー。 */
+export const storageKeyOf = (store: StoreName): string => `${DB_NAME}:${store}`;
+
 function promisify<T>(request: IDBRequest<T>): Promise<T> {
   return new Promise((resolve, reject) => {
     request.onsuccess = () => resolve(request.result);
@@ -370,7 +373,7 @@ class LocalStorageBackend extends MapBackend {
 
   protected load(store: StoreName): Identified[] {
     try {
-      const raw = localStorage.getItem(`${DB_NAME}:${store}`);
+      const raw = localStorage.getItem(storageKeyOf(store));
       const parsed = raw ? JSON.parse(raw) : [];
       return Array.isArray(parsed) ? parsed : [];
     } catch {
@@ -381,7 +384,7 @@ class LocalStorageBackend extends MapBackend {
   protected store(store: StoreName, values: Identified[]): void {
     // 容量超過や途中で保存が無効になったときは例外を投げる。保存できたように見せず、
     // ストアが保存の失敗を通知する。
-    localStorage.setItem(`${DB_NAME}:${store}`, JSON.stringify(values));
+    localStorage.setItem(storageKeyOf(store), JSON.stringify(values));
   }
 
   /** 生の値のまま書き戻す。元になかったキーは消す (`[]` を残すと、その分の容量がふさがる)。 */

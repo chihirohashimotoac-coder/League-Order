@@ -1,8 +1,8 @@
 import { afterEach, describe, expect, it } from 'vitest';
 import type { ChangelogEntry } from '../data/changelog';
-import { compareVersions, markWhatsNewSeen, pendingWhatsNew, readSeenVersion, resetWhatsNewForTest, WHATS_NEW_STORAGE_KEY } from './whatsNew';
+import { compareVersions, markWhatsNewSeen, pendingWhatsNew, readSeenVersion, resetWhatsNew, WHATS_NEW_STORAGE_KEY } from './whatsNew';
 
-afterEach(resetWhatsNewForTest);
+afterEach(resetWhatsNew);
 
 const entry = (id: string, version: string, internal = false): ChangelogEntry => ({
   id,
@@ -85,7 +85,7 @@ describe('markWhatsNewSeen', () => {
     const storage = memoryStorage();
     markWhatsNewSeen('1.14.0', storage);
     expect(readSeenVersion(storage)).toBe('1.14.0');
-    resetWhatsNewForTest(); // 次の起動
+    resetWhatsNew(); // 次の起動
     expect(pendingWhatsNew('1.14.0', readSeenVersion(storage), LOG)).toEqual([]);
   });
 
@@ -107,7 +107,7 @@ describe('markWhatsNewSeen', () => {
     const storage = memoryStorage('1.15.0');
     markWhatsNewSeen('1.14.0', storage);
     expect(storage.value).toBe('1.15.0');
-    resetWhatsNewForTest();
+    resetWhatsNew();
     markWhatsNewSeen('1.16.0', storage);
     expect(storage.value).toBe('1.16.0');
   });

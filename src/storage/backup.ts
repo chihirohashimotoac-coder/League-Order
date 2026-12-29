@@ -9,7 +9,6 @@ import type {
 } from '../domain/types';
 import { DEFAULT_N01_SETTINGS, GAME_KINDS, PAIR_AFFINITIES } from '../domain/types';
 import { clampHistoryDepth } from '../domain/n01/recency';
-import { mergeDefined } from '../utils/merge';
 import { asDiscipline, asPresetKey } from '../domain/types';
 import { normaliseSavedOrder } from '../domain/normalise';
 import { parsePprInput } from '../domain/players/strength';
@@ -24,6 +23,7 @@ import { DEFAULT_SETTINGS, type Snapshot } from './repository';
 import { parseLeagueRules } from '../domain/orders/leagueRules';
 import { parseRuleAnswers } from '../domain/orders/ruleResolution';
 import { parseViewerSettings } from '../features/matches/watchSettings';
+import { ledgerProblems, totalsBelowLedger } from './integrity';
 
 /**
  * JSON export / import (spec §23).
@@ -32,6 +32,11 @@ import { parseViewerSettings } from '../features/matches/watchSettings';
  * rejected outright rather than applied halfway. Unknown fields are dropped and
  * missing optional fields are filled with the same defaults the app uses, so a backup
  * from an older build still imports cleanly.
+ *
+ * 復元はデータ全体を置き換えるので、読み落としは「無言で消える」ことになる。そのため:
+ * - 必須の区分がない・配列の要素が壊れている・ID が重複する・台帳とオーダーが矛盾するファイルは断る。
+ * - 構造の壊れたオーダーだけは、台帳が参照していなければ除いて読み、件数を知らせる。
+ * - 省略してよいのは、旧版が書かなかったものだけ (PPR・discipline・版・台帳など)。
  */
 
 export const BACKUP_SCHEMA_VERSION = 1;
@@ -113,14 +118,38 @@ function hasArrays(value: unknown, keys: readonly string[]): boolean {
   return isRecord(value) && keys.every((key) => Array.isArray(value[key]));
 }
 
+const allRecords = (value: unknown, key: string): boolean => (value as unknown[]).every((entry) => isRecord(entry) && isId(entry[key]));
+
+/** 試合・選手・出場者・割り当ての配列がそろい、要素も読めるか。 */
+function hasLineup(games: unknown, assignments: unknown): boolean {
+  if (!hasArrays(games, ['games', 'players', 'participants']) || !hasArrays(assignments, ['assignments'])) return false;
+  const row = games as Record<string, unknown>;
+  return (
+    allRecords(row.games, 'id') &&
+    (row.games as unknown[]).every((game) => hasArrays(game, ['kinds'])) &&
+    allRecords(row.players, 'id') &&
+    allRecords(row.participants, 'playerId') &&
+    allRecords((assignments as Record<string, unknown>).assignments, 'gameId') &&
+    ((assignments as Record<string, unknown>).assignments as unknown[]).every((entry) => hasArrays(entry, ['playerIds']))
+  );
+}
+
 /** True when a saved order carries the nested arrays the app and the upgrade read. */
 function isUsableOrder(row: Record<string, unknown>): boolean {
-  if (!hasArrays(row.input, ['games', 'players', 'participants'])) return false;
-  if (!hasArrays(row.solution, ['assignments'])) return false;
+  if (!isId(row.id) || !isId(row.teamId) || !hasLineup(row.input, row.solution)) return false;
   if (row.versions === undefined) return true;
+  if (!Array.isArray(row.versions)) return false;
+  const numbers = row.versions.map((version: unknown) => (isRecord(version) ? version.version : null));
   return (
-    Array.isArray(row.versions) &&
-    row.versions.every((version) => hasArrays(version, ['games', 'players', 'assignments']))
+    // 版は 1 から増える番号。最新版は配列の最後を読むので、順番も確かめる。
+    numbers.every((number, index) => isCount(number) && number > ((numbers[index - 1] as number | undefined) ?? 0)) &&
+    row.versions.every(
+      (version) =>
+        hasLineup(version, version) &&
+        typeof (version as Record<string, unknown>).fingerprint === 'string' &&
+        hasArrays(version, ['appearances']) &&
+        ((version as Record<string, unknown>).appearances as unknown[]).every(isAppearance),
+    )
   );
 }
 
@@ -133,11 +162,82 @@ function parseN01Settings(value: unknown): NonNullable<AppSettings['n01']> {
   };
 }
 
+/** 数値の設定: 範囲 `min`〜`max` の数だけを受け付ける。 */
+type Range = readonly [min: number, max: number, integer?: boolean];
+const inRange = (value: unknown, [min, max, integer]: Range): value is number =>
+  typeof value === 'number' && value >= min && value <= max && (!integer || Number.isInteger(value));
+
+const OPTIMIZER_RANGES = {
+  defaultMaxConsecutive: [1, 100, true],
+  timeLimitMs: [50, 60_000],
+  nodeLimit: [1, 10_000_000, true],
+  maxCombosPerGame: [1, 10_000, true],
+  beamWidth: [1, 1024, true],
+} satisfies Partial<Record<keyof AppSettings['optimizer'], Range>>;
+const WEIGHT_RANGE: Range = [0, 10];
+
+/** 許可した項目だけを、型と範囲を確かめて読む。不正な値は既定値にして `rejected` に加える。 */
+function parseOptimizer(value: unknown, rejected: string[]): AppSettings['optimizer'] {
+  const row = isRecord(value) ? value : {};
+  const result = { ...DEFAULT_SETTINGS.optimizer };
+  const take = <K extends keyof AppSettings['optimizer']>(key: K, ok: boolean): void => {
+    if (ok) result[key] = row[key] as AppSettings['optimizer'][K];
+    else if (row[key] !== undefined) rejected.push(key);
+  };
+  for (const [key, range] of Object.entries(OPTIMIZER_RANGES)) take(key as keyof typeof OPTIMIZER_RANGES, inRange(row[key], range as Range));
+  for (const key of ['consecutiveMode', 'minAppearanceMode'] as const) take(key, row[key] === 'hard' || row[key] === 'soft');
+  take('fairnessScope', row.fairnessScope === 'today' || row.fairnessScope === 'season');
+  take('skewGainThreshold', row.skewGainThreshold === null || inRange(row.skewGainThreshold, [0, 1]));
+  return result;
+}
+
+function parseWeights(value: unknown, rejected: string[]): AppSettings['customWeights'] {
+  const row = isRecord(value) ? value : {};
+  const result = { ...DEFAULT_SETTINGS.customWeights };
+  for (const key of [...(Object.keys(result) as (keyof typeof result)[]), 'opponentWin' as const]) {
+    if (inRange(row[key], WEIGHT_RANGE)) result[key] = row[key];
+    else if (row[key] !== undefined) rejected.push(key);
+  }
+  return result;
+}
+
+const isId = (value: unknown): value is string => typeof value === 'string' && value !== '';
+const isCount = (value: unknown): value is number => typeof value === 'number' && Number.isInteger(value) && value >= 0;
+const optional = (value: unknown, check: (value: unknown) => boolean): boolean => value === undefined || value === null || check(value);
+const isFiniteNumber = (value: unknown): boolean => typeof value === 'number' && Number.isFinite(value);
+const isKindCounts = (value: unknown): boolean => isRecord(value) && Object.values(value).every(isCount);
+const isAppearance = (value: unknown): boolean => isRecord(value) && isId(value.playerId) && isCount(value.count) && isKindCounts(value.byKind);
+
+/** 読み込むのに欠かせない項目がそろい、型が正しいか。旧版が書かなかった項目は、なくてもよい。 */
+const VALID: Record<'teams' | 'players' | 'formats' | 'pairs' | 'seasonCommits', (row: Record<string, unknown>) => boolean> = {
+  teams: (row) => optional(row.name, (name) => typeof name === 'string'),
+  players: (row) =>
+    isId(row.teamId) &&
+    optional(row.name, (name) => typeof name === 'string') &&
+    optional(row.rating, isFiniteNumber) &&
+    optional(row.seasonAppearances, (count) => isFiniteNumber(count) && (count as number) >= 0) &&
+    optional(row.seasonAppearancesByKind, isKindCounts),
+  formats: (row) => Array.isArray(row.games) && row.games.every((game) => isRecord(game) && Array.isArray(game.kinds) && optional(game.playerCount, (count) => inRange(count, [1, 100]))),
+  pairs: (row) => isId(row.a) && isId(row.b) && isId(row.teamId) && optional(row.affinity, (value) => PAIR_AFFINITIES.includes(value as PairSetting['affinity'])),
+  seasonCommits: (row) => isId(row.teamId) && isCount(row.committedVersion) && row.committedVersion > 0 && Array.isArray(row.appearances) && row.appearances.every(isAppearance),
+};
+
+const LABELS = { teams: 'チーム', players: 'メンバー', formats: 'フォーマット', pairs: 'ペア設定', orders: 'オーダー', seasonCommits: 'シーズン台帳' } as const;
+
 /**
  * Parses and validates a backup file.
  * Returns every problem found rather than failing on the first one.
  */
 export function parseBackup(raw: string): ImportResult {
+  try {
+    return parseFile(raw);
+  } catch (error) {
+    // 検証で想定していない壊れ方: 何も置き換えずに、理由を示す。
+    return { ok: false, errors: [`ファイルの内容を読み取れませんでした: ${(error as Error).message}`] };
+  }
+}
+
+function parseFile(raw: string): ImportResult {
   let parsed: unknown;
   try {
     parsed = JSON.parse(raw);
@@ -166,8 +266,23 @@ export function parseBackup(raw: string): ImportResult {
     return { ok: false, errors };
   }
 
-  const teams: Team[] = (Array.isArray(data.teams) ? data.teams : [])
-    .filter(isRecord)
+  /** その区分の配列。ない・要素が壊れている・ID が重複するなら `errors` に加える。 */
+  const rowsOf = (key: keyof typeof LABELS): Record<string, unknown>[] => {
+    const rows = data[key];
+    if (!Array.isArray(rows)) {
+      errors.push(`${LABELS[key]} (${key}) の一覧がありません。ファイルが途中で切れているか、このアプリのバックアップではありません。`);
+      return [];
+    }
+    if (key === 'orders') return rows as Record<string, unknown>[];
+    const bad = rows.flatMap((row, index) => (isRecord(row) && isId(row.id) && VALID[key](row) ? [] : [index + 1]));
+    if (bad.length > 0) errors.push(`${LABELS[key]} (${key}) の ${bad.slice(0, 5).join('・')} 番目${bad.length > 5 ? `など ${bad.length} 件` : ''}が壊れています。`);
+    return rows.filter(isRecord);
+  };
+  const requireUnique = (key: keyof typeof LABELS, ids: readonly string[]): void => {
+    if (new Set(ids).size < ids.length) errors.push(`${LABELS[key]} (${key}) の ID が重複しています。`);
+  };
+
+  const teams: Team[] = rowsOf('teams')
     .map((row) => ({
       id: asString(row.id),
       name: asString(row.name, '名称未設定チーム'),
@@ -182,8 +297,12 @@ export function parseBackup(raw: string): ImportResult {
 
   const teamIds = new Set(teams.map((team) => team.id));
 
-  const players: Player[] = (Array.isArray(data.players) ? data.players : [])
-    .filter(isRecord)
+  const playerRows = rowsOf('players');
+  const unreadPpr = playerRows.filter((row) => row.ppr !== undefined && row.ppr !== null && asBackupPpr(row.ppr) === null).length;
+  if (unreadPpr > 0) warnings.push(`PPR が 0〜180 の数値でない選手 ${unreadPpr} 名は、PPR 未入力として読み込みます。`);
+  const badSkills = playerRows.filter((row) => isRecord(row.skills) && Object.keys(row.skills).length > Object.keys(parseSkills(row.skills)).length).length;
+  if (badSkills > 0) warnings.push(`読めない適性がある選手 ${badSkills} 名は、その適性だけを除いて読み込みます。`);
+  const players: Player[] = playerRows
     .map((row) => ({
       id: asString(row.id),
       teamId: asString(row.teamId),
@@ -202,8 +321,7 @@ export function parseBackup(raw: string): ImportResult {
     }))
     .filter((player) => player.id !== '');
 
-  const formats: LeagueFormat[] = (Array.isArray(data.formats) ? data.formats : [])
-    .filter(isRecord)
+  const formats: LeagueFormat[] = rowsOf('formats')
     .map((row) => ({
       id: asString(row.id),
       teamId: typeof row.teamId === 'string' ? row.teamId : null,
@@ -233,8 +351,7 @@ export function parseBackup(raw: string): ImportResult {
     }))
     .filter((format) => format.id !== '');
 
-  const pairs: PairSetting[] = (Array.isArray(data.pairs) ? data.pairs : [])
-    .filter(isRecord)
+  const pairs: PairSetting[] = rowsOf('pairs')
     .map((row) => {
       const a = asString(row.a);
       const b = asString(row.b);
@@ -253,16 +370,13 @@ export function parseBackup(raw: string): ImportResult {
     })
     .filter((pair) => pair.id !== '' && pair.a !== '' && pair.b !== '');
 
-  const orderRows = (Array.isArray(data.orders) ? data.orders : [])
-    .filter(isRecord)
-    .filter((row) => typeof row.id === 'string' && isRecord(row.input) && isRecord(row.solution));
+  const orderRows = rowsOf('orders');
   // An order whose snapshot lacks the arrays every screen reads cannot be opened, and
   // upgrading it would throw: it is skipped with a warning instead of failing the import.
-  const usableOrders = orderRows.filter(isUsableOrder);
+  const usableOrders = orderRows.filter((row) => isRecord(row) && isUsableOrder(row));
   if (usableOrders.length < orderRows.length) {
-    warnings.push(
-      `構造が壊れているオーダー ${orderRows.length - usableOrders.length} 件を読み込みませんでした。`,
-    );
+    const titles = orderRows.flatMap((row) => (isRecord(row) && !isUsableOrder(row) ? [asString(row.title) || asString(row.id, '名前なし')] : []));
+    warnings.push(`構造が壊れているオーダー ${orderRows.length - usableOrders.length} 件を読み込みません${titles.length > 0 ? ` (${titles.slice(0, 5).join('、')})` : ''}。`);
   }
   const orders: SavedOrder[] = usableOrders
     .map((row) =>
@@ -274,9 +388,9 @@ export function parseBackup(raw: string): ImportResult {
       }),
     );
 
-  const seasonCommits: SeasonCommit[] = (Array.isArray(data.seasonCommits) ? data.seasonCommits : [])
-    .filter(isRecord)
-    .filter((row) => typeof row.id === 'string' && Array.isArray(row.appearances))
+  // 台帳は版と同時にできた (IndexedDB v2)。どのオーダーにも版がなければ、台帳ができる前のファイル。
+  const beforeLedger = data.seasonCommits === undefined && Array.isArray(data.orders) && !orderRows.some((row) => isRecord(row) && row.versions !== undefined && !(Array.isArray(row.versions) && row.versions.length === 0));
+  const seasonCommits: SeasonCommit[] = (beforeLedger ? [] : rowsOf('seasonCommits'))
     .map((row) => ({
       id: asString(row.id),
       teamId: asString(row.teamId),
@@ -292,34 +406,44 @@ export function parseBackup(raw: string): ImportResult {
         .filter((record) => record.playerId !== ''),
     }));
 
+  if (!isRecord(data.settings)) errors.push('設定 (settings) がありません。ファイルが途中で切れているか、このアプリのバックアップではありません。');
   const settingsRow = isRecord(data.settings) ? data.settings : {};
+  const rejected: string[] = [];
   const settings: AppSettings = {
     activeTeamId:
       typeof settingsRow.activeTeamId === 'string' ? settingsRow.activeTeamId : null,
-    optimizer: mergeDefined(
-      DEFAULT_SETTINGS.optimizer,
-      isRecord(settingsRow.optimizer)
-        ? (settingsRow.optimizer as Partial<AppSettings['optimizer']>)
-        : undefined,
-    ),
+    optimizer: parseOptimizer(settingsRow.optimizer, rejected),
     lastPreset: asPresetKey(settingsRow.lastPreset),
-    customWeights: mergeDefined(
-      DEFAULT_SETTINGS.customWeights,
-      isRecord(settingsRow.customWeights)
-        ? (settingsRow.customWeights as Partial<AppSettings['customWeights']>)
-        : undefined,
-    ),
+    customWeights: parseWeights(settingsRow.customWeights, rejected),
     n01: parseN01Settings(settingsRow.n01),
     ...(isRecord(settingsRow.ruleAnswers) ? { ruleAnswers: parseRuleAnswers(settingsRow.ruleAnswers) } : {}),
-          ...parseViewerSettings(settingsRow as unknown as Record<string, unknown>),
+    ...parseViewerSettings(settingsRow as unknown as Record<string, unknown>),
   };
 
-  if (teams.length === 0) errors.push('チームが 1 件も含まれていません。');
-  for (const player of players) {
-    if (!teamIds.has(player.teamId)) {
-      warnings.push(`選手「${player.name}」の所属チームがバックアップに含まれていません。`);
-    }
+  for (const key of ['watch', 'followed', 'me', 'analytics', 'analyticsCompare'] as const) {
+    const written = settingsRow[key];
+    if (written !== undefined && written !== null && !(Array.isArray(written) && written.length === 0) && settings[key] === undefined) rejected.push(key);
   }
+  if (rejected.length > 0) warnings.push(`設定のうち、値が正しくない ${rejected.length} 項目 (${rejected.join('、')}) は既定値にします。`);
+  for (const [key, list] of [['teams', teams], ['players', players], ['formats', formats], ['pairs', pairs], ['orders', orders], ['seasonCommits', seasonCommits]] as const) {
+    requireUnique(key, list.map((row) => row.id));
+    const orphans = key === 'teams' ? 0 : (list as readonly { teamId: string | null }[]).filter((row) => row.teamId !== null && !teamIds.has(row.teamId)).length;
+    if (orphans > 0) warnings.push(`${LABELS[key]} ${orphans} 件は、所属チームがバックアップに含まれていません (画面には表示されません)。`);
+  }
+  // 台帳が正。反映済みの印が食い違っていれば、台帳に合わせる。
+  const committed = new Set(seasonCommits.map((commit) => commit.id));
+  const mismarked = orders.filter((order) => Boolean(order.seasonApplied) !== committed.has(order.id));
+  for (const order of orders) order.seasonApplied = committed.has(order.id);
+  if (mismarked.length > 0) {
+    warnings.push(
+      beforeLedger
+        ? `オーダー ${mismarked.length} 件は、台帳ができる前にシーズン累計へ反映されています。累計はそのまま引き継ぎます (もう一度反映すると、二重に加算されます)。`
+        : `反映済みの印が台帳と食い違うオーダー ${mismarked.length} 件は、台帳に合わせます。`,
+    );
+  }
+  const season = { teams, players, orders, seasonCommits };
+  if (errors.length === 0) errors.push(...ledgerProblems(season));
+  warnings.push(...totalsBelowLedger(season));
   if (settings.activeTeamId !== null && !teamIds.has(settings.activeTeamId)) {
     settings.activeTeamId = teams[0]?.id ?? null;
   }

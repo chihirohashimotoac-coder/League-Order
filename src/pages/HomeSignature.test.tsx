@@ -6,7 +6,7 @@ import 'fake-indexeddb/auto';
 import '@testing-library/jest-dom/vitest';
 import { resetBackendCache } from '../storage/db';
 import { renderApp, seed, openScreen } from '../test/appHarness';
-import { resetWhatsNewForTest, WHATS_NEW_STORAGE_KEY } from '../components/whatsNew';
+import { resetWhatsNew, WHATS_NEW_STORAGE_KEY } from '../components/whatsNew';
 import { resetHomeSignature } from './HomePage';
 
 vi.mock('../pwa', () => ({ onUpdateAvailable: () => () => undefined, initServiceWorker: () => undefined }));
@@ -57,7 +57,7 @@ describe('HOME signature', () => {
   });
 
   it('waits under the update notice, and plays once it is closed', async () => {
-    resetWhatsNewForTest();
+    resetWhatsNew();
     window.localStorage.removeItem(WHATS_NEW_STORAGE_KEY);
     await seed();
     const user = userEvent.setup();

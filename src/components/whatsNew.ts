@@ -70,7 +70,7 @@ export function markWhatsNewSeen(version: string, storage: Pick<Storage, 'getIte
   }
 }
 
-/** テスト用: 起動中の記録を消す。 */
-export function resetWhatsNewForTest(): void {
+/** 起動中の記録を消す。 */
+export function resetWhatsNew(): void {
   dismissedThisRun = false;
 }

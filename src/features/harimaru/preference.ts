@@ -64,7 +64,7 @@ export function useHarimaruEnabled(): boolean {
   return useSyncExternalStore(subscribe, () => readHarimaruEnabled(), () => true);
 }
 
-/** テスト用: タブ内だけの選択を消す。 */
-export function resetHarimaruPreferenceForTests(): void {
+/** タブ内だけの選択を消す。 */
+export function resetHarimaruPreference(): void {
   override = null;
 }

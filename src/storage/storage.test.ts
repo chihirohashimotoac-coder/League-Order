@@ -350,9 +350,9 @@ describe('failed writes never lose stored data', () => {
 
 describe('JSON export / import', () => {
   it('reads an unknown preset as BALANCED', () => {
-    const result = parseBackup(
-      JSON.stringify({ schemaVersion: 1, app: 'darts-league-order', data: { teams: [{ id: 't1' }], settings: { lastPreset: 'SPEED' } } }),
-    );
+    const backup = JSON.parse(serialiseBackup(buildSeed()));
+    backup.data.settings.lastPreset = 'SPEED';
+    const result = parseBackup(JSON.stringify(backup));
     expect(result.ok && result.snapshot.settings.lastPreset).toBe('BALANCED');
   });
 

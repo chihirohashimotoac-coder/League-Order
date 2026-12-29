@@ -11,6 +11,8 @@
  *    {@link AnalyticsCache.mode}, but analytics and order generation keep working.
  */
 
+import { deviceTicket, ticketValid } from '../../../storage/deviceTicket';
+
 export const ANALYTICS_DB_NAME = 'league-order-analytics';
 export const ANALYTICS_DB_VERSION = 1;
 const STORE = 'entries';
@@ -121,7 +123,25 @@ class IdbStore implements RawStore {
     });
   }
   async clear() {
-    await request(this.store('readwrite').clear());
+    await new Promise<void>((resolve, reject) => {
+      const tx = this.db.transaction(STORE, 'readwrite');
+      tx.objectStore(STORE).clear();
+      tx.oncomplete = () => resolve();
+      tx.onabort = () => reject(tx.error ?? new Error('IndexedDB clear failed'));
+    });
+  }
+  close() {
+    this.db.close();
+  }
+}
+
+/** 全データ削除: 保存した応答をすべて消す。キャッシュの通常の操作と違い、消せなければ例外を投げる。 */
+export async function clearAnalyticsDatabase(): Promise<void> {
+  const store = await IdbStore.open();
+  try {
+    if ((await store.all()).length > 0) await store.clear();
+  } finally {
+    store.close();
   }
 }
 
@@ -141,6 +161,8 @@ export class AnalyticsCache {
   private currentMode: CacheMode = 'memory';
   private readonly limits: CacheLimits;
   private readonly now: () => number;
+  /** 作ったときの端末の印。全データ削除の後は、このキャッシュを使い続けている処理から書き込まない。 */
+  readonly ticket = deviceTicket();
 
   constructor(private readonly options: AnalyticsCacheOptions = {}) {
     this.limits = options.limits ?? DEFAULT_CACHE_LIMITS;
@@ -177,7 +199,7 @@ export class AnalyticsCache {
       const entry = await store.get(key);
       if (!entry || entry.schema !== ANALYTICS_CACHE_SCHEMA) return null;
       // Touching the entry is best effort; a failed touch must not turn a hit into a miss.
-      store.put({ ...entry, lastAccess: this.now() }).catch(() => undefined);
+      if (ticketValid(this.ticket)) store.put({ ...entry, lastAccess: this.now() }).catch(() => undefined);
       return entry as CacheEntry<T>;
     } catch {
       return null;
@@ -202,6 +224,7 @@ export class AnalyticsCache {
     try {
       const store = await this.backend();
       await this.makeRoom(store, key, bytes);
+      if (!ticketValid(this.ticket)) return false;
       await store.put(entry);
       return true;
     } catch {
@@ -209,6 +232,7 @@ export class AnalyticsCache {
       try {
         const store = await this.backend();
         await this.evictOldest(store, 0.5);
+        if (!ticketValid(this.ticket)) return false;
         await store.put(entry);
         return true;
       } catch {

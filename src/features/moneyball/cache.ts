@@ -5,6 +5,7 @@ import { seasonBases } from './divisionBase';
 import { computeMoneyball } from './eloEngine';
 import { validateMatch } from './normalize';
 import type { MoneyballLeagueResult, MoneyballMatchInput, PlayerBaseStats } from './types';
+import { deviceTicket, ticketValid } from '../../storage/deviceTicket';
 
 /**
  * 終了ゲーム (`match_cache`) と計算済みの結果 (`snapshot_cache`)。どの失敗も例外にしない
@@ -44,17 +45,21 @@ const done = <T>(request: IDBRequest<T>): Promise<T> =>
     request.onerror = () => reject(request.error);
   });
 
+async function openDb(): Promise<IDBDatabase> {
+  const open = indexedDB.open(MONEYBALL_DB_NAME, 2);
+  open.onupgradeneeded = () => {
+    const stores = open.result.objectStoreNames;
+    if (!stores.contains(MATCHES)) open.result.createObjectStore(MATCHES);
+    if (!stores.contains(SNAPSHOTS)) open.result.createObjectStore(SNAPSHOTS, { keyPath: 'key' });
+    if (!stores.contains(SEASONS)) open.result.createObjectStore(SEASONS, { keyPath: 'key' });
+    if (!stores.contains(CUMULATIVES)) open.result.createObjectStore(CUMULATIVES, { keyPath: 'key' });
+  };
+  return done(open);
+}
+
 async function withDb<T>(run: (db: IDBDatabase) => Promise<T>): Promise<T | null> {
   try {
-    const open = indexedDB.open(MONEYBALL_DB_NAME, 2);
-    open.onupgradeneeded = () => {
-      const stores = open.result.objectStoreNames;
-      if (!stores.contains(MATCHES)) open.result.createObjectStore(MATCHES);
-      if (!stores.contains(SNAPSHOTS)) open.result.createObjectStore(SNAPSHOTS, { keyPath: 'key' });
-      if (!stores.contains(SEASONS)) open.result.createObjectStore(SEASONS, { keyPath: 'key' });
-      if (!stores.contains(CUMULATIVES)) open.result.createObjectStore(CUMULATIVES, { keyPath: 'key' });
-    };
-    const db = await done(open);
+    const db = await openDb();
     try {
       return await run(db);
     } finally {
@@ -62,6 +67,31 @@ async function withDb<T>(run: (db: IDBDatabase) => Promise<T>): Promise<T | null
     }
   } catch {
     return null;
+  }
+}
+
+/** 書き込み用: 呼び出しの後に全データ削除が始まっていたら、書かない。 */
+function writeDb<T>(run: (db: IDBDatabase) => Promise<T>): Promise<T | null> {
+  const ticket = deviceTicket();
+  return withDb(async (db) => (ticketValid(ticket) ? run(db) : null));
+}
+
+/** 全データ削除: 保存した試合と結果をすべて消す。ほかの操作と違い、消せなければ例外を投げる。 */
+export async function clearMoneyballDatabase(): Promise<void> {
+  const db = await openDb();
+  try {
+    const stores = [MATCHES, SNAPSHOTS, SEASONS, CUMULATIVES];
+    const read = db.transaction(stores);
+    const counts = await Promise.all(stores.map((name) => done(read.objectStore(name).count())));
+    if (counts.every((count) => count === 0)) return;
+    await new Promise<void>((resolve, reject) => {
+      const tx = db.transaction(stores, 'readwrite');
+      for (const name of stores) tx.objectStore(name).clear();
+      tx.oncomplete = () => resolve();
+      tx.onabort = () => reject(tx.error);
+    });
+  } finally {
+    db.close();
   }
 }
 
@@ -75,7 +105,7 @@ const keysOf = (id: string): IDBKeyRange => IDBKeyRange.bound(`${id}|`, `${id}|\
  * 合うまで保存は更新されない (削除と欠けを区別できない)。
  */
 export async function saveSnapshot(snapshot: Omit<MoneyballSnapshot, 'key'>, matches: readonly MoneyballMatchInput[]): Promise<boolean> {
-  const saved = await withDb(
+  const saved = await writeDb(
     (db) =>
       new Promise<boolean>((resolve, reject) => {
         const tx = db.transaction([MATCHES, SNAPSHOTS], 'readwrite');
@@ -156,7 +186,7 @@ export async function savedScopes(leagueId: string, tournamentId: string | null)
  * `signal`: その画面を離れたら、消さずにやめる (移った先のリーグを消さない)。
  */
 export async function pruneLeagues(keep: string, signal?: AbortSignal): Promise<void> {
-  await withDb(async (db) => {
+  await writeDb(async (db) => {
     const stores = [SNAPSHOTS, SEASONS, CUMULATIVES];
     const leagueOf = (key: IDBValidKey): string => String(key).split('|')[0];
     const tx = db.transaction([MATCHES, ...stores], 'readwrite');
@@ -230,7 +260,7 @@ export async function loadSeasonRecord(leagueId: string, tournamentId: string, s
 
 /** `final` の保存は、ゲームの多い `final` でだけ上書きする (欠けた記録を直す)。欠けのない保存を欠けた取得で置き換えない。ほかは、新しい取得で置き換える (別のタブのほうが新しければ見送る)。 */
 export async function saveSeasonRecord(record: SeasonRecord): Promise<void> {
-  await withDb(
+  await writeDb(
     (db) =>
       new Promise<void>((resolve, reject) => {
         const tx = db.transaction(SEASONS, 'readwrite');
@@ -263,7 +293,7 @@ export interface CumulativeSnapshot {
 /** 別のタブが保存した、より新しい結果は上書きしない。 */
 export async function saveCumulative(snapshot: Omit<CumulativeSnapshot, 'key'>): Promise<void> {
   const key = seasonKey(snapshot.leagueId, snapshot.tournamentId);
-  await withDb(
+  await writeDb(
     (db) =>
       new Promise<void>((resolve, reject) => {
         const tx = db.transaction(CUMULATIVES, 'readwrite');

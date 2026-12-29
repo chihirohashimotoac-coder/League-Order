@@ -1,0 +1,144 @@
+import { describe, expect, it } from 'vitest';
+import type { SeasonCommit } from '../domain/types';
+import { finalizedOrder } from '../test/seasonFixtures';
+import { parseBackup, serialiseBackup } from './backup';
+import { DEFAULT_SETTINGS, type Snapshot } from './repository';
+import { buildSeed } from './seed';
+
+/**
+ * 復元は全置換なので、読み落としたものは無言で消える。欠落・壊れた要素・矛盾は置き換える前に断り、旧版や
+ * 観戦だけの正規のファイルはそのまま読む。
+ */
+
+type Json = Record<string, unknown>;
+
+/** 書き出したファイルの `data` を `change` で直したもの。 */
+function edited(change: (data: Record<string, Json[]> & { settings: Json }) => void, from: Snapshot = buildSeed()): string {
+  const file = JSON.parse(serialiseBackup(from));
+  change(file.data);
+  return JSON.stringify(file);
+}
+
+function errorsOf(raw: string): string {
+  const result = parseBackup(raw);
+  expect(result.ok).toBe(false);
+  return result.ok ? '' : result.errors.join('\n');
+}
+
+function committed(): Snapshot {
+  const seed = buildSeed();
+  const player = seed.players[0];
+  const order = { ...finalizedOrder(seed, 'ord_1', player.id), seasonApplied: true };
+  const commit: SeasonCommit = { id: order.id, teamId: order.teamId, committedVersion: 1, committedAt: 1, appearances: order.versions[0].appearances };
+  return {
+    ...seed,
+    players: seed.players.map((entry) => (entry.id === player.id ? { ...entry, seasonAppearances: 5, seasonAppearancesByKind: { SINGLES: 5 } } : entry)),
+    orders: [order],
+    seasonCommits: [commit],
+  };
+}
+
+describe('不完全・破損したファイルは、置き換える前に断る', () => {
+  it.each(['teams', 'players', 'formats', 'pairs', 'seasonCommits'])('%s の中の null', (key) => {
+    expect(errorsOf(edited((data) => void data[key].push(null as never)))).toContain('壊れ');
+  });
+
+  it('チームの配列しかない', () => {
+    const raw = edited((data) => {
+      for (const key of Object.keys(data)) if (key !== 'teams') delete (data as Json)[key];
+    });
+    const errors = errorsOf(raw);
+    for (const label of ['メンバー', 'フォーマット', 'ペア設定', 'オーダー', '設定']) expect(errors).toContain(label);
+  });
+
+  it.each([
+    ['選手の ID がない', (data: Record<string, Json[]>) => void delete data.players[0].id],
+    ['選手の Rating が文字列', (data: Record<string, Json[]>) => void (data.players[0].rating = '14')],
+    ['累計が負', (data: Record<string, Json[]>) => void (data.players[0].seasonAppearances = -1)],
+    ['累計が文字列', (data: Record<string, Json[]>) => void (data.players[0].seasonAppearances = '3')],
+    ['フォーマットにゲームの配列がない', (data: Record<string, Json[]>) => void delete data.formats[0].games],
+    ['ゲームの中の null', (data: Record<string, Json[]>) => void (data.formats[0].games as unknown[]).push(null)],
+  ])('%s', (_label, change) => {
+    expect(errorsOf(edited(change as never))).not.toBe('');
+  });
+
+  it('ID の重複 (後のほうだけが残る)', () => {
+    expect(errorsOf(edited((data) => void data.players.push({ ...data.players[0] })))).toContain('重複');
+  });
+
+  it.each([
+    ['台帳のオーダーがない', (data: Record<string, Json[]>) => void (data.orders = [])],
+    ['台帳のオーダーが壊れている', (data: Record<string, Json[]>) => void delete (data.orders[0].input as Json).players],
+    ['台帳の版がオーダーにない', (data: Record<string, Json[]>) => void (data.seasonCommits[0].committedVersion = 2)],
+    ['台帳とオーダーのチームが違う', (data: Record<string, Json[]>) => void (data.seasonCommits[0].teamId = 'other')],
+    ['台帳の回数が版と違う', (data: Record<string, Json[]>) => void ((data.seasonCommits[0].appearances as Json[])[0].count = 9)],
+    ['台帳の回数が文字列', (data: Record<string, Json[]>) => void ((data.seasonCommits[0].appearances as Json[])[0].count = '2')],
+  ])('%s', (_label, change) => {
+    expect(parseBackup(serialiseBackup(committed())).ok).toBe(true);
+    expect(errorsOf(edited(change as never, committed()))).toContain('台帳');
+  });
+
+  it('版のある (台帳ができた後の) ファイルに、台帳がない', () => {
+    expect(errorsOf(edited((data) => void delete (data as Json).seasonCommits, committed()))).toContain('台帳');
+  });
+});
+
+describe('正規のファイルは読める', () => {
+  it('観戦だけ (チーム 0 件) の書き出しが往復する', () => {
+    const settings: Snapshot['settings'] = {
+      ...DEFAULT_SETTINGS,
+      watch: { kind: 'league', id: 'lg_abcd_1234', title: 'リーグ' },
+      followed: [{ name: '選手', team: null }],
+      me: { league: 'lg_abcd_1234', season: 't_abcd_5678', oid: 'o1', team: null, name: '本人', teamName: null, leagueTitle: 'リーグ', seasonTitle: '春' },
+    };
+    const only: Snapshot = { teams: [], players: [], formats: [], pairs: [], orders: [], seasonCommits: [], settings };
+    const result = parseBackup(serialiseBackup(only));
+    expect(result).toEqual({ ok: true, snapshot: only, warnings: [] });
+  });
+
+  it('台帳ができる前のファイル (版も台帳もない) は、台帳なしで読む', () => {
+    const result = parseBackup(
+      edited((data) => {
+        delete (data as Json).seasonCommits;
+        delete data.orders[0].versions;
+      }, committed()),
+    );
+    expect(result.ok && result.snapshot.seasonCommits).toEqual([]);
+    expect(result.ok && result.snapshot.orders[0].versions).toEqual([]);
+  });
+
+  it('台帳にある選手が名簿から削除されていても読める', () => {
+    const snapshot = committed();
+    snapshot.players = snapshot.players.slice(1);
+    expect(parseBackup(serialiseBackup(snapshot)).ok).toBe(true);
+  });
+
+  it('反映済みの印は台帳に合わせ、件数を知らせる', () => {
+    const result = parseBackup(edited((data) => void (data.orders[0].seasonApplied = false), committed()));
+    expect(result.ok && result.snapshot.orders[0].seasonApplied).toBe(true);
+    expect(result.ok && result.warnings.join()).toContain('1 件');
+  });
+
+  it('累計が台帳の合計より少ないときは、直さずに知らせる (手で直した累計かもしれない)', () => {
+    const result = parseBackup(edited((data) => void (data.players[0].seasonAppearances = 1), committed()));
+    expect(result.ok && result.snapshot.players[0].seasonAppearances).toBe(1);
+    expect(result.ok && result.warnings.join()).toContain('累計');
+  });
+});
+
+describe('設定は、許可した項目を型と範囲を確かめて戻す', () => {
+  it('不正な値は既定値にし、知らせる', () => {
+    const result = parseBackup(
+      edited((data) => {
+        data.settings.optimizer = { ...(data.settings.optimizer as Json), timeLimitMs: 'long', beamWidth: -3, fairnessScope: 'forever', nodeLimit: 1e12, unknown: 1 };
+        data.settings.customWeights = { ...(data.settings.customWeights as Json), strength: 'x', fairness: 99, unknown: 1 };
+        data.settings.extra = { a: 1 };
+      }),
+    );
+    if (!result.ok) throw new Error(result.errors.join());
+    expect(result.snapshot.settings.optimizer).toEqual(DEFAULT_SETTINGS.optimizer);
+    expect(result.snapshot.settings.customWeights).toEqual({ ...buildSeed().settings.customWeights, strength: DEFAULT_SETTINGS.customWeights.strength, fairness: DEFAULT_SETTINGS.customWeights.fairness });
+    expect(result.snapshot.settings).not.toHaveProperty('extra');
+    expect(result.warnings.join()).toContain('設定');
+  });
+});

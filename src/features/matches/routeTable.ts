@@ -3,6 +3,10 @@ import { EngineError, requestEngine, type EngineInfo } from '../arrange/engineCl
 import type { StandardRoute } from './standardRoutes.generated';
 import { STANDARD_ROUTES_COMMIT } from './standardRoutes.generated';
 import { BUNDLED_ROUTES, type RouteTableData } from './checkout';
+import { ROUTE_TABLE_ASKED_KEY, ROUTE_TABLE_STORAGE_KEY } from './routeTableKeys';
+import { deviceTicket, ticketValid } from '../../storage/deviceTicket';
+
+export { ROUTE_TABLE_ASKED_KEY, ROUTE_TABLE_STORAGE_KEY };
 
 /**
  * The checkout routes the live sheet shows (アガリ候補), kept in step with 01 Arrangement Support
@@ -22,7 +26,6 @@ export interface RouteTable extends RouteTableData {
   origin: { kind: 'engine'; engine: EngineInfo; fetchedAt: number } | { kind: 'bundled'; commit: string };
 }
 
-export const ROUTE_TABLE_STORAGE_KEY = 'league-order:standard-routes';
 /** A stored table younger than this is not fetched again. */
 export const ROUTE_TABLE_REFRESH_MS = 24 * 60 * 60 * 1000;
 
@@ -103,11 +106,6 @@ export function useRouteTable(): RouteTable {
 }
 
 let refreshing: Promise<void> | null = null;
-/**
- * When a tab of this device last asked the engine (success or not), written before asking: the
- * table is asked for at most once a day on this device, whichever tab opens the live sheet.
- */
-export const ROUTE_TABLE_ASKED_KEY = 'league-order:standard-routes-asked-at';
 /** The same, for this tab (when storage is blocked). */
 let askedHere = -Infinity;
 
@@ -148,6 +146,7 @@ export function refreshRouteTable(now = Date.now()): Promise<void> {
 }
 
 async function refreshOnce(now: number): Promise<void> {
+  const ticket = deviceTicket();
   // Another tab may have fetched it meanwhile.
   const stored = readStored();
   if (isFresh(stored, now)) {
@@ -158,7 +157,7 @@ async function refreshOnce(now: number): Promise<void> {
   if (now - askedAt() < ROUTE_TABLE_REFRESH_MS) return;
   askedHere = now;
   try {
-    window.localStorage.setItem(ROUTE_TABLE_ASKED_KEY, String(now));
+    if (ticketValid(ticket)) window.localStorage.setItem(ROUTE_TABLE_ASKED_KEY, String(now));
   } catch {
     // Storage blocked: this tab still asks once a day at most (`askedHere`).
   }
@@ -168,7 +167,7 @@ async function refreshOnce(now: number): Promise<void> {
   if (!table) throw new EngineError('BAD_RESPONSE', '基準ルート表を読めません。');
   current = { ...table, origin: { kind: 'engine', engine, fetchedAt: now } };
   try {
-    window.localStorage.setItem(ROUTE_TABLE_STORAGE_KEY, JSON.stringify({ table, origin: current.origin }));
+    if (ticketValid(ticket)) window.localStorage.setItem(ROUTE_TABLE_STORAGE_KEY, JSON.stringify({ table, origin: current.origin }));
   } catch {
     // Storage full or blocked: the fresh table is still used for this session.
   }

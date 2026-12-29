@@ -24,6 +24,7 @@ import type { N01CacheRecord } from '../domain/n01/types';
 import { Repository, type N01SyncChange, type SeasonChange, type Snapshot } from '../storage/repository';
 import { StorageRefusal, type BackendKind } from '../storage/db';
 import { buildSeed } from '../storage/seed';
+import { adoptDeviceTicket } from '../storage/deviceTicket';
 import { useToast } from '../components/ui';
 import { sameValue } from '../utils/merge';
 
@@ -142,7 +143,8 @@ export interface AppStore extends AppData {
   commitSeason(order: SavedOrder, version: OrderVersion): Promise<SeasonCommitResult>;
   /** Withdraws an order's season contribution entirely; resolves once it is stored. */
   withdrawSeason(orderId: OrderId): Promise<SeasonCommitResult>;
-  replaceEverything(snapshot: Snapshot): Promise<void>;
+  /** `onStored`: 保存が終わり、画面を作り直す直前に行うこと。 */
+  replaceEverything(snapshot: Snapshot, onStored?: () => void): Promise<void>;
   /** First run: installs the sample team (labelled as demo data). */
   loadSample(): Promise<void>;
   /**
@@ -474,6 +476,7 @@ export function AppStoreProvider({ children }: { children: ReactNode }): React.J
         if (!repository) return;
         const next = repository.fork();
         const loaded = await load(next);
+        adoptDeviceTicket();
         setRepository(next);
         setData(loaded);
         setOutdated(false);
@@ -660,7 +663,7 @@ export function AppStoreProvider({ children }: { children: ReactNode }): React.J
        *
        * `applyN01Sync` below already works this way.
        */
-      replaceEverything: async (incoming) => {
+      replaceEverything: async (incoming, onStored) => {
         // 置き換え前の画面や処理は、元のインスタンス (古い世代) のまま断られる。
         const next = await confirmed(async (from) => {
           const replaced = from.fork();
@@ -668,6 +671,7 @@ export function AppStoreProvider({ children }: { children: ReactNode }): React.J
           return replaced;
         });
         channelRef.current?.postMessage('replaced');
+        onStored?.();
         setRepository(next);
         // A replace clears every store, the n01 cache included (it is re-fetchable).
         setData({ ...incoming, n01Cache: [] });
