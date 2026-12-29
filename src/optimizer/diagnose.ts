@@ -227,15 +227,40 @@ export function precheck(input: OrderInput): Diagnostic[] {
     });
   }
 
+  // Locks that contradict a forbidden pair: known without searching, so named as such.
+  const conflicting = new Set<number>();
+  for (let gi = 0; gi < ctx.gameCount; gi += 1) {
+    const locked = ctx.requiredByGame[gi];
+    for (const [i, a] of locked.entries()) {
+      for (const b of locked.slice(i + 1)) {
+        if (!ctx.pairForbidden[a][b]) continue;
+        conflicting.add(gi);
+        diagnostics.push({
+          code: 'LOCK_CONFLICT',
+          gameId: ctx.games[gi].id,
+          playerIds: [ctx.playerIds[a], ctx.playerIds[b]],
+          message: `${ctx.games[gi].name}: ロックした ${playerName(a)} と ${playerName(b)} は「禁止」ペアです。`,
+          suggestions: [
+            { kind: 'removeLock', gameId: ctx.games[gi].id, message: 'どちらかのロックを解除する' },
+            { kind: 'relaxForbiddenPair', gameId: ctx.games[gi].id, message: 'この 2 名の「禁止」ペア設定を「非推奨」に変更する' },
+          ],
+        });
+      }
+    }
+  }
+
   // A game where every combination is blocked by a forbidden pair.
   const candidates = buildAllCandidates(ctx);
   for (let gi = 0; gi < ctx.gameCount; gi += 1) {
-    if (candidates[gi].combos.length > 0) continue;
+    if (candidates[gi].combos.length > 0 || conflicting.has(gi)) continue;
     if (ctx.eligibleLists[gi].length < ctx.games[gi].playerCount) continue; // already reported
     diagnostics.push({
-      code: 'GAME_ALL_COMBOS_FORBIDDEN',
+      // Only a full enumeration proves that no combination exists.
+      code: candidates[gi].complete ? 'GAME_ALL_COMBOS_FORBIDDEN' : 'SEARCH_EXHAUSTED',
       gameId: ctx.games[gi].id,
-      message: `${ctx.games[gi].name}: 出場可能な人数は足りていますが、禁止ペアまたはロックの組み合わせにより有効な組が 1 つもありません。`,
+      message: candidates[gi].complete
+        ? `${ctx.games[gi].name}: 出場可能な人数は足りていますが、禁止ペアまたはロックの組み合わせにより有効な組が 1 つもありません。`
+        : `${ctx.games[gi].name}: 禁止ペアとロックを守る組が見つかりませんでした。組み合わせが多いため、すべての組は調べていません。`,
       suggestions: [
         {
           kind: 'relaxForbiddenPair',

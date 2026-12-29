@@ -420,17 +420,13 @@ function AppShell(): React.JSX.Element {
    */
   const handleReoptimise = useCallback(
     (keepGameId: string | null) => {
-      setSession((current) => {
-        if (!current?.present.current) return current;
-        const next =
-          keepGameId === null
-            ? current
-            : undoableReducer(current, { type: 'lockAllExcept', gameId: keepGameId });
-        void run(next.present.input, { candidateCount: 1 });
-        return next;
-      });
+      if (!session?.present.current) return;
+      const next =
+        keepGameId === null ? session : undoableReducer(session, { type: 'lockAllExcept', gameId: keepGameId });
+      setSession(next);
+      void run(next.present.input, { candidateCount: 1 });
     },
-    [run],
+    [run, session],
   );
 
   /**
