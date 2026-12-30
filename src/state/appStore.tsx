@@ -25,6 +25,7 @@ import { Repository, type N01SyncChange, type SeasonChange, type Snapshot } from
 import { onConnectionEvent, StorageRefusal, type BackendKind } from '../storage/db';
 import { buildSeed } from '../storage/seed';
 import { adoptDeviceTicket } from '../storage/deviceTicket';
+import { teamLabel } from '../domain/orders/ownership';
 import { isBlankPair, pairKey } from '../domain/games/pairKey';
 import { useToast } from '../components/ui';
 import { changedKeys, rebase, sameValue } from '../utils/merge';
@@ -60,13 +61,16 @@ export interface UnsavedChange {
   label: string;
   /** 保存できたら true。できなければ理由を知らせ、一覧に残す。 */
   retry(): Promise<boolean>;
+  /** 使用中のチームは変わらない。 */
   discard(): void;
-  /** 取り消すと使用中になるチームの名前 (取り消してもチームが変わらなければ、ない)。 */
-  returnsTo?: string;
+  /** 再試行すると使用中になるチーム (保存できなかったチームの切り替えだけ)。作業中のオーダーを失うので、確かめてから行う。 */
+  switchesTo?: TeamId;
 }
 
 type RowKind = 'teams' | 'players' | 'formats' | 'pairs' | 'orders';
-type SettingsChange = Partial<AppSettings> | ((latest: AppSettings) => Partial<AppSettings>);
+/** 使用中のチームは含めない: 保存できてから変える (`setActiveTeam`)。 */
+type SettingsPatch = Omit<Partial<AppSettings>, 'activeTeamId'>;
+type SettingsChange = SettingsPatch | ((latest: AppSettings) => SettingsPatch);
 /**
  * 保存できなかった行。`base` と `next` で違う項目だけが未保存で、`base` のその項目は変える直前の保存済みの値。
  * `base` が null なら新しい行 (ペア設定は、行がないことを「普通・0 回」とみなすので null にしない)。
@@ -79,8 +83,10 @@ interface UnsavedRow {
 interface Unsaved {
   rows: UnsavedRow[];
   settings: SettingsChange[];
+  /** 保存できなかったチームの切り替え先。画面の使用中のチームには重ねない。 */
+  switchTo: TeamId | null;
 }
-const NOTHING_UNSAVED: Unsaved = { rows: [], settings: [] };
+const NOTHING_UNSAVED: Unsaved = { rows: [], settings: [], switchTo: null };
 
 /** 中の 1 つずつを項目とみなす設定。変更には、変えた項目だけを入れる (`narrowed`)。 */
 const NESTED_SETTINGS = ['optimizer', 'customWeights', 'n01'] as const;
@@ -94,7 +100,7 @@ const withSettings = (settings: AppSettings, changes: readonly SettingsChange[])
   }, settings);
 
 /** `shown` (画面の設定) から変えた項目だけにする: 別のタブが変えた隣の項目を、画面の古い値に戻さない。 */
-function narrowed(shown: AppSettings, change: Partial<AppSettings>): Partial<AppSettings> {
+function narrowed(shown: AppSettings, change: SettingsPatch): SettingsPatch {
   const result = { ...change } as Fields;
   for (const key of NESTED_SETTINGS) {
     if (!change[key]) continue;
@@ -103,7 +109,7 @@ function narrowed(shown: AppSettings, change: Partial<AppSettings>): Partial<App
     if (keys.length > 0) result[key] = Object.fromEntries(keys.map((name) => [name, to[name]]));
     else delete result[key];
   }
-  return result as Partial<AppSettings>;
+  return result as SettingsPatch;
 }
 
 type SaveResult = 'stored' | 'failed' | 'refused';
@@ -155,6 +161,11 @@ export interface AppStore extends AppData {
   release(): void;
   /** 結果を待っている保存がある (まだ保存済みではない)。 */
   saving: boolean;
+  /**
+   * 使用中のチームを変えうる保存の結果を待っている間の説明 (待っていなければ null)。結果が決まるまで、使用中の
+   * チームは元のまま。成功すると作業中のオーダーは切り離されるので、この間は新しい作業を始めさせない。
+   */
+  switching: string | null;
   /** 保存中のペア設定の結果が決まるのを待ち、保存済みのペア設定を返す (先に見せているだけの値で生成しない)。 */
   settledPairs(teamId: TeamId): Promise<PairSetting[]>;
   /** 保存できなかった変更。正本の写し (ほかの項目) には混ぜない (docs/UNSAVED_CHANGES.md)。 */
@@ -179,11 +190,12 @@ export interface AppStore extends AppData {
   /** Ledger lookup by order id. */
   seasonCommitFor(orderId: OrderId): SeasonCommit | null;
 
+  /** 保存できてから、使用中のチームを変える。頼んだ順に 1 つずつ行い、保存の途中では取りやめられない。 */
+  setActiveTeam(teamId: TeamId): Promise<boolean>;
   /*
    * 編集は、保存できたら true を返す。false のとき、理由はすでに知らせてある。`base` は編集を始めたときの
    * レコード (新しいレコードなら null、省略すると今の画面の値): 変えた項目だけが、最新のレコードに当たる。
    */
-  setActiveTeam(teamId: TeamId): Promise<boolean>;
   saveTeam(team: Team, base?: Team | null): Promise<boolean>;
   /** Resolves once the deletion is stored, so a confirmed delete cannot come back. */
   deleteTeam(teamId: TeamId): Promise<void>;
@@ -333,6 +345,9 @@ export function AppStoreProvider({ children }: { children: ReactNode }): React.J
   const [previews, setPreviews] = useState<readonly { apply: (current: AppData) => AppData }[]>([]);
   /** 結果を待っている保存の数。 */
   const [saving, setSaving] = useState(0);
+  /** 使用中のチームを変える操作の、待ち行列の最後と、結果を待っているもの。 */
+  const lastSwitch = useRef<Promise<unknown>>(Promise.resolve());
+  const [switches, setSwitches] = useState<readonly { from: Repository | null; label: string }[]>([]);
   /** 同じレコードの、いちばん後の保存。次の保存はこれを待つ。 */
   const lastSave = useRef(new Map<string, Promise<SaveResult>>());
   /** 保存が確定するたびに増える。読み直しの間に進んでいたら、読んだ内容は古い。 */
@@ -344,7 +359,13 @@ export function AppStoreProvider({ children }: { children: ReactNode }): React.J
    * 状態に置く: 各操作は、それを作った描画のときの Repository (= データの世代) に結び付く。データ全体を
    * 置き換えると新しいインスタンスに替わり、置き換え前から続く処理 (n01 の同期など) の書き込みは断られる。
    */
-  const [repository, setRepository] = useState<Repository | null>(null);
+  const [repository, showRepository] = useState<Repository | null>(null);
+  /** 描画を待たずに替える: 前のデータへの遅い応答を、新しいデータの画面に入れない。 */
+  const repositoryRef = useRef(repository);
+  const setRepository = useCallback((next: Repository): void => {
+    repositoryRef.current = next;
+    showRepository(next);
+  }, []);
   const channelRef = useRef<BroadcastChannel | null>(null);
   const toast = useToast();
 
@@ -384,7 +405,7 @@ export function AppStoreProvider({ children }: { children: ReactNode }): React.J
     return () => {
       cancelled = true;
     };
-  }, [load, openAttempt, replaceSaved]);
+  }, [load, openAttempt, replaceSaved, setRepository]);
 
   useEffect(() => {
     if (!repository || typeof BroadcastChannel === 'undefined') return;
@@ -407,8 +428,6 @@ export function AppStoreProvider({ children }: { children: ReactNode }): React.J
       ),
     [saved, unsaved.settings, previews],
   );
-  const repositoryRef = useRef(repository);
-  repositoryRef.current = repository;
 
   /** 保存できた変更を、正本の写しに入れる。 */
   const adopt = useCallback((change: (current: AppData) => AppData): void => {
@@ -444,16 +463,13 @@ export function AppStoreProvider({ children }: { children: ReactNode }): React.J
         if (repositoryRef.current !== from) return;
         // 作業中のチームのまま読み直す: 別のタブが使用中のチームを切り替えても、この画面の未保存のオーダーを
         // 捨てない。そのチームが消えていれば切り替えず、読み直しを案内する。
-        const held = savedRef.current;
+        const own = activeTeamOf(savedRef.current);
         const remains = (id: TeamId | null): boolean => loaded.teams.some((team) => team.id === id);
-        const working = activeTeamOf({ ...held, settings: withSettings(held.settings, unsavedRef.current.settings) });
-        if (!current || (working !== null && !remains(working))) {
+        if (!current || (own !== null && !remains(own))) {
           setOutdated(true);
           return;
         }
-        // 保存できていない切り替え先は、正本の写しに入れない。
-        const own = activeTeamOf(held);
-        replaceSaved(() => ({ ...loaded, settings: { ...loaded.settings, activeTeamId: remains(own) ? own : loaded.settings.activeTeamId } }));
+        replaceSaved(() => ({ ...loaded, settings: { ...loaded.settings, activeTeamId: own ?? loaded.settings.activeTeamId } }));
       } catch {
         // 読み直せなくても、断ったこと自体は知らせてある。
       }
@@ -507,6 +523,9 @@ export function AppStoreProvider({ children }: { children: ReactNode }): React.J
       }
     };
 
+    /** この操作を始めたときのデータを、まだ画面に出している (復元などでデータ全体を置き換えた後に届いた応答は、画面に入れない)。 */
+    const isShown = (): boolean => repository !== null && repositoryRef.current !== null && repositoryRef.current.sharesDataWith(repository);
+
     /**
      * 変更を 1 つ保存する (docs/UNSAVED_CHANGES.md §2, §3.1)。同じ `key` の保存は順番に行う。`preview` があれば
      * 保存の間だけ先に見せる。`follows` (ペア設定を続けて押したとき) は先の変更の上にあるので、先が成功しなければ
@@ -539,8 +558,10 @@ export function AppStoreProvider({ children }: { children: ReactNode }): React.J
           }
         }
         // 結果と、先に見せた変更の取り下げと、保存中の終わりは、同じ描画で行う。
-        if (result === 'failed') onFailure();
-        settle?.();
+        if (isShown()) {
+          if (result === 'failed') onFailure();
+          settle?.();
+        }
         if (shown) setPreviews((current) => current.filter((entry) => entry !== shown));
         setSaving((count) => count - 1);
         return result;
@@ -638,22 +659,57 @@ export function AppStoreProvider({ children }: { children: ReactNode }): React.J
           const stored = await from.updateSettings((latest) => withSettings(latest, changes));
           return () => {
             // 使用中のチームは画面ごとのもの: 別のタブの切り替えには合わせない。
-            const chosen = changes.flatMap((entry) => (typeof entry === 'object' && entry.activeTeamId !== undefined ? [entry.activeTeamId] : [])).at(-1);
-            adopt((current) => ({ ...current, settings: { ...stored, activeTeamId: chosen === undefined ? current.settings.activeTeamId : chosen } }));
+            adopt((current) => ({ ...current, settings: { ...stored, activeTeamId: current.settings.activeTeamId } }));
             setUnsaved((current) => ({ ...current, settings: [] }));
           };
         },
-        // 待つ間に消したチームへの切り替えは、残さない。
-        () => setUnsaved((current) => ({ ...current, settings: withoutSwitch([...current.settings, change], (id) => !savedRef.current.teams.some((team) => team.id === id)) })),
+        () => setUnsaved((current) => ({ ...current, settings: [...current.settings, change] })),
         { preview: (current) => ({ ...current, settings: withSettings(current.settings, [change]) }) },
       );
       return result === 'stored';
     };
 
+    /** 使用中のチームを変えうる操作を、頼んだ順に、画面に反映し終えるまで 1 つずつ行う。終わるまで `label` を示す。 */
+    const inTurn = async <T,>(label: string, work: () => Promise<T>): Promise<T> => {
+      const waiting = { from: repository, label };
+      setSwitches((current) => [...current, waiting]);
+      const turn = lastSwitch.current.then(work);
+      lastSwitch.current = turn.catch(() => undefined);
+      try {
+        return await turn;
+      } finally {
+        setSwitches((current) => current.filter((entry) => entry !== waiting));
+      }
+    };
+    const labelOf = (teamId: TeamId): string => teamLabel(data.teams.find((team) => team.id === teamId)?.name ?? '');
+    /** 使用中のチームが決まった: 保存できていなかった古い切り替えは、もう残さない。 */
+    const activated = (): void => setUnsaved((current) => ({ ...current, switchTo: null }));
+
+    const switchTeam = (teamId: TeamId): Promise<boolean> =>
+      inTurn(`「${labelOf(teamId)}」に切り替えています…`, async () => {
+        if (!isShown()) return false;
+        // 二重の送信など、順番が来たときにはもう使用中のもの。
+        if (activeTeamOf(savedRef.current) === teamId) {
+          activated();
+          return true;
+        }
+        const result = await save(
+          'activeTeam',
+          async (from) => {
+            await from.updateSettings((latest) => ({ ...latest, activeTeamId: teamId }));
+            return () => {
+              adopt((current) => ({ ...current, settings: { ...current.settings, activeTeamId: teamId } }));
+              activated();
+            };
+          },
+          () => setUnsaved((current) => ({ ...current, switchTo: teamId })),
+        );
+        return result === 'stored' && isShown();
+      });
+
     const nameOf = (id: string): string => data.players.find((player) => player.id === id)?.name ?? '削除された選手';
-    const own = activeTeamOf(saved);
-    const switched = activeTeamOf({ ...saved, settings: withSettings(saved.settings, unsaved.settings) }) !== own;
-    const returnsTo = switched ? saved.teams.find((team) => team.id === own)?.name : undefined;
+    // 別のタブが消したチームへの切り替えは、もうできない。
+    const switchTo = saved.teams.find((team) => team.id === unsaved.switchTo);
     const unsavedChanges: UnsavedChange[] = [
       ...unsaved.rows.map((entry) => {
         const { kind, next } = entry;
@@ -668,8 +724,9 @@ export function AppStoreProvider({ children }: { children: ReactNode }): React.J
         };
       }),
       ...(unsaved.settings.length > 0
-        ? [{ key: 'settings', label: '表示・観戦などの設定', retry: () => changeSettings({}), discard: () => setUnsaved((current) => ({ ...current, settings: [] })), returnsTo }]
+        ? [{ key: 'settings', label: '表示・観戦などの設定', retry: () => changeSettings({}), discard: () => setUnsaved((current) => ({ ...current, settings: [] })) }]
         : []),
+      ...(switchTo ? [{ key: 'activeTeam', label: `チーム「${teamLabel(switchTo.name)}」への切り替え`, retry: () => switchTeam(switchTo.id), discard: activated, switchesTo: switchTo.id }] : []),
     ];
 
     /**
@@ -690,9 +747,6 @@ export function AppStoreProvider({ children }: { children: ReactNode }): React.J
     /** 消したレコードへの未保存の変更は、もう保存できないので一緒に消す。 */
     const forget = (gone: (row: { id: string; teamId?: string | null; a?: string; b?: string }) => boolean): void =>
       setUnsaved((current) => ({ ...current, rows: current.rows.filter((entry) => !gone(entry.next)) }));
-
-    /** 使用中のチームを保存した: 保存できていなかった古い切り替えを、その上に重ねない。 */
-    const activated = (): void => setUnsaved((current) => ({ ...current, settings: withoutSwitch(current.settings) }));
 
     /** 削除: 消せてから画面から外す。失敗も拒否も知らせてある。 */
     const removed = async (id: string, persist: (from: Repository) => Promise<unknown>, change: (current: AppData) => AppData): Promise<boolean> => {
@@ -751,6 +805,7 @@ export function AppStoreProvider({ children }: { children: ReactNode }): React.J
         setConnection('released');
       },
       saving: saving > 0,
+      switching: switches.find((entry) => repository && entry.from?.sharesDataWith(repository))?.label ?? null,
       settledPairs: async (teamId) => {
         await Promise.all([...lastSave.current].filter(([key]) => key.startsWith('pairs:')).map(([, pending]) => pending));
         return savedRef.current.pairs.filter((pair) => pair.teamId === teamId);
@@ -783,7 +838,7 @@ export function AppStoreProvider({ children }: { children: ReactNode }): React.J
 
       checkReplaceable: () => confirmed((from) => from.checkReplaceable()),
 
-      setActiveTeam: (teamId) => changeSettings({ activeTeamId: teamId }),
+      setActiveTeam: switchTeam,
 
       saveTeam: (team, base) => isStored(saveRow('teams', team, base)),
 
@@ -794,29 +849,31 @@ export function AppStoreProvider({ children }: { children: ReactNode }): React.J
        * The new active team is saved in the same step. Previously only the in-memory copy
        * moved, leaving stored settings pointing at a team that no longer existed.
        */
-      deleteTeam: async (teamId) => {
-        const seen = new Set([...data.players, ...data.orders].filter((row) => row.teamId === teamId).map((row) => row.id));
-        await confirmed((from) => from.deleteTeam(teamId, seen));
-        forget((row) => row.id === teamId || row.teamId === teamId);
-        setUnsaved((current) => ({ ...current, settings: withoutSwitch(current.settings, (id) => id === teamId) }));
-        adopt((current) => {
-          const teams = current.teams.filter((team) => team.id !== teamId);
-          return {
-            ...current,
-            teams,
-            players: current.players.filter((player) => player.teamId !== teamId),
-            formats: current.formats.filter((format) => format.teamId !== teamId),
-            pairs: current.pairs.filter((pair) => pair.teamId !== teamId),
-            orders: current.orders.filter((order) => order.teamId !== teamId),
-            seasonCommits: current.seasonCommits.filter((commit) => commit.teamId !== teamId),
-            n01Cache: current.n01Cache.filter((record) => record.teamId !== teamId),
-            settings:
-              current.settings.activeTeamId === teamId
-                ? { ...current.settings, activeTeamId: teams[0]?.id ?? null }
-                : current.settings,
-          };
-        });
-      },
+      deleteTeam: (teamId) =>
+        inTurn(`「${labelOf(teamId)}」を削除しています…`, async () => {
+          const seen = new Set([...data.players, ...data.orders].filter((row) => row.teamId === teamId).map((row) => row.id));
+          await confirmed((from) => from.deleteTeam(teamId, seen));
+          if (!isShown()) return;
+          forget((row) => row.id === teamId || row.teamId === teamId);
+          setUnsaved((current) => ({ ...current, switchTo: current.switchTo === teamId ? null : current.switchTo }));
+          adopt((current) => {
+            const teams = current.teams.filter((team) => team.id !== teamId);
+            return {
+              ...current,
+              teams,
+              players: current.players.filter((player) => player.teamId !== teamId),
+              formats: current.formats.filter((format) => format.teamId !== teamId),
+              pairs: current.pairs.filter((pair) => pair.teamId !== teamId),
+              orders: current.orders.filter((order) => order.teamId !== teamId),
+              seasonCommits: current.seasonCommits.filter((commit) => commit.teamId !== teamId),
+              n01Cache: current.n01Cache.filter((record) => record.teamId !== teamId),
+              settings:
+                current.settings.activeTeamId === teamId
+                  ? { ...current.settings, activeTeamId: teams[0]?.id ?? null }
+                  : current.settings,
+            };
+          });
+        }),
 
       savePlayer: (player, base) => isStored(saveRow('players', player, base)),
 
@@ -944,37 +1001,43 @@ export function AppStoreProvider({ children }: { children: ReactNode }): React.J
         adopt(() => ({ ...next.loaded, n01Cache: [] }));
       },
 
-      createTeamSetup: async (team, players, format) => {
-        await confirmed((from) => from.saveTeamSetup({ team, players, format }));
-        adopt((current) => ({
-          ...current,
-          teams: upsert(current.teams, team),
-          players: players.reduce((acc, player) => upsert(acc, player), current.players),
-          formats: upsert(current.formats, format),
-          settings: { ...current.settings, activeTeamId: team.id },
-        }));
-        activated();
-      },
+      createTeamSetup: (team, players, format) =>
+        inTurn(`「${teamLabel(team.name)}」を作成しています…`, async () => {
+          await confirmed((from) => from.saveTeamSetup({ team, players, format }));
+          if (!isShown()) return;
+          adopt((current) => ({
+            ...current,
+            teams: upsert(current.teams, team),
+            players: players.reduce((acc, player) => upsert(acc, player), current.players),
+            formats: upsert(current.formats, format),
+            settings: { ...current.settings, activeTeamId: team.id },
+          }));
+          activated();
+        }),
 
-      applyN01Sync: async (change, options = {}) => {
-        const stored = await confirmed((from) => from.applyN01Sync({ ...change, activate: options.activate }));
-        const { team, players } = stored ?? change;
-        adopt((current) => ({
-          ...current,
-          teams: upsert(current.teams, team),
-          players: players.reduce((acc, player) => upsert(acc, player), current.players),
-          formats: change.format ? upsert(current.formats, change.format) : current.formats,
-          n01Cache: change.cache.reduce(
-            (acc, record) => upsert(acc, record),
-            current.n01Cache.filter((record) => !change.removeCache?.includes(record.id)),
-          ),
-          settings: options.activate
-            ? { ...current.settings, activeTeamId: change.team.id }
-            : current.settings,
-        }));
-        if (options.activate) activated();
-        const fetchedAt = change.cache.find((record) => record.kind === 'sync')?.fetchedAt;
-        if (fetchedAt !== undefined) setSessionSyncs((current) => ({ ...current, [change.team.id]: fetchedAt }));
+      applyN01Sync: (change, options = {}) => {
+        const apply = async (): Promise<void> => {
+          const stored = await confirmed((from) => from.applyN01Sync({ ...change, activate: options.activate }));
+          if (!isShown()) return;
+          const { team, players } = stored ?? change;
+          adopt((current) => ({
+            ...current,
+            teams: upsert(current.teams, team),
+            players: players.reduce((acc, player) => upsert(acc, player), current.players),
+            formats: change.format ? upsert(current.formats, change.format) : current.formats,
+            n01Cache: change.cache.reduce(
+              (acc, record) => upsert(acc, record),
+              current.n01Cache.filter((record) => !change.removeCache?.includes(record.id)),
+            ),
+            settings: options.activate
+              ? { ...current.settings, activeTeamId: change.team.id }
+              : current.settings,
+          }));
+          if (options.activate) activated();
+          const fetchedAt = change.cache.find((record) => record.kind === 'sync')?.fetchedAt;
+          if (fetchedAt !== undefined) setSessionSyncs((current) => ({ ...current, [change.team.id]: fetchedAt }));
+        };
+        return options.activate ? inTurn(`「${teamLabel(change.team.name)}」を作成しています…`, apply) : apply();
       },
 
       n01SessionSyncAt: (teamId) => sessionSyncs[teamId] ?? null,
@@ -999,7 +1062,7 @@ export function AppStoreProvider({ children }: { children: ReactNode }): React.J
         }
       },
     };
-  }, [data, saved, unsaved, saving, ready, connection, dataset, outdated, backendKind, repository, readSettled, replaceSaved, adopt, setUnsaved, sessionSyncs, handleRefusal, toast]);
+  }, [data, saved, unsaved, saving, switches, setRepository, ready, connection, dataset, outdated, backendKind, repository, readSettled, replaceSaved, adopt, setUnsaved, sessionSyncs, handleRefusal, toast]);
 
   return <AppStoreContext.Provider value={store}>{children}</AppStoreContext.Provider>;
 }
@@ -1059,17 +1122,6 @@ function pairChange(held: UnsavedRow, pairs: readonly PairSetting[]): Pick<Unsav
 
 /** 同じものへの変更か。ペアは、行の ID ではなく 2 人の組で見る (保存できなかった新しい行は、次の操作で別の ID になる)。 */
 const keyOf = (kind: RowKind, row: { id: string }): string => `${kind}:${kind === 'pairs' ? pairKey((row as PairSetting).a, (row as PairSetting).b) : row.id}`;
-
-const omitActiveTeam = ({ activeTeamId: _omitted, ...rest }: Partial<AppSettings>): Partial<AppSettings> => rest;
-
-/** 使用中のチームの切り替え (`dropped` のものだけ。省くとすべて) を除いた、残りの設定の変更。 */
-const withoutSwitch = (changes: readonly SettingsChange[], dropped: (id: TeamId | null) => boolean = () => true): SettingsChange[] =>
-  changes
-    .map((change) => {
-      if (typeof change === 'function' || change.activeTeamId === undefined || !dropped(change.activeTeamId)) return change;
-      return omitActiveTeam(change);
-    })
-    .filter((change) => typeof change === 'function' || Object.keys(change).length > 0);
 
 function upsert<T extends { id: string }>(list: readonly T[], value: T): T[] {
   const index = list.findIndex((entry) => entry.id === value.id);

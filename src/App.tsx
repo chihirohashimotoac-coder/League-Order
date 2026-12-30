@@ -1,4 +1,4 @@
-import { Suspense, lazy, useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { Suspense, lazy, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import type { Diagnostic, MatchInfo, OrderInput, PairSetting, SavedOrder } from './domain/types';
 import { createMatchInfo } from './domain/types';
 import {
@@ -8,7 +8,7 @@ import {
   orderFingerprint,
 } from './domain/orders/lifecycle';
 import { seasonCommitStatus } from './domain/orders/seasonLedger';
-import { orderOwnershipIssue } from './domain/orders/ownership';
+import { orderOwnershipIssue, switchDiscardsWork, teamLabel } from './domain/orders/ownership';
 import { validateHardConstraints } from './optimizer/constraints/validate';
 import { formatStructureIssues } from './domain/games/format';
 import { createId } from './utils/id';
@@ -21,7 +21,7 @@ import {
   type AutoMatchValues,
 } from './domain/orders/matchInfo';
 import { createRunner, type OrderRunner } from './optimizer/runner';
-import { useAppStore, type SaveOrderResult, type UnsavedChange } from './state/appStore';
+import { useAppStore, type SaveOrderResult } from './state/appStore';
 import {
   createUndoable,
   undoableReducer,
@@ -155,8 +155,8 @@ function AppShell(): React.JSX.Element {
   const [applyUpdate, setApplyUpdate] = useState<(() => void) | null>(null);
   /** What to do once the captain agrees to discard unsaved work (null = no dialog). */
   const [confirmDiscard, setConfirmDiscard] = useState<(() => void) | null>(null);
-  /** 取り消すとチームが変わり、作業中の未保存のオーダーを失う変更 (null = 確認なし)。 */
-  const [confirmReturn, setConfirmReturn] = useState<UnsavedChange | null>(null);
+  /** 切り替えると、作業中の未保存のオーダーを失うチーム (null = 確認なし)。 */
+  const [confirmSwitch, setConfirmSwitch] = useState<{ name: string; go: () => void } | null>(null);
   /** 再読み込みで失う内容があるときに、確かめた後で行うこと (null = 確認なし)。 */
   const [confirmLeave, setConfirmLeave] = useState<(() => void) | null>(null);
   const [menuOpen, setMenuOpen] = useState(false);
@@ -216,7 +216,8 @@ function AppShell(): React.JSX.Element {
   // `record` still points at the old team's order, and re-generating would write one
   // team's line-up into the other team's history.
   const workingTeam = useRef<string | null>(null);
-  useEffect(() => {
+  // 描画の前に切り離す: 切り替えは保存の応答で決まるので、新しいチームの画面に前のチームの作業を一瞬も出さない。
+  useLayoutEffect(() => {
     if (!store.ready) return;
     const previous = workingTeam.current;
     workingTeam.current = store.activeTeamId;
@@ -308,14 +309,20 @@ function AppShell(): React.JSX.Element {
     setMatch((current) => syncMatchWithTeam(current, previous, store.activeTeam));
   }, [store.ready, store.activeTeam]);
 
+  /**
+   * 使用中のチームを変える保存の結果を待っている間は、作業を増やさない: 成功すると切り離されるので、先に取った破棄の
+   * 確認が古くなる。画面は `inert` にし、画面の外 (メニュー) や、始まっていた操作からのものはここで止める。
+   */
+  const switching = store.switching !== null;
   const dispatch = useCallback((action: UndoableAction) => {
+    if (switching) return;
     setSession((current) => (current ? undoableReducer(current, action) : current));
-  }, []);
+  }, [switching]);
 
   const run = useCallback(
     async (requested: OrderInput, options?: { candidateCount?: number }, settledPairs?: (teamId: string) => Promise<PairSetting[]>) => {
       const runner = runnerRef.current;
-      if (!runner) return;
+      if (!runner || switching) return;
       // A game that contradicts itself (two player-count kinds, a two-player Singles) is
       // never generated: the format is corrected first (FORMAT screen).
       const structure = formatStructureIssues(requested.games);
@@ -373,7 +380,7 @@ function AppShell(): React.JSX.Element {
         if (token === generationRef.current) setGenerating(false);
       }
     },
-    [toast],
+    [toast, switching],
   );
 
   /**
@@ -466,15 +473,40 @@ function AppShell(): React.JSX.Element {
         </button>
       </div>
     ) : null;
+  /**
+   * チームの切り替えは、どの入口からもここを通る。失う作業 (生成中のものも) があれば先に確かめ、保存できたときだけ
+   * 切り替えて `then` を行う。失敗・拒否の理由はストアが知らせ、画面は元のチームのまま残る。
+   */
+  const requestSwitch = (teamId: string, then?: () => void): void => {
+    const target = store.teams.find((team) => team.id === teamId);
+    if (!target || store.switching) return;
+    const go = (): void => {
+      void store.setActiveTeam(teamId).then((switched) => {
+        setTeamManagerOpen(false);
+        if (!switched) return;
+        toast.show(`${teamLabel(target.name)} に切り替えました`, 'ok');
+        then?.();
+      });
+    };
+    if (switchDiscardsWork(store.activeTeamId, teamId, unsaved || generating)) setConfirmSwitch({ name: target.name, go });
+    else go();
+  };
   const notices = (
     <>
       {updateNotice}
-      <UnsavedChanges onDiscard={(change) => (change.returnsTo && unsaved ? setConfirmReturn(change) : change.discard())} />
+      <UnsavedChanges onSwitch={requestSwitch} />
+      {store.switching ? (
+        <div className="notice info team-switching" role="status" data-testid="team-switching">
+          <span className="spinner" aria-hidden="true" />
+          <span className="grow small-text">{store.switching}</span>
+        </div>
+      ) : null}
     </>
   );
 
   const startNewOrder = useCallback(
     (force = false) => {
+      if (switching) return;
       const start = (): void => {
         resetWorkingOrder();
         // A guest plays one order: the next one starts without them.
@@ -488,7 +520,7 @@ function AppShell(): React.JSX.Element {
       }
       start();
     },
-    [unsaved, resetWorkingOrder],
+    [unsaved, resetWorkingOrder, switching],
   );
 
   /**
@@ -853,7 +885,7 @@ function AppShell(): React.JSX.Element {
             {viewerPage === 'home' ? <ViewerHome onRegister={register} onNavigate={setPage} /> : null}
             {watching ? (
               <Suspense fallback={<p className="small-text muted">読み込み中…</p>}>
-                <MatchesEntry key={viewerPage} page={viewerPage as 'watch' | 'live' | 'matches'} onNavigate={setPage} />
+                <MatchesEntry key={viewerPage} page={viewerPage as 'watch' | 'live' | 'matches'} />
               </Suspense>
             ) : null}
             {viewerPage === 'analytics' ? (
@@ -903,6 +935,7 @@ function AppShell(): React.JSX.Element {
   const hasActionBar =
     page === 'setup' || page === 'result' || page === 'players' || page === 'formats';
   const wide = page === 'home' || page === 'setup' || page === 'result' || page === 'analytics' || page === 'matches' || page === 'live' || page === 'watch';
+  const teamless = page === 'matches' || page === 'live' || page === 'watch';
   const backTarget = BACK_TARGETS[page];
   const activeTab = TAB_FOR_PAGE[page] ?? page;
   const teamName = store.activeTeam?.name ?? 'チーム未設定';
@@ -952,10 +985,12 @@ function AppShell(): React.JSX.Element {
         {notices}
         {/* Keyed by the screen: its sections enter in a short stagger (CSS, `.page-view`).
             チームに属する画面は使用中のチームも鍵に含める: 切替の前後で画面が作り直され、
-            元のチームの選手の絞り込みや選択が新しいチームに残らない (観戦の画面はチームに依存しない)。 */}
+            元のチームの選手の絞り込みや選択が新しいチームに残らない (観戦の画面はチームに依存せず、切替を待つ間も使える)。 */}
         <div
           className="page-view"
-          key={page === 'matches' || page === 'live' || page === 'watch' ? page : `${page}:${store.activeTeamId}`}
+          key={teamless ? page : `${page}:${store.activeTeamId}`}
+          // 作り直さずに止める: 切り替えられなかったとき、入力中の内容もそのまま続けられる。
+          inert={switching && !teamless}
         >
         {page === 'home' ? (
           <HomePage
@@ -1049,9 +1084,13 @@ function AppShell(): React.JSX.Element {
             <AnalyticsEntry onNavigate={setPage} />
           </Suspense>
         ) : null}
-        {page === 'matches' || page === 'live' || page === 'watch' ? (
+        {teamless ? (
           <Suspense fallback={<p className="small-text muted">読み込み中…</p>}>
-            <MatchesEntry key={page} page={page} onNavigate={setPage} />
+            <MatchesEntry
+              key={page}
+              page={page as 'watch' | 'live' | 'matches'}
+              onOrder={(teamId) => (teamId === store.activeTeamId ? setPage('setup') : requestSwitch(teamId, () => setPage('setup')))}
+            />
           </Suspense>
         ) : null}
         </div>
@@ -1084,7 +1123,7 @@ function AppShell(): React.JSX.Element {
 
       {showChangelog ? <ChangelogSheet onClose={() => setShowChangelog(false)} /> : null}
 
-      {teamManagerOpen ? <TeamManager hasUnsavedWork={unsaved} onClose={() => setTeamManagerOpen(false)} /> : null}
+      {teamManagerOpen ? <TeamManager onSwitch={requestSwitch} onClose={() => setTeamManagerOpen(false)} /> : null}
 
       {/* ほかのダイアログ (どの画面のシートも) が開いている間は出さず、閉じてから案内する。 */}
       {otherDialogOpen ? null : whatsNewSheet}
@@ -1104,17 +1143,16 @@ function AppShell(): React.JSX.Element {
         />
       ) : null}
 
-      {confirmReturn ? (
+      {confirmSwitch ? (
         <ConfirmDialog
           title="チームを切り替える"
-          message={`作業中のオーダーに保存されていない変更があります。${confirmReturn.label}を取り消すと、使用中のチームが ${confirmReturn.returnsTo} に戻り、このオーダーは破棄されます。残す場合は結果画面で保存または確定してください。`}
+          message={`作業中のオーダーに保存されていない変更があります。${teamLabel(confirmSwitch.name)} に切り替えると破棄されます。残す場合は結果画面で保存または確定してください。`}
           confirmLabel="破棄して切り替える"
           destructive
-          onCancel={() => setConfirmReturn(null)}
+          onCancel={() => setConfirmSwitch(null)}
           onConfirm={() => {
-            const change = confirmReturn;
-            setConfirmReturn(null);
-            change.discard();
+            setConfirmSwitch(null);
+            confirmSwitch.go();
           }}
         />
       ) : null}

@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { orderOwnershipIssue } from './ownership';
+import { orderOwnershipIssue, switchDiscardsWork, teamLabel } from './ownership';
 import type { Player } from '../types';
 
 const person = (id: string, teamId: string): Player => ({
@@ -53,5 +53,20 @@ describe('orderOwnershipIssue', () => {
     expect(
       orderOwnershipIssue({ activeTeamId: 'A', input: { teamId: 'A', players: [...input.players, person('b1', 'B')] }, record: null })?.reason,
     ).toBe('playerTeam');
+  });
+});
+
+describe('使用中のチームを変えるときの、破棄の確認', () => {
+  it.each([
+    ['別のチームへ移り、作業がある', 'A', 'B', true, true],
+    ['作業がない', 'A', 'B', false, false],
+    ['同じチームのまま (設定だけの取り消しなど)', 'A', 'A', true, false],
+    ['チームがなくなる', 'A', null, true, true],
+  ])('%s', (_label, from, to, work, expected) => {
+    expect(switchDiscardsWork(from, to, work)).toBe(expected);
+  });
+
+  it('名前が空・空白だけのチームには、代わりの名前を示す (判定には使わない)', () => {
+    expect(['', ' 　', 'チームA'].map(teamLabel)).toEqual(['(名称未設定)', '(名称未設定)', 'チームA']);
   });
 });

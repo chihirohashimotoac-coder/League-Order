@@ -408,7 +408,7 @@ describe('2 つのタブからの保存', () => {
     await act(async () => {
       await a().saveTeam({ id: 'team_other', name: '別のチーム', createdAt: 9 }, null);
       await a().updateSettings(add('先'));
-      await a().updateSettings({ activeTeamId: 'team_other' });
+      await a().setActiveTeam('team_other');
     });
     await act(async () => {
       await b().updateSettings(add('後'));
@@ -690,7 +690,8 @@ describe('2 つのタブからの保存', () => {
     await withoutSpace(async () => {
       await a().setActiveTeam('team_other');
     });
-    expect(a().activeTeamId).toBe('team_other');
+    expect(a().activeTeamId).toBe(seed.teams[0].id);
+    expect(unsavedOf(a())).toEqual(['チーム「別のチーム」への切り替え']);
     await act(async () => a().createTeamSetup({ id: 'team_new', name: '新しいチーム', createdAt: 10 }, [], { ...seed.formats[0], id: 'fmt_new', teamId: 'team_new' }));
     expect(a().activeTeamId).toBe('team_new');
     expect(a().unsaved).toEqual([]);
@@ -862,14 +863,15 @@ describe('未保存の変更と、その間に保存できた変更', () => {
 
   const OTHER = { id: 'team_other', name: '別のチーム', createdAt: 9 };
 
-  it('保存できなかったチームの切り替えは、断られた後の読み直しでも正本の写しに混ざらない (取り消すと元のチーム)', async () => {
+  it('保存できなかったチームの切り替えは、画面にも正本の写しにも混ざらず、断られた後の読み直しでも残る', async () => {
     const a = await openTab();
     await storing(() => a().saveTeam(OTHER, null));
     await failing(() => a().setActiveTeam(OTHER.id));
+    expect([a().activeTeamId, a().settings.activeTeamId]).toEqual([seed.teams[0].id, seed.teams[0].id]);
     await refusedDeletion(a);
-    expect(a().activeTeamId).toBe(OTHER.id);
+    expect(unsavedOf(a())).toEqual(['チーム「別のチーム」への切り替え']);
     await act(async () => a().unsaved[0].discard());
-    expect(a().activeTeamId).toBe(seed.teams[0].id);
+    expect([a().activeTeamId, a().unsaved]).toEqual([seed.teams[0].id, []]);
     expect((await stored()).settings.activeTeamId).toBe(seed.teams[0].id);
   });
 
@@ -878,9 +880,116 @@ describe('未保存の変更と、その間に保存できた変更', () => {
     await storing(() => a().saveTeam(OTHER, null));
     await failing(() => a().setActiveTeam(OTHER.id));
     await failing(() => a().updateSettings({ lastPreset: 'WIN_FIRST' }));
+    expect(a().unsaved).toHaveLength(2);
     await act(async () => a().deleteTeam(OTHER.id));
+    expect(a().unsaved).toHaveLength(1);
     await storing(() => a().unsaved[0].retry());
     expect((await stored()).settings).toMatchObject({ activeTeamId: seed.teams[0].id, lastPreset: 'WIN_FIRST' });
+  });
+
+  /** 切り替えは保存先に書けたが、その応答だけを待たせる。 */
+  function lateSwitch(): { written: Promise<void>; answer(): void } {
+    const write = Repository.prototype.updateSettings;
+    let answer = (): void => undefined;
+    let wrote = (): void => undefined;
+    const written = new Promise<void>((resolve) => (wrote = resolve));
+    const held = new Promise<void>((resolve) => (answer = resolve));
+    vi.spyOn(Repository.prototype, 'updateSettings').mockImplementationOnce(async function (this: Repository, ...args) {
+      const result = await write.apply(this, args);
+      wrote();
+      await held;
+      return result;
+    });
+    return { written, answer: () => answer() };
+  }
+
+  it('切り替えの遅い応答が復元の後に届いても、復元したデータの表示を変えない', async () => {
+    const a = await openTab();
+    await storing(() => a().saveTeam(OTHER, null));
+    const late = lateSwitch();
+    let switching: Promise<boolean> | null = null;
+    await act(async () => {
+      switching = a().setActiveTeam(OTHER.id);
+      await late.written;
+    });
+    expect([a().activeTeamId, a().switching]).toEqual([seed.teams[0].id, expect.stringContaining('別のチーム')]);
+    const restored = { ...seed, teams: [...seed.teams, OTHER] };
+    await act(async () => a().replaceEverything(restored));
+    expect(a().switching).toBeNull();
+    await act(async () => {
+      late.answer();
+      await switching;
+    });
+    expect(a().activeTeamId).toBe(seed.teams[0].id);
+    expect((await stored()).settings.activeTeamId).toBe(seed.teams[0].id);
+  });
+
+  it('切り替えの遅い失敗が復元の後に届いても、復元したデータの未保存の変更にしない', async () => {
+    const a = await openTab();
+    await storing(() => a().saveTeam(OTHER, null));
+    let fail = (_error: Error): void => undefined;
+    vi.spyOn(Repository.prototype, 'updateSettings').mockImplementationOnce(() => new Promise((_resolve, reject) => (fail = reject)));
+    let switching: Promise<boolean> | null = null;
+    await act(async () => {
+      switching = a().setActiveTeam(OTHER.id);
+    });
+    await act(async () => a().replaceEverything({ ...seed, teams: [...seed.teams, OTHER] }));
+    await act(async () => {
+      fail(new DOMException('quota', 'QuotaExceededError'));
+      expect(await switching).toBe(false);
+    });
+    expect([a().activeTeamId, a().unsaved]).toEqual([seed.teams[0].id, []]);
+  });
+
+  it('同じデータを読み直しただけなら、その後に届いた保存の結果も画面に入れる', async () => {
+    const a = await openTab();
+    const write = Repository.prototype.savePlayer;
+    let answer = (): void => undefined;
+    const held = new Promise<void>((resolve) => (answer = resolve));
+    vi.spyOn(Repository.prototype, 'savePlayer').mockImplementationOnce(async function (this: Repository, ...args) {
+      const result = await write.apply(this, args);
+      await held;
+      return result;
+    });
+    let saving: Promise<boolean> | null = null;
+    await act(async () => {
+      saving = a().savePlayer({ ...playerIn(a()), name: '後で保存' });
+    });
+    await act(async () => a().reload());
+    await act(async () => {
+      answer();
+      expect(await saving).toBe(true);
+    });
+    expect([playerIn(await stored()).name, playerIn(a()).name]).toEqual(['後で保存', '後で保存']);
+  });
+
+  it('続けて頼んだ切り替えは、頼んだ順に 1 つずつ保存し、正本と画面が最後の 1 つにそろう', async () => {
+    const a = await openTab();
+    await storing(() => a().saveTeam(OTHER, null));
+    await storing(() => a().saveTeam({ id: 'team_third', name: '3 つ目', createdAt: 10 }, null));
+    const late = lateSwitch();
+    const writes = vi.mocked(Repository.prototype.updateSettings);
+    await act(async () => {
+      const both = [a().setActiveTeam(OTHER.id), a().setActiveTeam('team_third')];
+      await late.written;
+      expect(writes).toHaveBeenCalledTimes(1);
+      late.answer();
+      expect(await Promise.all(both)).toEqual([true, true]);
+    });
+    vi.restoreAllMocks();
+    expect([a().activeTeamId, (await stored()).settings.activeTeamId, a().switching]).toEqual(['team_third', 'team_third', null]);
+  });
+
+  it('切り替えの保存中に、同じチームをもう一度頼んでも、書くのは 1 回だけ', async () => {
+    const a = await openTab();
+    await storing(() => a().saveTeam(OTHER, null));
+    const write = vi.spyOn(Repository.prototype, 'updateSettings');
+    await act(async () => {
+      expect(await Promise.all([a().setActiveTeam(OTHER.id), a().setActiveTeam(OTHER.id)])).toEqual([true, true]);
+    });
+    expect(write).toHaveBeenCalledTimes(1);
+    vi.restoreAllMocks();
+    expect(a().activeTeamId).toBe(OTHER.id);
   });
 
   it('別のタブが消したチームへの切り替えは、断って保存しない', async () => {

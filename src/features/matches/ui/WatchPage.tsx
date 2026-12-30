@@ -4,7 +4,6 @@ import { Icon } from '../../../components/icons';
 import { SPLIT_QUERY, useMediaQuery } from '../../../components/useMediaQuery';
 import { useAppStore } from '../../../state/appStore';
 import type { WatchSettings } from '../../../domain/types';
-import type { Page } from '../../../navigation';
 import { KNOWN_LEAGUES } from '../../../integrations/n01/leagueRegistry';
 import { defaultSeasonId, isBeforeStart, previousSeasons, seasonNote, seasonStatusLabel } from '../../../integrations/n01/seasonResolver';
 import type { N01TournamentSummary } from '../../../integrations/n01/types';
@@ -89,7 +88,8 @@ export interface StatsView {
 // Every player n01 lists is shown by default; the minimum legs is a filter the viewer turns on.
 const STATS_VIEW: StatsView = { query: '', sort: 'avg', reverse: false, division: 'all', qualified: false, allColumns: false };
 
-export default function WatchPage({ initialTab, onNavigate }: { initialTab: WatchTab; onNavigate?: (page: Page) => void }): React.JSX.Element {
+/** `onOrder`: そのチームの次戦オーダーの設定へ (使用中のチームでなければ、切り替えてから)。 */
+export default function WatchPage({ initialTab, onOrder }: { initialTab: WatchTab; onOrder?: (teamId: string) => void }): React.JSX.Element {
   const store = useAppStore();
   const factory = useMatchesApiFactory();
   const link = useWatchLink();
@@ -756,12 +756,10 @@ export default function WatchPage({ initialTab, onNavigate }: { initialTab: Watc
                 teamId={player.teamId}
                 data={data.value}
                 api={api}
-                orderTeamName={player.teamId && teamMap.has(player.teamId) && onNavigate ? (data.value.season.teams.get(player.teamId) ?? null) : null}
+                orderTeamName={player.teamId && teamMap.has(player.teamId) && onOrder ? (data.value.season.teams.get(player.teamId) ?? null) : null}
                 onOrder={() => {
                   const own = player.teamId ? teamMap.get(player.teamId) : undefined;
-                  if (!own || !onNavigate) return;
-                  if (store.activeTeamId !== own) store.setActiveTeam(own);
-                  onNavigate('setup');
+                  if (own) onOrder?.(own);
                 }}
                 onTeam={(id) => {
                   setPlayer(null);

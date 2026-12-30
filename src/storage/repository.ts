@@ -143,6 +143,11 @@ export class Repository {
     return next;
   }
 
+  /** 同じ世代のデータを読んだインスタンスか (読み直しただけなら同じ、データ全体を置き換えたら別)。 */
+  sharesDataWith(other: Repository): boolean {
+    return this.epoch === other.epoch;
+  }
+
   /** 新しい版のタブに保存先を譲る。以後、このページからは読み書きできない。 */
   close(): void {
     this.backend.close();
