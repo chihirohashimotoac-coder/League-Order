@@ -152,7 +152,7 @@ export type SaveOutcome = 'stored' | 'incomplete' | 'newer' | 'failed';
  * 欠けがある。`replaced`: 有効な再試合に置き換えられた行 (消えたとは数えない)。`listed`: 一覧にあったすべての行
  * (`matches` は、枠ごとに選んだ後の行)。
  * shortcut: 公式結果と行が合わないカード (未入力・不戦・手入力) のゲームを n01 が削除すると、
- * 合うまで保存は更新されない (削除と欠けを区別できない)。
+ * 合うまで保存も画面も更新されない (削除と欠けを区別できない)。
  */
 export async function saveSnapshot(snapshot: Omit<MoneyballSnapshot, 'key'>, matches: readonly MoneyballMatchInput[], replaced: ReadonlySet<string> = new Set(), listed: ReadonlySet<string> = new Set(matches.map((match) => match.matchId))): Promise<SaveOutcome> {
   const outcome = await writeDb(
