@@ -833,8 +833,7 @@ export function AppStoreProvider({ children }: { children: ReactNode }): React.J
         const sample = buildSeed();
         const next = await confirmed(async (from) => {
           const replaced = from.fork();
-          const settings = await replaced.replaceAll(sample, { onlyIfEmpty: true });
-          return { replaced, loaded: { ...sample, settings } };
+          return { replaced, loaded: { ...sample, ...(await replaced.replaceAll(sample, { onlyIfEmpty: true })) } };
         });
         setRepository(next.replaced);
         adopt(() => ({ ...next.loaded, n01Cache: [] }));

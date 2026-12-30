@@ -139,7 +139,38 @@ const isThrowOrder = (value: unknown): boolean => allRows(value, (row) => isId(r
 const isPrediction = (value: unknown): boolean =>
   hasNumbers(value, ['expectedGames', 'gameCount']) &&
   typeof (value as Record<string, unknown>).opponentName === 'string' &&
-  allRows((value as Record<string, unknown>).games, (row) => isId(row.gameId) && Array.isArray(row.reasons) && row.reasons.every((reason) => typeof reason === 'string'));
+  allRows((value as Record<string, unknown>).games, (row) => isId(row.gameId) && hasNumbers(row, ['probability', 'opponentStrength']) && Array.isArray(row.reasons) && row.reasons.every((reason) => typeof reason === 'string'));
+
+/** 値がすべて `check` を満たすレコードか。 */
+const allValues = (value: unknown, check: (row: Record<string, unknown>) => boolean): boolean => isRecord(value) && allRows(Object.values(value), check);
+
+const isLikely = (value: unknown): boolean => allRows(value, (row) => typeof row.name === 'string' && isFiniteNumber(row.probability));
+
+/** 相手の情報 (`OpponentContext`): 開いたとき・手で直したときの勝率の計算が読む項目。版 2 で増えた項目は、なくてもよい。 */
+const isOpponent = (value: unknown): boolean =>
+  hasNumbers(value, ['version', 'leagueMeanPpr']) &&
+  hasStrings(value, ['opponentName', 'orderConfidence', 'confidence']) &&
+  allValues((value as Record<string, unknown>).players, (row) => hasNumbers(row, ['strength', 'legs', 'formAdjustment', 'first9Adjustment']) && optional(row.first9Excess, isFiniteNumber)) &&
+  allValues(
+    (value as Record<string, unknown>).games,
+    (row) =>
+      hasStrings(row, ['confidence']) &&
+      hasNumbers(row, ['numPart', 'samples']) &&
+      [row.legsToWin, row.startScore].every((entry) => optional(entry, isFiniteNumber)) &&
+      allRows(row.sides, (side) => hasNumbers(side, ['strength', 'probability']) && optional(side.members, (members) => allRows(members, (member) => hasNumbers(member, ['strength', 'finish'])))) &&
+      isLikely(row.likely) &&
+      optional(row.order, (order) => hasNumbers(order, ['samples']) && isLikely((order as Record<string, unknown>).leaders)),
+  );
+
+/** 戦力の根拠 (`StrengthBasis`)。 */
+const isStrengthBasis = (value: unknown): boolean =>
+  isRecord(value) &&
+  allRows(value.seasons, (row) => typeof row.title === 'string') &&
+  allValues(value.players, (row) => hasArrays(row, ['seasons']) && hasStrings(row, ['origin', 'confidence']) && hasNumbers(row, ['legs']) && [row.ppr, row.currentPpr].every((entry) => optional(entry, isFiniteNumber)));
+
+/** 役割ごとの実績 (`RoleStrengthContext`)。 */
+const isRoleStrength = (value: unknown): boolean =>
+  isRecord(value) && allValues(value.players, (row) => optional(row.evidence, (evidence) => allValues(evidence, (cell) => hasNumbers(cell, ['games', 'weight', 'sum']))));
 
 /** 出場回数の一覧 (`kinds`: 種目別の回数の項目名) が、割り当てを数えたものと同じか。違えば、反映で誤った累計になる。 */
 function countsAssignments(games: Record<string, unknown>[], assignments: Record<string, unknown>[], list: unknown, kinds: 'byKind' | 'countByKind'): boolean {
@@ -153,7 +184,10 @@ function countsAssignments(games: Record<string, unknown>[], assignments: Record
       expected.set(id, tally);
     }
   }
-  const listed = (list as Record<string, unknown>[]).filter((row) => row.count !== 0);
+  const rows = list as Record<string, unknown>[];
+  const listed = rows.filter((row) => row.count !== 0);
+  // 出場していない選手の行には、種目別の回数もない。
+  if (rows.some((row) => row.count === 0 && !(isRecord(row[kinds]) && Object.values(row[kinds]).every((count) => count === 0)))) return false;
   return listed.length === expected.size && listed.every((row) => sameValue({ count: row.count, byKind: row[kinds] }, expected.get(row.playerId)));
 }
 
@@ -163,6 +197,9 @@ function isReopenable(input: Record<string, unknown>, solution: Record<string, u
     allRows(input.pairs, (row) => isId(row.a) && isId(row.b)) &&
     allRows(input.locks, (row) => isId(row.gameId) && isId(row.playerId) && isCount(row.slotIndex)) &&
     isRecord(input.settings) &&
+    optional(input.opponent, isOpponent) &&
+    optional(input.strengthBasis, isStrengthBasis) &&
+    optional(input.roleStrength, isRoleStrength) &&
     allRows(solution.warnings, (row) => typeof row.message === 'string') &&
     hasArrays(solution, ['tallies']) &&
     allRecords(solution.tallies, 'playerId') &&
@@ -191,7 +228,7 @@ function hasLineup(games: unknown, assignments: unknown): boolean {
     allRecords(row.games, 'id') &&
     allRows(row.games, (game) => hasArrays(game, ['kinds']) && typeof game.name === 'string' && hasNumbers(game, ['order', 'playerCount'])) &&
     allRecords(row.players, 'id') &&
-    allRows(row.players, (player) => typeof player.name === 'string') &&
+    allRows(row.players, (player) => typeof player.name === 'string' && isRecord(player.skills) && isCount(player.seasonAppearances) && isKindCounts(player.seasonAppearancesByKind) && optional(player.rating, isFiniteNumber)) &&
     allRecords(row.participants, 'playerId') &&
     allRows(row.participants, (entry) => hasArrays(entry, ['excludedGameIds', 'excludedKinds'])) &&
     allRecords((assignments as Record<string, unknown>).assignments, 'gameId') &&

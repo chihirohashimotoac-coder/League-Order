@@ -571,9 +571,10 @@ export class Repository {
    * データベース全体を置き換える (JSON の取り込み・サンプル・全データ削除)。1 回のまとめ書きなので、
    * 書き込みに失敗しても空にはならず、元のデータが残る。`seen` (確認画面に示した内容) があれば、
    * それから何か変わっていたときは置き換えずに断る。`onlyIfEmpty` (サンプル) は、使用中のチーム以外の
-   * 保存済みの設定 (観戦・自分・注目など) を残す。保存した設定を返す。
+   * 保存済みの設定 (観戦・自分・注目など) と、チームに属さない共有フォーマットを残す。
+   * 保存した設定とフォーマットを返す。
    */
-  async replaceAll(snapshot: Snapshot, options: { onlyIfEmpty?: boolean; seen?: Snapshot } = {}): Promise<AppSettings> {
+  async replaceAll(snapshot: Snapshot, options: { onlyIfEmpty?: boolean; seen?: Snapshot } = {}): Promise<Pick<Snapshot, 'settings' | 'formats'>> {
     const epoch: EpochRecord = { id: EPOCH_ID, value: createId('epoch') };
     const saved = await this.mutate(
       STORE_NAMES,
@@ -587,17 +588,19 @@ export class Repository {
         if (options.seen && !sameValue((await this.snapshotIn(tx)).snapshot, options.seen)) {
           throw conflict('確認を開いた後に、別のタブでこの端末のデータが変わりました。まだ置き換えていません。示し直した件数を確認してください。');
         }
+        const kept = options.onlyIfEmpty ? (await tx.getAll<LeagueFormat>('formats')).filter((format) => format.teamId === null).map(normaliseFormat) : [];
+        const formats = [...snapshot.formats, ...kept];
         applyBatch(tx, [
           { store: 'teams', clear: true, put: snapshot.teams },
           { store: 'players', clear: true, put: snapshot.players },
-          { store: 'formats', clear: true, put: snapshot.formats },
+          { store: 'formats', clear: true, put: formats },
           { store: 'pairs', clear: true, put: snapshot.pairs },
           { store: 'orders', clear: true, put: snapshot.orders },
           { store: 'seasonCommits', clear: true, put: snapshot.seasonCommits },
           { store: 'settings', clear: true, put: [{ id: SETTINGS_ID, ...settings } as SettingsRecord, epoch] },
           { store: 'n01Cache', clear: true },
         ]);
-        return settings;
+        return { settings, formats };
       },
       // 空の保存先への書き込み (サンプル) は、失うものがないので排他を求めない。
       { exclusive: !options.onlyIfEmpty },

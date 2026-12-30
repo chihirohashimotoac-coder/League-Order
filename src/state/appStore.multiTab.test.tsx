@@ -713,6 +713,17 @@ describe('2 つのタブからの保存', () => {
     for (const settings of [a().settings, (await stored()).settings]) expect(settings).toMatchObject({ lastPreset: 'WIN_FIRST', followed: [{ name: '選手' }] });
   });
 
+  it('共有フォーマットだけが残る保存先でサンプルを読み込んでも、共有フォーマットは消えない', async () => {
+    const shared = { ...seed.formats[0], id: 'fmt_shared', teamId: null };
+    const other = new Repository(await openBackend());
+    await other.loadAll();
+    await other.replaceAll({ teams: [], players: [], pairs: [], orders: [], seasonCommits: [], formats: [shared], settings: { ...seed.settings, activeTeamId: null } });
+    const a = await openTab();
+    await act(async () => a().loadSample());
+    for (const formats of [a().formats, (await stored()).formats]) expect(formats).toContainEqual(shared);
+    expect(a().teams).toHaveLength(1);
+  });
+
   it('サンプルを読み込んでも、観戦と自分の設定は残る', async () => {
     const a = await openTab();
     await act(async () => {

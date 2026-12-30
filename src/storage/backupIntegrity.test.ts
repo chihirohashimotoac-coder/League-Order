@@ -6,6 +6,7 @@ import { DEFAULT_SETTINGS, type Snapshot } from './repository';
 import { FORMAT_TEMPLATES, buildSeed, formatFromTemplate } from './seed';
 import { createVersion } from '../domain/orders/lifecycle';
 import { generateOrder } from '../optimizer/generateOrder';
+import { previewScenarios } from '../preview/scenarios';
 
 /**
  * 復元は全置換なので、読み落としたものは無言で消える。欠落・壊れた要素・矛盾は置き換える前に断り、旧版や
@@ -26,6 +27,8 @@ function errorsOf(raw: string): string {
   expect(result.ok).toBe(false);
   return result.ok ? '' : result.errors.join('\n');
 }
+
+const OPPONENT = { version: 2, generatedAt: 1, matchId: null, matchDate: null, opponentName: '相手', leagueMeanPpr: 50, players: {}, games: {}, orderConfidence: 'LOW', confidence: 'LOW' };
 
 function committed(): Snapshot {
   const seed = buildSeed();
@@ -193,6 +196,15 @@ describe('設定は、許可した項目を型と範囲を確かめて戻す', (
     ['版の種目別の回数 (割り当てと合わない)', (data: Record<string, Json[]>) => void (((data.orders[0].versions as Json[])[0].appearances as Json[])[0].byKind = { SINGLES: 9999 })],
     ['版の出場者 (割り当てにいない)', (data: Record<string, Json[]>) => void (((data.orders[0].versions as Json[])[0].appearances as Json[]) .push({ playerId: 'x', count: 1, byKind: {} }))],
     ['集計の回数 (割り当てと合わない)', (data: Record<string, Json[]>) => void (solution(data).tallies = [{ playerId: data.players[0].id, count: 9999, countByKind: {} }])],
+    ['集計の、割り当てにいない選手の種目別の回数', (data: Record<string, Json[]>) => void (solution(data).tallies as Json[]).push({ playerId: data.players[3].id, count: 0, countByKind: { SINGLES: 999 }, seasonBefore: 0, seasonTotal: 0, maxConsecutive: 0 })],
+    ['版の 0 回の出場', (data: Record<string, Json[]>) => void ((data.orders[0].versions as Json[])[0].appearances as Json[]).push({ playerId: data.players[3].id, count: 0, byKind: { SINGLES: 999 } })],
+    ['選手の適性 (skills)', (data: Record<string, Json[]>) => void delete (input(data).players as Json[])[0].skills],
+    ['選手の累計', (data: Record<string, Json[]>) => void delete (input(data).players as Json[])[0].seasonAppearancesByKind],
+    ['相手の情報の中身', (data: Record<string, Json[]>) => void (input(data).opponent = {})],
+    ['相手のゲームの分布', (data: Record<string, Json[]>) => void (input(data).opponent = { ...OPPONENT, games: { g1: { sides: [] } } })],
+    ['相手の情報の選手の中の null', (data: Record<string, Json[]>) => void (input(data).opponent = { ...OPPONENT, players: { x: null } })],
+    ['戦力の根拠の中身', (data: Record<string, Json[]>) => void (input(data).strengthBasis = {})],
+    ['役割ごとの実績の中身', (data: Record<string, Json[]>) => void (input(data).roleStrength = {})],
     ['版の対戦情報 (match)', (data: Record<string, Json[]>) => void delete ((data.orders[0].versions as Json[])[0]).match],
     ['版の集計 (tallies)', (data: Record<string, Json[]>) => void delete ((data.orders[0].versions as Json[])[0]).tallies],
   ])('オーダーに「%s」の欠けや誤りがあれば、開けないものとして除き、件数を知らせる', (_label, change) => {
@@ -218,6 +230,28 @@ describe('設定は、許可した項目を型と範囲を確かめて戻す', (
     if (!parsed.ok) throw new Error(parsed.errors.join());
     expect(parsed.warnings).toEqual([]);
     expect(parsed.snapshot.orders[0].versions[0].appearances).toEqual(order.versions[0].appearances);
+  });
+
+  it('相手の情報があるオーダーと、出場しない選手の 0 回の集計は、そのまま読む', () => {
+    const result = parseBackup(edited((data) => {
+      input(data).opponent = OPPONENT;
+      (solution(data).tallies as Json[]).push({ playerId: data.players[3].id, count: 0, countByKind: { SINGLES: 0 }, seasonBefore: 0, seasonTotal: 0, maxConsecutive: 0 });
+    }, uncommitted()));
+    if (!result.ok) throw new Error(result.errors.join());
+    expect(result.snapshot.orders[0].input.opponent).toEqual(OPPONENT);
+  });
+
+  it.each(previewScenarios().map((scenario) => [scenario.id, scenario.input] as const))('相手の情報と投順モデルを使ったオーダーは、そのまま戻る (%s)', (_id, input) => {
+    const seed = buildSeed();
+    const teamId = seed.teams[0].id;
+    const result = generateOrder({ ...input, teamId }, { candidateCount: 1, timeLimitMs: 100 });
+    if (!result.ok) throw new Error('生成できません');
+    const [solution] = result.candidates;
+    const base = finalizedOrder(seed, 'ord_1', seed.players[0].id);
+    const parsed = parseBackup(serialiseBackup({ ...seed, orders: [{ ...base, input: { ...input, teamId }, solution, versions: [] }] }));
+    if (!parsed.ok) throw new Error(parsed.errors.join());
+    expect(parsed.warnings).toEqual([]);
+    expect(parsed.snapshot.orders).toHaveLength(1);
   });
 
   it('対戦情報ができる前のオーダーは、そのまま読む', () => {
