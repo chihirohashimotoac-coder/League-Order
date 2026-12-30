@@ -1249,6 +1249,26 @@ input[type='range'] {
   margin-top: 1px;
 }
 
+.notice.unsaved-changes {
+  flex-direction: column;
+  gap: 4px;
+}
+
+.notice.unsaved-changes ul {
+  width: 100%;
+  padding: 0;
+  list-style: none;
+}
+
+.notice.unsaved-changes li {
+  gap: 8px;
+}
+
+.notice.unsaved-changes li > :first-child {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
 .notice ul {
   margin: 4px 0 0;
   padding-left: 18px;

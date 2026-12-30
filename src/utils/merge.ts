@@ -33,3 +33,11 @@ export function rebase<T extends object>(base: T, next: T, current: T): T {
   }
   return result as T;
 }
+
+/** `base` から `next` へ変えた項目のうち、`current` では元の値でも変えた値でもないものがあるか。 */
+export function clashes<T extends object>(base: T, next: T, current: T): boolean {
+  const [from, to, now] = [base, next, current] as Record<string, unknown>[];
+  return [...new Set([...Object.keys(from), ...Object.keys(to)])].some(
+    (key) => !sameValue(from[key], to[key]) && !sameValue(now[key], from[key]) && !sameValue(now[key], to[key]),
+  );
+}

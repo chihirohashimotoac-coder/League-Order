@@ -25,21 +25,18 @@ import { Repository, type N01SyncChange, type SeasonChange, type Snapshot } from
 import { onConnectionEvent, StorageRefusal, type BackendKind } from '../storage/db';
 import { buildSeed } from '../storage/seed';
 import { adoptDeviceTicket } from '../storage/deviceTicket';
-import { isBlankPair } from '../domain/games/pairKey';
+import { isBlankPair, pairKey } from '../domain/games/pairKey';
 import { useToast } from '../components/ui';
-import { rescueSnapshot } from '../storage/integrity';
-import { sameValue } from '../utils/merge';
+import { rebase, sameValue } from '../utils/merge';
 
 /**
  * Application data store.
  *
- * All persistent entities live here; the optimizer and the order session never touch
- * storage. An ordinary edit updates React state first and then writes through to the
- * repository, so the UI stays responsive and keeps working if a write fails (which is
- * exactly what happens on the in-memory fallback backend).
+ * All persistent entities live here; the optimizer and the order session never touch storage.
  *
- * 書き込みの結果は 3 通り: 保存できた / 書き込みに失敗した (画面の内容は残し、失敗を知らせる) /
- * 断られた (`StorageRefusal`: 別のタブの変更と両立しない。最新の内容を読み直して知らせる)。
+ * 保存先が正本。画面 (`data`) は保存できた値を示し、書き込みに失敗した変更は `unsaved` に分けて持つ。
+ * 断られた変更 (`StorageRefusal`: 別のタブの変更と両立しない) は残さず、最新の内容を読み直す。
+ * 決まりは docs/UNSAVED_CHANGES.md。
  */
 
 export interface AppData {
@@ -56,6 +53,34 @@ export interface AppData {
 
 /** Records an n01 sync writes in one batch (see `integrations/n01/sync.ts`). */
 export type N01SyncWrite = Omit<N01SyncChange, 'activate'>;
+
+/** 保存できなかった変更 1 件 (レコードごとに 1 件。設定はまとめて 1 件)。 */
+export interface UnsavedChange {
+  key: string;
+  label: string;
+  /** 保存できたら true。できなければ理由を知らせ、一覧に残す。 */
+  retry(): Promise<boolean>;
+  discard(): void;
+}
+
+type RowKind = 'teams' | 'players' | 'formats' | 'pairs' | 'orders';
+type SettingsChange = Partial<AppSettings> | ((latest: AppSettings) => Partial<AppSettings>);
+/** 保存できなかった行。`base` は最後に保存できていた値 (新しい行なら null)、`next` はそれに変更を当てた値。 */
+interface UnsavedRow {
+  kind: RowKind;
+  base: { id: string } | null;
+  next: { id: string };
+}
+interface Unsaved {
+  rows: UnsavedRow[];
+  settings: SettingsChange[];
+}
+const NOTHING_UNSAVED: Unsaved = { rows: [], settings: [] };
+
+const withSettings = (settings: AppSettings, changes: readonly SettingsChange[]): AppSettings =>
+  changes.reduce<AppSettings>((latest, change) => ({ ...latest, ...(typeof change === 'function' ? change(latest) : change) }), settings);
+
+type SaveResult = 'stored' | 'failed' | 'refused';
 
 /** オーダーの保存の結果。`refused` は、別のタブで変わっていたので上書きしなかったとき。 */
 export type SaveOrderResult = { status: 'stored'; order: SavedOrder } | { status: 'failed' | 'refused'; message: string };
@@ -102,8 +127,8 @@ export interface AppStore extends AppData {
   retryOpen(): void;
   /** 新しい版のタブに接続を譲る。 */
   release(): void;
-  /** 保存に失敗した変更が、この画面にだけある。 */
-  hasFailedWrites: boolean;
+  /** 保存できなかった変更。正本の写し (ほかの項目) には混ぜない (docs/UNSAVED_CHANGES.md)。 */
+  unsaved: readonly UnsavedChange[];
   /** データ全体を置き換えるたびに増える。作業中の画面の状態は、これをキーに捨てる。 */
   dataset: number;
   /** この画面が読んだ後に、別のタブがデータ全体を置き換えた (保存はすべて断られる)。 */
@@ -149,7 +174,7 @@ export interface AppStore extends AppData {
    * 設定を変える。変更は**最新の**設定に当たるので、同じ操作の中のほかの変更 (まだ描画されていないもの) も、
    * 別のタブの変更も消さない。今の値から決める変更は、関数で渡す。
    */
-  updateSettings(change: Partial<AppSettings> | ((latest: AppSettings) => Partial<AppSettings>)): Promise<boolean>;
+  updateSettings(change: SettingsChange): Promise<boolean>;
   /**
    * Applies a finalized version's appearances to the season totals, idempotently.
    * Re-running it for the same version changes nothing; running it for a newer version
@@ -190,10 +215,10 @@ export interface AppStore extends AppData {
   /** 保存先の今の内容。画面が古い (データ全体が置き換えられた) か、読めなければ例外。 */
   storedSnapshot(): Promise<Snapshot>;
   /**
-   * 書き出す内容。ふだんは保存先の内容を 1 つのトランザクションで読む (画面には、別のタブの変更の一部しか
-   * ないことがある)。保存できていない変更があるか、保存先が置き換えられた・読めないときは、画面の内容 (`unsaved`)。
+   * 書き出す内容: 保存先の今の内容を 1 つのトランザクションで読む (画面の内容は混ぜない)。`replaced` は、
+   * この画面が読んだ後に別のタブが全体を置き換えていたとき。読めなければ例外。
    */
-  exportSnapshot(): Promise<{ snapshot: Snapshot; unsaved: boolean }>;
+  exportSnapshot(): Promise<{ snapshot: Snapshot; replaced: boolean }>;
 }
 
 /** 使用中のチーム: 設定のチームがなければ、最初のチーム。 */
@@ -244,8 +269,9 @@ const STORAGE_NOTICES: Partial<Record<BackendKind, string>> = {
     'このブラウザ・モードでは保存領域が使用できません。データはこのタブを閉じると失われます。JSON エクスポートで控えを取ってください。',
 };
 
-const WRITE_FAILURE_NOTICE =
-  '保存に失敗しました。表示中の内容はこのタブでは有効ですが、保存されていません。JSON エクスポートで控えを取ってください。';
+const WRITE_FAILED = '保存に失敗しました。変更は「未保存の変更」に残しています。空き容量を確かめて、再試行してください。';
+/** 確定してから画面に出す操作が失敗したとき。 */
+const NOTHING_CHANGED = '保存に失敗しました。何も変わっていません。もう一度お試しください。';
 
 /** 別のタブに「データ全体を置き換えた」と知らせる (再読み込みの案内用。保存を断るのは `Repository` の照合)。 */
 const CHANNEL = 'darts-league-order:replaced';
@@ -254,13 +280,25 @@ const CHANNEL = 'darts-league-order:replaced';
 const SEASON_WRITE_FAILED = '保存に失敗したため、シーズン累計は変更していません。もう一度お試しください。';
 
 export function AppStoreProvider({ children }: { children: ReactNode }): React.JSX.Element {
-  const [data, setData] = useState<AppData>(EMPTY);
+  /** 正本の写し: 保存できた値だけを入れる。画面に出すのは `data`。 */
+  const [saved, setSaved] = useState<AppData>(EMPTY);
   const [ready, setReady] = useState(false);
   const [connection, setConnection] = useState<StorageConnection>('opening');
   const [openAttempt, setOpenAttempt] = useState(0);
   const [backendKind, setBackendKind] = useState<BackendKind | null>(null);
-  /** Set once a write has actually failed, so a lost save is never silent (spec §24). */
-  const [writeFailed, setWriteFailed] = useState(false);
+  /** 保存できなかった変更 (ref は、描画を待たずに続く保存が読む)。 */
+  const [unsaved, showUnsaved] = useState(NOTHING_UNSAVED);
+  const unsavedRef = useRef(unsaved);
+  const setUnsaved = useCallback((change: (current: Unsaved) => Unsaved): void => {
+    unsavedRef.current = change(unsavedRef.current);
+    showUnsaved(unsavedRef.current);
+  }, []);
+  /** 保存の間だけ先に見せる変更 (ペア設定と設定)。 */
+  const [previews, setPreviews] = useState<readonly { apply: (current: AppData) => AppData }[]>([]);
+  /** 同じレコードの、いちばん後の保存。次の保存はこれを待つ。 */
+  const lastSave = useRef(new Map<string, Promise<SaveResult>>());
+  /** 保存が確定するたびに増える。読み直しの間に進んでいたら、読んだ内容は古い。 */
+  const revision = useRef(0);
   const [sessionSyncs, setSessionSyncs] = useState<Record<TeamId, number>>({});
   const [dataset, setDataset] = useState(0);
   const [outdated, setOutdated] = useState(false);
@@ -269,13 +307,6 @@ export function AppStoreProvider({ children }: { children: ReactNode }): React.J
    * 置き換えると新しいインスタンスに替わり、置き換え前から続く処理 (n01 の同期など) の書き込みは断られる。
    */
   const [repository, setRepository] = useState<Repository | null>(null);
-  /**
-   * 保存に失敗し、画面にだけ変更があるレコードと、最後に保存できていた値 (作成に失敗したものは null)。次の
-   * 保存はこの値からの差分にして、保存できなかった変更も一緒に保存する。
-   */
-  const unsavedFrom = useRef(new Map<string, { id: string } | null>());
-  /** 保存先から最後にまとめて読んだ内容。もう読めないとき (置き換え後など) に、累計と台帳をそろえて書き出す。 */
-  const lastRead = useRef<Snapshot | null>(null);
   const channelRef = useRef<BroadcastChannel | null>(null);
   const toast = useToast();
 
@@ -304,8 +335,7 @@ export function AppStoreProvider({ children }: { children: ReactNode }): React.J
       if (cancelled) return;
       setRepository(opened);
       setBackendKind(opened.backendKind);
-      lastRead.current = loaded;
-      setData(loaded);
+      setSaved(loaded);
       // 読み込みの間に、新しい版のタブが待ち始めていることがある。
       setConnection((current) => (current === 'wanted' ? current : 'open'));
       setReady(true);
@@ -331,79 +361,55 @@ export function AppStoreProvider({ children }: { children: ReactNode }): React.J
     };
   }, [repository]);
 
-  /** 書き込みの失敗 (容量不足など): 画面の内容は残し、必ず知らせる。 */
-  const reportFailure = useCallback(() => {
-    setWriteFailed(true);
-    toast.show(WRITE_FAILURE_NOTICE, 'error');
-  }, [toast]);
-
+  const data = useMemo<AppData>(
+    () =>
+      previews.reduce(
+        (current, preview) => preview.apply(current),
+        unsaved.settings.length > 0 ? { ...saved, settings: withSettings(saved.settings, unsaved.settings) } : saved,
+      ),
+    [saved, unsaved.settings, previews],
+  );
   const dataRef = useRef(data);
   dataRef.current = data;
-  const writeFailedRef = useRef(writeFailed);
-  writeFailedRef.current = writeFailed;
+  const repositoryRef = useRef(repository);
+  repositoryRef.current = repository;
+
+  /** 保存できた変更を、正本の写しに入れる。 */
+  const adopt = useCallback((change: (current: AppData) => AppData): void => {
+    revision.current += 1;
+    setSaved(change);
+  }, []);
 
   /** 書き込みを断られた: 理由を知らせ、画面を保存済みの最新の内容にそろえる。 */
   const handleRefusal = useCallback(
     async (from: Repository, refusal: StorageRefusal, notify = true): Promise<void> => {
       if (notify) toast.show(refusal.message, 'error');
-      if (refusal.kind === 'stale') setOutdated(true);
-      // 保存できていない内容が画面にだけあるときは、読み直して消さない (書き出しで控えを取れるように)。
-      if (refusal.kind === 'stale' || writeFailedRef.current) return;
+      // この画面がすでに読み直した・置き換えた後に届いた、前のデータへの保存。
+      if (repositoryRef.current !== from) return;
+      if (refusal.kind === 'stale') {
+        setOutdated(true);
+        return;
+      }
       try {
         const next = from.fork();
-        const loaded = await load(next);
+        let seen: number;
+        let loaded: AppData;
+        do {
+          seen = revision.current;
+          loaded = await load(next);
+        } while (seen !== revision.current);
         // 作業中のチームのまま読み直す: 別のタブが使用中のチームを切り替えても、この画面の未保存のオーダーを
         // 捨てない。そのチームが消えていれば切り替えず、読み直しを案内する。
         const working = activeTeamOf(dataRef.current);
-        if (!(await from.isCurrent()) || (working !== null && !loaded.teams.some((team) => team.id === working))) setOutdated(true);
-        else {
-          lastRead.current = loaded;
-          setData({ ...loaded, settings: { ...loaded.settings, activeTeamId: working ?? loaded.settings.activeTeamId } });
-        }
+        const current = await from.isCurrent();
+        if (repositoryRef.current !== from) return;
+        if (!current || (working !== null && !loaded.teams.some((team) => team.id === working))) setOutdated(true);
+        else setSaved({ ...loaded, settings: { ...loaded.settings, activeTeamId: working ?? loaded.settings.activeTeamId } });
       } catch {
         // 読み直せなくても、断ったこと自体は知らせてある。
       }
     },
     [load, toast],
-  );
-
-  /** 累計・台帳を動かした後や消した後に、書き出し用の控え (`lastRead`) を新しくする。画面には出さない。 */
-  const remember = useCallback(async (from: Repository): Promise<void> => {
-    const snapshot = await from.readSnapshot().catch(() => null);
-    if (snapshot) lastRead.current = snapshot;
-  }, []);
-
-  /**
-   * Applies a state change and persists it.
-   *
-   * A persistence failure never breaks the UI — the in-memory state stays authoritative
-   * so the captain can finish the match — but it is never swallowed either: a lost write
-   * is reported immediately and latched into `storageNotice`, because a save that only
-   * looks successful is how an order disappears on the next reload (spec §24).
-   *
-   * 競合で断られた変更は、保存できなかった変更とは違って画面に残さない: この変更だけを取り消す。
-   */
-  const write = useCallback(
-    async (update: (current: AppData) => AppData, persist: (from: Repository) => Promise<void>): Promise<boolean> => {
-      let change: { before: AppData; after: AppData } | undefined;
-      setData((current) => {
-        const after = update(current);
-        change = { before: current, after };
-        return after;
-      });
-      if (!repository) return false;
-      try {
-        await persist(repository);
-        return true;
-      } catch (error) {
-        if (error instanceof StorageRefusal) {
-          if (error.kind === 'conflict') setData((current) => (change ? undone(current, change.before, change.after) : current));
-          await handleRefusal(repository, error);
-        } else reportFailure();
-        return false;
-      }
-    },
-    [repository, handleRefusal, reportFailure],
   );
 
   const store = useMemo<AppStore>(() => {
@@ -443,52 +449,128 @@ export function AppStoreProvider({ children }: { children: ReactNode }): React.J
       data.seasonCommits.find((commit) => commit.id === orderId) ?? null;
 
     /**
-     * 1 件の編集を保存する。別のタブの変更が合わさったときは、合わせた後のレコードを画面に出す。
-     * `base` を省くと、今の画面の値を編集前の値とみなす。保存に失敗した変更が残っていれば `unsavedFrom` を使う。
+     * 変更を 1 つ保存する (docs/UNSAVED_CHANGES.md §2, §3.1)。同じ `key` の保存は順番に行う。`preview` があれば
+     * 保存の間だけ先に見せ、続けて行った変更は先の変更の上にあるので、先が成功しなければ同じ扱いにする。
      */
-    const stored = async <K extends 'teams' | 'players' | 'formats' | 'pairs'>(
+    const save = async (
+      key: string,
+      persist: (from: Repository) => Promise<() => void>,
+      onFailure: () => void,
+      { preview, quiet = false }: { preview?: (current: AppData) => AppData; quiet?: boolean } = {},
+    ): Promise<SaveResult> => {
+      if (!repository) return 'refused';
+      const shown = preview && { apply: preview };
+      if (shown) setPreviews((current) => [...current, shown]);
+      const previous = lastSave.current.get(key);
+      const saving = (async () => {
+        const before = previous && (await previous);
+        let settle: (() => void) | undefined;
+        let result: SaveResult;
+        if (key.startsWith('pairs:') && before && before !== 'stored') result = before;
+        else {
+          try {
+            settle = await persist(repository);
+            result = 'stored';
+          } catch (error) {
+            result = error instanceof StorageRefusal ? 'refused' : 'failed';
+            if (error instanceof StorageRefusal) await handleRefusal(repository, error, !quiet);
+            else if (!quiet) toast.show(WRITE_FAILED, 'error');
+          }
+        }
+        // 結果と、先に見せた変更の取り下げは、同じ描画で行う。
+        if (result === 'failed') onFailure();
+        settle?.();
+        if (shown) setPreviews((current) => current.filter((entry) => entry !== shown));
+        return result;
+      })();
+      lastSave.current.set(key, saving);
+      const result = await saving;
+      if (lastSave.current.get(key) === saving) lastSave.current.delete(key);
+      return result;
+    };
+
+    /** 1 行を保存する。`base` を省くと、今の画面の値を編集前の値とみなす。`strict` は再試行。 */
+    const saveRow = async <K extends RowKind>(
       kind: K,
       next: AppData[K][number],
       base: AppData[K][number] | null | undefined,
-      save: (known: AppData[K][number] | null) => Promise<AppData[K][number]>,
-    ): Promise<void> => {
-      const rows = data[kind] as AppData[K][number][];
-      const held = unsavedFrom.current.has(next.id);
-      const known = held ? (unsavedFrom.current.get(next.id) as AppData[K][number] | null) : base === undefined ? (rows.find((row) => row.id === next.id) ?? null) : base;
-      try {
-        const merged = await save(known);
-        // 先に始めた保存が、この保存の間に失敗した: その変更はまだ保存できていないので、画面から消さず、次に保存する。
-        if (!held && unsavedFrom.current.has(next.id)) return;
-        unsavedFrom.current.delete(next.id);
-        if (!sameValue(merged, next)) {
-          setData((current) => ({ ...current, [kind]: upsert(current[kind] as { id: string }[], merged) }));
+      { strict, quiet }: { strict?: boolean; quiet?: boolean } = {},
+    ): Promise<{ result: SaveResult; row: AppData[K][number]; message: string }> => {
+      const known: { id: string } | null = base === undefined ? ((data[kind] as { id: string }[]).find((row) => row.id === next.id) ?? null) : base;
+      let row = next;
+      let message = '';
+      const put = async (from: Repository): Promise<AppData[RowKind][number]> => {
+        switch (kind) {
+          case 'teams': return from.saveTeam(next as Team, known as Team | null, strict);
+          case 'players': return from.savePlayer(next as Player, known as Player | null, strict);
+          case 'formats': return from.saveFormat(next as LeagueFormat, known as LeagueFormat | null, strict);
+          case 'pairs': return from.savePair(next as PairSetting, known as PairSetting | null, strict);
+          default: return from.saveOrder(next as SavedOrder, known as SavedOrder | null);
         }
-      } catch (error) {
-        if (!(error instanceof StorageRefusal) && !unsavedFrom.current.has(next.id)) unsavedFrom.current.set(next.id, known);
-        throw error;
-      }
+      };
+      const show = (current: AppData, value: AppData[RowKind][number]): AppData => ({
+        ...current,
+        [kind]: kind === 'pairs' && isBlankPair(value as PairSetting) ? current.pairs.filter((pair) => pair.id !== value.id) : upsert(current[kind] as { id: string }[], value),
+        // 最初のチームは、保存と同時に使用中になる (`Repository.saveTeam`)。
+        settings: kind === 'teams' && !current.settings.activeTeamId ? { ...current.settings, activeTeamId: value.id } : current.settings,
+      });
+      const result = await save(
+        keyOf(kind, next),
+        async (from) => {
+          try {
+            row = (await put(from)) as AppData[K][number];
+          } catch (error) {
+            if (error instanceof StorageRefusal) message = error.message;
+            throw error;
+          }
+          return () => {
+            adopt((current) => show(current, row));
+            setUnsaved((current) => ({ ...current, rows: current.rows.flatMap((entry) => (keyOf(entry.kind, entry.next) === keyOf(kind, next) ? withoutSaved(entry, known, next) : [entry])) }));
+          };
+        },
+        () => setUnsaved((current) => ({ ...current, rows: withFailed(current.rows, kind, known, next) })),
+        { preview: kind === 'pairs' ? (current) => show(current, next) : undefined, quiet },
+      );
+      return { result, row, message };
+    };
+    const isStored = async (row: Promise<{ result: SaveResult }>): Promise<boolean> => (await row).result === 'stored';
+
+    /** 保存できなかった設定の変更があれば、最新の設定に重ねて一緒に保存する。 */
+    const changeSettings: AppStore['updateSettings'] = async (change) => {
+      const result = await save(
+        'settings',
+        async (from) => {
+          const changes = [...unsavedRef.current.settings, change];
+          const stored = await from.updateSettings((latest) => withSettings(latest, changes));
+          return () => {
+            // 使用中のチームは画面ごとのもの: 別のタブの切り替えには合わせない。
+            const chosen = changes.flatMap((entry) => (typeof entry === 'object' && entry.activeTeamId !== undefined ? [entry.activeTeamId] : [])).at(-1);
+            adopt((current) => ({ ...current, settings: { ...stored, activeTeamId: chosen === undefined ? current.settings.activeTeamId : chosen } }));
+            setUnsaved((current) => ({ ...current, settings: [] }));
+          };
+        },
+        () => setUnsaved((current) => ({ ...current, settings: [...current.settings, change] })),
+        { preview: (current) => ({ ...current, settings: withSettings(current.settings, [change]) }) },
+      );
+      return result === 'stored';
     };
 
-    const changeSettings: AppStore['updateSettings'] = (change) => {
-      const apply = (latest: AppSettings): AppSettings => ({ ...latest, ...(typeof change === 'function' ? change(latest) : change) });
-      let shown: AppSettings | undefined;
-      return write(
-        (current) => {
-          shown = apply(current.settings);
-          return { ...current, settings: shown };
-        },
-        async (from) => {
-          const saved = await from.updateSettings(apply);
-          // 別のタブの変更と合わさった、保存した値を画面に出す。この後の編集がすでに画面にあれば、それが保存
-          // されたときに合わせる。使用中のチームは画面ごとのものなので、別のタブの切り替えには合わせない。
-          // 保存できていない変更があれば、それを画面から消さない。
-          if (writeFailedRef.current) return;
-          setData((current) =>
-            shown && sameValue(current.settings, shown) ? { ...current, settings: { ...saved, activeTeamId: current.settings.activeTeamId } } : current,
-          );
-        },
-      );
-    };
+    const nameOf = (id: string): string => data.players.find((player) => player.id === id)?.name ?? '削除された選手';
+    const unsavedChanges: UnsavedChange[] = [
+      ...unsaved.rows.map((entry) => {
+        const { kind, base, next } = entry;
+        const title = kind === 'pairs' ? `${nameOf((next as PairSetting).a)} / ${nameOf((next as PairSetting).b)}` : kind === 'orders' ? (next as SavedOrder).title : (next as Team | Player | LeagueFormat).name;
+        return {
+          key: keyOf(kind, next),
+          label: `${ROW_LABELS[kind]}「${title}」の${base ? '変更' : '追加'}`,
+          retry: () => isStored(saveRow(kind, next as never, base as never, { strict: true })),
+          discard: () => setUnsaved((current) => ({ ...current, rows: current.rows.filter((row) => row !== entry) })),
+        };
+      }),
+      ...(unsaved.settings.length > 0
+        ? [{ key: 'settings', label: '表示・観戦などの設定', retry: () => changeSettings({}), discard: () => setUnsaved((current) => ({ ...current, settings: [] })) }]
+        : []),
+    ];
 
     /**
      * 確定してから画面に出す操作 (下記)。失敗も拒否も知らせてから投げ直すので、呼び出し側は成功を表示しない。
@@ -500,9 +582,29 @@ export function AppStoreProvider({ children }: { children: ReactNode }): React.J
         return await persist(repository);
       } catch (error) {
         if (error instanceof StorageRefusal) await handleRefusal(repository, error);
-        else reportFailure();
+        else toast.show(NOTHING_CHANGED, 'error');
         throw error;
       }
+    };
+
+    /** 消したレコードへの未保存の変更は、もう保存できないので一緒に消す。 */
+    const forget = (gone: (row: { id: string; teamId?: string | null; a?: string; b?: string }) => boolean): void =>
+      setUnsaved((current) => ({ ...current, rows: current.rows.filter((entry) => !gone(entry.next)) }));
+
+    /** 使用中のチームを保存した: 保存できていなかった古い切り替えを、その上に重ねない。 */
+    const activated = (): void =>
+      setUnsaved((current) => ({ ...current, settings: current.settings.map((change) => (typeof change === 'function' ? change : omitActiveTeam(change))).filter((change) => typeof change === 'function' || Object.keys(change).length > 0) }));
+
+    /** 削除: 消せてから画面から外す。失敗も拒否も知らせてある。 */
+    const removed = async (id: string, persist: (from: Repository) => Promise<unknown>, change: (current: AppData) => AppData): Promise<boolean> => {
+      try {
+        await confirmed(persist);
+      } catch {
+        return false;
+      }
+      adopt(change);
+      forget((row) => row.id === id || row.a === id || row.b === id);
+      return true;
     };
 
     /** シーズン累計を動かす操作。保存できたものだけを画面に出す。 */
@@ -521,11 +623,9 @@ export function AppStoreProvider({ children }: { children: ReactNode }): React.J
           await handleRefusal(repository, error, false);
           return refused(error.message);
         }
-        setWriteFailed(true);
         return refused(SEASON_WRITE_FAILED);
       }
-      void remember(repository);
-      setData((current) => ({
+      adopt((current) => ({
         ...current,
         players: (change?.updatedPlayers ?? []).reduce((acc, player) => upsert(acc, player), current.players),
         orders: change?.order
@@ -551,15 +651,11 @@ export function AppStoreProvider({ children }: { children: ReactNode }): React.J
         repository?.close();
         setConnection('released');
       },
-      hasFailedWrites: writeFailed,
+      unsaved: unsavedChanges,
       dataset,
       outdated,
       backendKind,
-      storageNotice: writeFailed
-        ? WRITE_FAILURE_NOTICE
-        : backendKind
-          ? (STORAGE_NOTICES[backendKind] ?? null)
-          : null,
+      storageNotice: backendKind ? (STORAGE_NOTICES[backendKind] ?? null) : null,
       activeTeamId,
       activeTeam,
       teamPlayers,
@@ -573,10 +669,9 @@ export function AppStoreProvider({ children }: { children: ReactNode }): React.J
         const next = repository.fork();
         const loaded = await load(next);
         adoptDeviceTicket();
-        lastRead.current = loaded;
-        unsavedFrom.current.clear();
         setRepository(next);
-        setData(loaded);
+        setSaved(loaded);
+        setUnsaved(() => NOTHING_UNSAVED);
         setOutdated(false);
         setSessionSyncs({});
         setDataset((current) => current + 1);
@@ -586,37 +681,20 @@ export function AppStoreProvider({ children }: { children: ReactNode }): React.J
 
       setActiveTeam: (teamId) => changeSettings({ activeTeamId: teamId }),
 
-      saveTeam: (team, base) =>
-        write(
-          (current) => ({
-            ...current,
-            teams: upsert(current.teams, team),
-            settings: current.settings.activeTeamId
-              ? current.settings
-              : { ...current.settings, activeTeamId: team.id },
-          }),
-          (from) => stored('teams', team, base, (known) => from.saveTeam(team, known)),
-        ),
+      saveTeam: (team, base) => isStored(saveRow('teams', team, base)),
 
       /**
-       * Deletes a team and everything scoped to it.
-       *
-       * Unlike the ordinary writes above, this one persists *before* the UI reports the
-       * team gone, and the caller awaits it. Deleting a team is confirmed, destructive
-       * and unrecoverable, so the one thing it must never do is look done and then come
-       * back: with the optimistic path the screen updated immediately while the removal
-       * was still in flight, and reopening the app in that window brought the team back
-       * with all of its data. Paying a few milliseconds here buys a deletion that means
-       * what it says.
+       * Deletes a team and everything scoped to it. The screen changes only once the removal is
+       * stored: a deletion that looks done and then comes back is the one thing it must never do.
        *
        * The new active team is saved in the same step. Previously only the in-memory copy
        * moved, leaving stored settings pointing at a team that no longer existed.
        */
       deleteTeam: async (teamId) => {
         const seen = new Set([...data.players, ...data.orders].filter((row) => row.teamId === teamId).map((row) => row.id));
-        await confirmed((from) => from.deleteTeam(teamId, seen).then(() => void remember(from)));
-
-        setData((current) => {
+        await confirmed((from) => from.deleteTeam(teamId, seen));
+        forget((row) => row.id === teamId || row.teamId === teamId);
+        adopt((current) => {
           const teams = current.teams.filter((team) => team.id !== teamId);
           return {
             ...current,
@@ -635,57 +713,35 @@ export function AppStoreProvider({ children }: { children: ReactNode }): React.J
         });
       },
 
-      savePlayer: (player, base) =>
-        write(
-          (current) => ({ ...current, players: upsert(current.players, player) }),
-          (from) => stored('players', player, base, (known) => from.savePlayer(player, known)).then(() => void remember(from)),
-        ),
+      savePlayer: (player, base) => isStored(saveRow('players', player, base)),
 
       deletePlayer: (playerId) =>
-        write(
+        removed(
+          playerId,
+          (from) => from.deletePlayer(playerId),
           (current) => ({
             ...current,
             players: current.players.filter((player) => player.id !== playerId),
             // Pair settings that reference the removed player are meaningless.
             pairs: current.pairs.filter((pair) => pair.a !== playerId && pair.b !== playerId),
           }),
-          (from) => from.deletePlayer(playerId).then(() => void remember(from)),
         ),
 
-      saveFormat: (format, base) =>
-        write(
-          (current) => ({ ...current, formats: upsert(current.formats, format) }),
-          (from) => stored('formats', format, base, (known) => from.saveFormat(format, known)),
-        ),
+      saveFormat: (format, base) => isStored(saveRow('formats', format, base)),
 
       deleteFormat: (formatId) =>
-        write(
-          (current) => ({ ...current, formats: current.formats.filter((f) => f.id !== formatId) }),
-          (from) => from.deleteFormat(formatId).then(() => void remember(from)),
+        removed(
+          formatId,
+          (from) => from.deleteFormat(formatId),
+          (current) => ({ ...current, formats: current.formats.filter((format) => format.id !== formatId) }),
         ),
 
-      savePair: (pair) =>
-        write(
-          (current) => ({ ...current, pairs: isBlankPair(pair) ? current.pairs.filter((entry) => entry.id !== pair.id) : upsert(current.pairs, pair) }),
-          (from) => stored('pairs', pair, undefined, (known) => from.savePair(pair, known)).then(() => void remember(from)),
-        ),
+      savePair: (pair) => isStored(saveRow('pairs', pair, undefined)),
 
       saveOrder: async (order, base) => {
-        try {
-          // 保存先が決める値 (反映済みの印) を含む、保存したままのオーダーを画面に出す。
-          const saved = repository ? await repository.saveOrder(order, base) : order;
-          setData((current) => ({ ...current, orders: upsert(current.orders, saved) }));
-          return { status: 'stored', order: saved };
-        } catch (error) {
-          if (error instanceof StorageRefusal) {
-            await handleRefusal(repository!, error, false);
-            return { status: 'refused', message: error.message };
-          }
-          // 保存できていないが、書き出しで控えを取れるように画面には残す。
-          setData((current) => ({ ...current, orders: upsert(current.orders, order) }));
-          setWriteFailed(true);
-          return { status: 'failed', message: WRITE_FAILURE_NOTICE };
-        }
+        // 理由は呼び出し側が示す。
+        const { result, row, message } = await saveRow('orders', order, base, { quiet: true });
+        return result === 'stored' ? { status: 'stored', order: row } : { status: result, message: result === 'failed' ? WRITE_FAILED : message };
       },
 
       deleteOrder: async (orderId) => {
@@ -708,8 +764,8 @@ export function AppStoreProvider({ children }: { children: ReactNode }): React.J
           }
           return { ok: false, reason: 'failed', message: '保存に失敗したため、削除していません。もう一度お試しください。' };
         }
-        if (repository) void remember(repository);
-        setData((current) => ({ ...current, orders: current.orders.filter((entry) => entry.id !== orderId) }));
+        adopt((current) => ({ ...current, orders: current.orders.filter((entry) => entry.id !== orderId) }));
+        forget((row) => row.id === orderId);
         return { ok: true, reason: 'deleted', message: '削除しました' };
       },
 
@@ -743,18 +799,9 @@ export function AppStoreProvider({ children }: { children: ReactNode }): React.J
         ),
 
       /*
-       * The operations below store first and update the screen afterwards, which is the
-       * opposite of the optimistic `write()` used for ordinary edits above.
-       *
-       * The split is deliberate. An ordinary edit — renaming a player, saving an order —
-       * should never make the captain wait on IO, and losing one to a failed write costs
-       * a retype. These are different: each one replaces or creates the whole database,
-       * every caller already awaits them, and each is something the captain explicitly
-       * confirmed. Updating the screen first makes them *look* finished while the write
-       * is still in flight, and reopening the app inside that window undoes them — a
-       * deleted sample comes back, a reset restores everything, a just-created team is
-       * missing. CI caught two of these, on `deleteTeam` and on 全データ削除; the rest
-       * share the shape and are corrected here rather than one failure at a time.
+       * The operations below replace or create the whole database, and the captain explicitly
+       * confirmed each. Updating the screen first would make them *look* finished while the
+       * write is still in flight, and reopening the app inside that window undoes them.
        *
        * `applyN01Sync` below already works this way.
        */
@@ -773,13 +820,11 @@ export function AppStoreProvider({ children }: { children: ReactNode }): React.J
             console.error('データの置き換え後の処理に失敗しました', error);
           }
         }
-        lastRead.current = incoming;
-        unsavedFrom.current.clear();
         setRepository(next);
         // A replace clears every store, the n01 cache included (it is re-fetchable).
-        setData({ ...incoming, n01Cache: [] });
+        adopt(() => ({ ...incoming, n01Cache: [] }));
         setSessionSyncs({});
-        setWriteFailed(false);
+        setUnsaved(() => NOTHING_UNSAVED);
         setOutdated(false);
         setDataset((current) => current + 1);
       },
@@ -791,26 +836,26 @@ export function AppStoreProvider({ children }: { children: ReactNode }): React.J
           const settings = await replaced.replaceAll(sample, { onlyIfEmpty: true });
           return { replaced, loaded: { ...sample, settings } };
         });
-        lastRead.current = next.loaded;
         setRepository(next.replaced);
-        setData({ ...next.loaded, n01Cache: [] });
+        adopt(() => ({ ...next.loaded, n01Cache: [] }));
       },
 
       createTeamSetup: async (team, players, format) => {
         await confirmed((from) => from.saveTeamSetup({ team, players, format }));
-        setData((current) => ({
+        adopt((current) => ({
           ...current,
           teams: upsert(current.teams, team),
           players: players.reduce((acc, player) => upsert(acc, player), current.players),
           formats: upsert(current.formats, format),
           settings: { ...current.settings, activeTeamId: team.id },
         }));
+        activated();
       },
 
       applyN01Sync: async (change, options = {}) => {
         const stored = await confirmed((from) => from.applyN01Sync({ ...change, activate: options.activate }));
         const { team, players } = stored ?? change;
-        setData((current) => ({
+        adopt((current) => ({
           ...current,
           teams: upsert(current.teams, team),
           players: players.reduce((acc, player) => upsert(acc, player), current.players),
@@ -823,6 +868,7 @@ export function AppStoreProvider({ children }: { children: ReactNode }): React.J
             ? { ...current.settings, activeTeamId: change.team.id }
             : current.settings,
         }));
+        if (options.activate) activated();
         const fetchedAt = change.cache.find((record) => record.kind === 'sync')?.fetchedAt;
         if (fetchedAt !== undefined) setSessionSyncs((current) => ({ ...current, [change.team.id]: fetchedAt }));
       },
@@ -839,39 +885,46 @@ export function AppStoreProvider({ children }: { children: ReactNode }): React.J
       },
 
       exportSnapshot: async () => {
-        const stored = await repository?.readSnapshot().catch(() => null);
-        if (stored && !writeFailed) return { snapshot: stored, unsaved: false };
-        // 画面の累計は、別のタブの反映を台帳なしで含むことがある: 累計と台帳は、同時に読んだものを使う。
-        const known = stored ?? lastRead.current;
-        return { snapshot: known ? rescueSnapshot(snapshot(), known) : snapshot(), unsaved: true };
+        if (!repository) throw new Error('storage is not ready');
+        try {
+          return { snapshot: await repository.readSnapshot(), replaced: false };
+        } catch (error) {
+          if (!(error instanceof StorageRefusal)) throw error;
+          // 別のインスタンスで読む: この画面の世代は古いままなので、保存は断られ続ける。
+          return { snapshot: await repository.fork().loadAll(), replaced: true };
+        }
       },
     };
-  }, [data, ready, connection, dataset, outdated, backendKind, writeFailed, repository, load, write, sessionSyncs, handleRefusal, reportFailure, remember]);
+  }, [data, unsaved, ready, connection, dataset, outdated, backendKind, repository, load, adopt, setUnsaved, sessionSyncs, handleRefusal, toast]);
 
   return <AppStoreContext.Provider value={store}>{children}</AppStoreContext.Provider>;
 }
 
-/** `before` → `after` の変更だけを `current` から取り消す。その後にまた変わった行は、そのままにする。 */
-function undone(current: AppData, before: AppData, after: AppData): AppData {
-  const revert = <T extends { id: string }>(rows: T[], old: readonly T[], next: readonly T[]): T[] => {
-    if (old === next) return rows;
-    const [was, now] = [new Map(old.map((row) => [row.id, row])), new Map(next.map((row) => [row.id, row]))];
-    let result = rows;
-    for (const id of new Set([...was.keys(), ...now.keys()])) {
-      const row = was.get(id);
-      if (row === now.get(id) || result.find((entry) => entry.id === id) !== now.get(id)) continue;
-      result = row ? upsert(result, row) : result.filter((entry) => entry.id !== id);
-    }
-    return result;
-  };
-  return {
-    ...current,
-    teams: revert(current.teams, before.teams, after.teams),
-    players: revert(current.players, before.players, after.players),
-    formats: revert(current.formats, before.formats, after.formats),
-    pairs: revert(current.pairs, before.pairs, after.pairs),
-  };
+const ROW_LABELS: Record<RowKind, string> = { teams: 'チーム', players: 'メンバー', formats: 'フォーマット', pairs: 'ペア設定', orders: 'オーダー' };
+
+/** 失敗した変更を加える。同じレコードなら 1 件にまとめ、元の値は最初の失敗のときのままにする。 */
+function withFailed(rows: readonly UnsavedRow[], kind: RowKind, base: { id: string } | null, next: { id: string }): UnsavedRow[] {
+  const at = rows.findIndex((row) => keyOf(row.kind, row.next) === keyOf(kind, next));
+  if (at < 0) return [...rows, { kind, base, next }];
+  const held = rows[at];
+  // オーダーは項目ごとに合わせず、まるごと新しい内容にする。
+  const merged = { ...held, next: base && kind !== 'orders' ? rebase(base, next, held.next) : next };
+  return rows.map((row, index) => (index === at ? merged : row));
 }
+
+/** `base` → `next` を保存できた後に、まだ保存できていない残り。同じ項目は、後の操作のほうが正しい。 */
+function withoutSaved(held: UnsavedRow, base: { id: string } | null, next: { id: string }): UnsavedRow[] {
+  if (!base || !held.base || held.kind === 'orders') return [];
+  const [from, to, original] = [base, next, held.base] as Record<string, unknown>[];
+  const rest = { ...held.next } as Record<string, unknown>;
+  for (const key of new Set([...Object.keys(from), ...Object.keys(to)])) if (!sameValue(from[key], to[key])) rest[key] = original[key];
+  return sameValue(rest, original) ? [] : [{ ...held, next: rest as { id: string } }];
+}
+
+/** 同じものへの変更か。ペアは、行の ID ではなく 2 人の組で見る (保存できなかった新しい行は、次の操作で別の ID になる)。 */
+const keyOf = (kind: RowKind, row: { id: string }): string => `${kind}:${kind === 'pairs' ? pairKey((row as PairSetting).a, (row as PairSetting).b) : row.id}`;
+
+const omitActiveTeam = ({ activeTeamId: _omitted, ...rest }: Partial<AppSettings>): Partial<AppSettings> => rest;
 
 function upsert<T extends { id: string }>(list: readonly T[], value: T): T[] {
   const index = list.findIndex((entry) => entry.id === value.id);

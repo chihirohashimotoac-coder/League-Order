@@ -12,6 +12,7 @@ import { orderOwnershipIssue } from './domain/orders/ownership';
 import { validateHardConstraints } from './optimizer/constraints/validate';
 import { formatStructureIssues } from './domain/games/format';
 import { createId } from './utils/id';
+import { UnsavedChanges } from './components/UnsavedChanges';
 import { syncParticipants } from './domain/orders/participants';
 import { guestsOf } from './domain/players/newPlayer';
 import {
@@ -100,7 +101,7 @@ function AppShell(): React.JSX.Element {
       {store.outdated && !keepOutdated ? (
         <ConfirmDialog
           title="データが置き換えられました"
-          message="別のタブで、データ全体の置き換え (復元・全データ削除など) か、使用中のチームの削除が行われました。この画面で行う変更は、もう保存できません。読み込み直すと、この画面で作業中の内容 (未保存のオーダーなど) は破棄されます。"
+          message={`別のタブで、データ全体の置き換え (復元・全データ削除など) か、使用中のチームの削除が行われました。この画面で行う変更は、もう保存できません。読み込み直すと、この画面で作業中の内容 (未保存のオーダーなど)${store.unsaved.length > 0 ? `と、保存に失敗した変更 ${store.unsaved.length} 件` : ''}は破棄されます。`}
           confirmLabel="読み込み直す"
           onCancel={() => setKeepOutdated(true)}
           onConfirm={() => void store.reload().catch(() => toast.show('読み込めませんでした。ページを再読み込みしてください。', 'error'))}
@@ -109,7 +110,7 @@ function AppShell(): React.JSX.Element {
       {confirmLeave ? (
         <ConfirmDialog
           title="アプリを更新する"
-          message={`更新すると、この画面だけにある次の内容は失われます: ${losing.join('、')}。残す場合は、取りやめて保存するか、設定の「JSON エクスポート」で控えを取ってから更新してください。`}
+          message={`更新すると、この画面だけにある次の内容は失われます: ${losing.join('、')}。残す場合は、取りやめて保存してください。`}
           confirmLabel="破棄して更新"
           destructive
           onCancel={() => setConfirmLeave(null)}
@@ -149,6 +150,8 @@ function AppShell(): React.JSX.Element {
   const [match, setMatch] = useState<MatchInfo>(() => createMatchInfo());
   /** The persisted order record, once the captain has saved or finalized it. */
   const [record, setRecord] = useState<SavedOrder | null>(null);
+  /** 作業中のオーダーの、保存できなかった最後の保存。やり直しは同じオーダーの保存にする (履歴に 2 件並べない)。 */
+  const failedOrder = useRef<Pick<SavedOrder, 'id' | 'updatedAt'> | null>(null);
   const [applyUpdate, setApplyUpdate] = useState<(() => void) | null>(null);
   /** What to do once the captain agrees to discard unsaved work (null = no dialog). */
   const [confirmDiscard, setConfirmDiscard] = useState<(() => void) | null>(null);
@@ -220,6 +223,7 @@ function AppShell(): React.JSX.Element {
       invalidateGeneration();
       setSession(null);
       setRecord(null);
+      failedOrder.current = null;
       setOrigin(null);
       setDiagnostics([]);
       // One team's one-order helpers are nobody's in the other team.
@@ -394,6 +398,7 @@ function AppShell(): React.JSX.Element {
     invalidateGeneration();
     setSession(null);
     setRecord(null);
+    failedOrder.current = null;
     setOrigin(null);
     setDiagnostics([]);
   }, [invalidateGeneration]);
@@ -419,7 +424,7 @@ function AppShell(): React.JSX.Element {
     generating ? '生成中のオーダー' : null,
     page === 'setup' ? 'オーダー設定で入力中の条件' : null,
     typingTeam ? 'チーム登録で入力中の内容' : null,
-    store.hasFailedWrites ? '保存に失敗した変更' : null,
+    store.unsaved.length > 0 ? '保存に失敗した変更' : null,
     // 保存先のない環境では、再読み込みで何も残らない。
     store.backendKind === 'memory' && (hasTeams || store.settings.watch || store.settings.me) ? 'このタブにしかないすべてのデータ' : null,
   ].filter((entry) => entry !== null);
@@ -453,6 +458,12 @@ function AppShell(): React.JSX.Element {
         </button>
       </div>
     ) : null;
+  const notices = (
+    <>
+      {updateNotice}
+      <UnsavedChanges />
+    </>
+  );
 
   const startNewOrder = useCallback(
     (force = false) => {
@@ -562,6 +573,7 @@ function AppShell(): React.JSX.Element {
       const baseline = order.match ?? match;
       setMatch(baseline);
       setRecord(order.match ? order : { ...order, match: baseline });
+      failedOrder.current = null;
       // An order of an n01 team saved without opponent data (a match set by hand, or no data
       // then) never picks up today's next-match analysis when it is generated again.
       setOrigin(store.activeTeam?.n01 && !order.input.opponent ? 'other' : null);
@@ -626,7 +638,14 @@ function AppShell(): React.JSX.Element {
   }, [store.orders]);
 
   const savingOrder = useRef(false);
-  const failedOrder = useRef<{ id: string; solution: SavedOrder['solution'] } | null>(null);
+  // 「未保存の変更」の再試行で保存できたら、作業中のオーダーをその記録に結び付ける。別のタブの保存には結び付けない。
+  useEffect(() => {
+    const failed = failedOrder.current;
+    const stored = failed && store.orders.find((order) => order.id === failed.id && order.updatedAt === failed.updatedAt);
+    if (!stored) return;
+    failedOrder.current = null;
+    setRecord(stored);
+  }, [store.orders]);
 
   /**
    * Creates or updates the persisted record for the current working order.
@@ -642,8 +661,6 @@ function AppShell(): React.JSX.Element {
       const issue = orderOwnershipIssue({ activeTeamId: store.activeTeamId, input: session.present.input, record });
       if (issue) return { status: 'refused', message: issue.message };
       const now = Date.now();
-      // 失敗した保存のやり直しは、同じオーダーの保存 (履歴に 2 件並べない)。
-      if (failedOrder.current?.solution !== session.present.current) failedOrder.current = null;
       const base: SavedOrder =
         record ??
         {
@@ -670,9 +687,9 @@ function AppShell(): React.JSX.Element {
       const generation = generationRef.current;
       try {
         const result = await store.saveOrder(next, record);
-        if (result.status === 'failed' && !record) failedOrder.current = { id: base.id, solution: next.solution };
         // 保存を待つ間に別のオーダーに移っていたら、その画面には結び付けない。
         if (generation === generationRef.current && workingTeam.current === next.teamId) {
+          failedOrder.current = result.status === 'failed' ? { id: next.id, updatedAt: next.updatedAt } : null;
           if (result.status === 'stored') setRecord(result.order);
           // 別のタブの版は上書きしない。画面の内容は、未保存の新しいオーダーとして残す。
           if (result.status === 'refused') setRecord(null);
@@ -823,7 +840,7 @@ function AppShell(): React.JSX.Element {
           </button>
         </header>
         <main className={['app-main', watching || viewerPage === 'analytics' || viewerPage === 'home' ? 'wide' : ''].filter(Boolean).join(' ')}>
-          {updateNotice}
+          {notices}
           <div className="page-view" key={viewerPage}>
             {viewerPage === 'home' ? <ViewerHome onRegister={register} onNavigate={setPage} /> : null}
             {watching ? (
@@ -853,7 +870,7 @@ function AppShell(): React.JSX.Element {
   if (!hasTeams) {
     return withArrange(
       <>
-        {updateNotice}
+        {notices}
         <WelcomePage
           onTyping={setTypingTeam}
           onWatchBack={store.settings.watch || store.settings.me ? () => setRegistering(false) : undefined}
@@ -924,7 +941,7 @@ function AppShell(): React.JSX.Element {
           .join(' ')}
       >
         <Breadcrumbs page={page} onNavigate={setPage} />
-        {updateNotice}
+        {notices}
         {/* Keyed by the screen: its sections enter in a short stagger (CSS, `.page-view`).
             チームに属する画面は使用中のチームも鍵に含める: 切替の前後で画面が作り直され、
             元のチームの選手の絞り込みや選択が新しいチームに残らない (観戦の画面はチームに依存しない)。 */}

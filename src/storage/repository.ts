@@ -15,7 +15,7 @@ import { distinctPairs, isBlankPair, pairKey } from '../domain/games/pairKey';
 import { latestVersion } from '../domain/orders/lifecycle';
 import { planSeasonCommit, planSeasonWithdrawal, type SeasonApplication } from '../domain/orders/seasonLedger';
 import type { N01CacheRecord } from '../domain/n01/types';
-import { mergeDefined, rebase, sameValue } from '../utils/merge';
+import { clashes, mergeDefined, rebase, sameValue } from '../utils/merge';
 import { createId } from '../utils/id';
 import { normaliseFormat, normalisePlayer, normaliseSavedOrder } from '../domain/normalise';
 import {
@@ -80,6 +80,7 @@ export interface SeasonChange extends SeasonApplication {
 const conflict = (message: string): StorageRefusal => new StorageRefusal('conflict', message);
 /** 削除は、ほかのタブを締め出せる保存先でだけ行う: 同時の書き込みで、消したと知らせたものが戻らないように。 */
 const DELETION: TransactOptions = { exclusive: true };
+const CHANGED_SINCE = '同じ項目が、その後に別の値で保存されています。最新の内容を表示したので、必要なら編集し直してください。';
 const STALE_MESSAGE =
   '別の操作またはタブで、データ全体が置き換えられました (復元・削除など)。この画面の内容は保存していません。再読み込みしてください。';
 
@@ -227,6 +228,7 @@ export class Repository {
   /**
    * 1 件を保存する。`base` (画面が見ていた値) があれば、変えた項目だけを最新のレコードに当てる。
    * 別のタブで消されたレコードは復活させない。`base` が null なら新しいレコード、undefined なら照合しない。
+   * `strict` (保存できなかった変更の再試行): 変えた項目が、その間に別の値になっていれば断る。
    */
   private async merged<T extends Identified>(
     tx: StorageTransaction,
@@ -234,10 +236,18 @@ export class Repository {
     next: T,
     base: T | null | undefined,
     normalise: (row: T) => T = (row) => row,
+    strict = false,
   ): Promise<T> {
-    if (!base) return next;
+    if (!base && !strict) return next;
     const current = await tx.get<T>(store, next.id);
+    if (!base) {
+      if (current && !sameValue(current, next)) throw conflict(CHANGED_SINCE);
+      return next;
+    }
     if (!current) throw conflict('別のタブで削除されているため、保存していません。');
+    if (strict && clashes(base, next, normalise(current))) {
+      throw conflict(CHANGED_SINCE);
+    }
     return rebase(base, next, normalise(current));
   }
 
@@ -246,19 +256,19 @@ export class Repository {
     if (teamId && !(await tx.get('teams', teamId))) throw conflict('このチームは別のタブで削除されているため、保存していません。');
   }
 
-  private async put<T extends Identified & { teamId: string | null }>(store: StoreName, next: T, base: T | null | undefined): Promise<T> {
+  private async put<T extends Identified & { teamId: string | null }>(store: StoreName, next: T, base: T | null | undefined, strict?: boolean): Promise<T> {
     return this.mutate(['teams', store], async (tx) => {
-      const [merged] = await Promise.all([this.merged(tx, store, next, base), base !== undefined && this.requireTeam(tx, next.teamId)]);
+      const [merged] = await Promise.all([this.merged(tx, store, next, base, undefined, strict), base !== undefined && this.requireTeam(tx, next.teamId)]);
       tx.put(store, merged);
       return merged;
     });
   }
 
   /** チームを保存する。使用中のチームがなければ、これを使用中にする。 */
-  saveTeam(team: Team, base?: Team | null): Promise<Team> {
+  saveTeam(team: Team, base?: Team | null, strict?: boolean): Promise<Team> {
     return this.mutate(['teams'], async (tx) => {
       const [merged] = await Promise.all([
-        this.merged(tx, 'teams', team, base),
+        this.merged(tx, 'teams', team, base, undefined, strict),
         base !== undefined && this.settingsIn(tx, (latest) => (latest.activeTeamId ? latest : { ...latest, activeTeamId: team.id })),
       ]);
       tx.put('teams', merged);
@@ -348,10 +358,10 @@ export class Repository {
    * 選手を保存する (`merged`)。シーズン累計は、画面が見ていた値から変えたときだけ書く。保存済みの累計も
    * 別に変わっていれば、どちらが正しいかは決められないので断る。
    */
-  savePlayer(player: Player, base?: Player | null): Promise<Player> {
+  savePlayer(player: Player, base?: Player | null, strict?: boolean): Promise<Player> {
     return this.mutate(['teams', 'players'], async (tx) => {
       const [merged, current] = await Promise.all([
-        this.merged(tx, 'players', player, base, normalisePlayer),
+        this.merged(tx, 'players', player, base, normalisePlayer, strict),
         tx.get<Player>('players', player.id),
         base !== undefined && this.requireTeam(tx, player.teamId),
       ]);
@@ -384,8 +394,8 @@ export class Repository {
     }, DELETION);
   }
 
-  saveFormat(format: LeagueFormat, base?: LeagueFormat | null): Promise<LeagueFormat> {
-    return this.put('formats', format, base);
+  saveFormat(format: LeagueFormat, base?: LeagueFormat | null, strict?: boolean): Promise<LeagueFormat> {
+    return this.put('formats', format, base, strict);
   }
 
   deleteFormat(formatId: string): Promise<void> {
@@ -403,11 +413,11 @@ export class Repository {
    * 既存の行を変えるときは、以前の版で重なった行を片付ける。相性 (禁止を含む) を別のタブも変えていれば断る。
    * 何も設定していない状態に戻す編集なら、最新の行に合わせた後も何も残らないときだけ行を消す。
    */
-  savePair(pair: PairSetting, base?: PairSetting | null): Promise<PairSetting> {
+  savePair(pair: PairSetting, base?: PairSetting | null, strict?: boolean): Promise<PairSetting> {
     return this.mutate(['teams', 'players', 'pairs'], async (tx) => {
       const [others, merged, current, a, b] = await Promise.all([
         this.otherRowsOf(tx, pair),
-        this.merged(tx, 'pairs', pair, base),
+        this.merged(tx, 'pairs', pair, base, undefined, strict),
         tx.get<PairSetting>('pairs', pair.id),
         tx.get<Player>('players', pair.a),
         tx.get<Player>('players', pair.b),
@@ -446,7 +456,7 @@ export class Repository {
       if (base) {
         if (!current) throw conflict('このオーダーは、別のタブで削除されています。');
         this.requireSameOrder(base, current);
-      }
+      } else if (base === null && current) this.requireSameOrder(order, current);
       const stored = { ...order, seasonApplied: commit !== undefined };
       tx.put('orders', stored);
       return stored;

@@ -386,8 +386,10 @@ export function useFollowed(): Followed {
           const others = followed.filter((entry) => entry.name !== key);
           if (remove) return { followed: others };
           const known = others.length < followed.length;
-          full = !known && others.length >= MAX_FOLLOWED;
-          return known || full ? {} : { followed: [...others, { name: key, team, ...(ref ? { ref } : {}) }] };
+          // 画面に先に見せるときにも呼ばれる: 保存先で埋まっていたことは消さない。
+          const none = !known && others.length >= MAX_FOLLOWED;
+          full ||= none;
+          return known || none ? {} : { followed: [...others, { name: key, team, ...(ref ? { ref } : {}) }] };
         })
         // 画面では空きがあっても、別のタブの登録で埋まっていることがある。
         .then(() => full && toast.show(`注目選手は ${MAX_FOLLOWED} 人までです。${key} は登録していません。`, 'error'));

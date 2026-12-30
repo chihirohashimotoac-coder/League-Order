@@ -15,6 +15,7 @@ vi.mock('../state/appStore', () => ({
     },
     backendKind: 'indexeddb',
     updateSettings,
+    unsaved: [],
     snapshot: () => ({ teams: [], players: [], formats: [], pairs: [], orders: [], seasonCommits: [], settings: {} }),
     replaceEverything: vi.fn(),
   }),

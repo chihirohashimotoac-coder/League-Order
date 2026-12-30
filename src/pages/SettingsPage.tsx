@@ -72,6 +72,9 @@ export function SettingsPage(): React.JSX.Element {
     return [...ledgerProblems(data), ...totalsBelowLedger(data)];
   }, [players, orders, seasonCommits, teams]);
 
+  /** 置き換え・全削除で一緒に失われるもの。 */
+  const unsavedLoss = store.unsaved.length > 0 ? <p className="notice warn small-text">{`保存に失敗した変更 ${store.unsaved.length} 件も破棄します。`}</p> : null;
+
   const handleFile = async (file: File): Promise<void> => {
     setImportErrors([]);
     let raw: string;
@@ -113,10 +116,19 @@ export function SettingsPage(): React.JSX.Element {
   const exportJson = async (): Promise<void> => {
     // 端末の日付 (sv-SE は YYYY-MM-DD で書く)。toISOString は UTC なので、日本時間 9 時前は前日になる。
     const stamp = new Date().toLocaleDateString('sv-SE');
-    const { snapshot, unsaved } = await store.exportSnapshot();
-    downloadText(serialiseBackup(snapshot), `darts-order-backup-${stamp}.json`);
-    if (unsaved) toast.show('保存できていない変更を含む、この画面の内容を書き出しました。シーズン累計は、保存先を読めたときは保存済みの値です。');
-    else toast.show('JSON をエクスポートしました', 'ok');
+    let exported: Awaited<ReturnType<typeof store.exportSnapshot>>;
+    try {
+      exported = await store.exportSnapshot();
+    } catch {
+      toast.show('保存先を読み取れないため、書き出していません。もう一度お試しください。', 'error');
+      return;
+    }
+    downloadText(serialiseBackup(exported.snapshot), `darts-order-backup-${stamp}.json`);
+    const notes = [
+      exported.replaced ? '別のタブで置き換えられた後のデータです。' : '',
+      store.unsaved.length > 0 ? `未保存の変更 ${store.unsaved.length} 件は含まれていません。` : '',
+    ].join('');
+    toast.show(`JSON をエクスポートしました${notes ? `。${notes}` : ''}`, notes ? undefined : 'ok');
   };
 
   const eraseEverything = async (): Promise<void> => {
@@ -477,6 +489,7 @@ export function SettingsPage(): React.JSX.Element {
                 <BackupContents title="いまの端末のデータ (消えます)" snapshot={pendingImport.seen} />
                 <BackupContents title="ファイルの内容 (置き換え後)" snapshot={pendingImport.snapshot} />
               </div>
+              {unsavedLoss}
               {pendingImport.refused ? (
                 <p className="notice danger" role="alert">
                   {pendingImport.refused}
@@ -506,6 +519,7 @@ export function SettingsPage(): React.JSX.Element {
             ))}
           </ul>
           <p className="small-text muted">同じ場所にある別のアプリ (01 Arrangement Support) のデータと、オフラインで開くためのアプリ本体は残します。別のタブで開いている場合は、先に閉じてください。</p>
+          {unsavedLoss}
           {resetFailure ? (
             <p className="notice danger" role="alert">
               {resetFailure}
