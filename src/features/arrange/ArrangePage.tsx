@@ -17,13 +17,15 @@ const APP_PROTOCOL_VERSION = 1;
 const HEX_COLOR = /^#[0-9a-f]{6}$/iu;
 
 /** 起動・テーマの通知の色。形式が合わなければ `null` (何も変えない)。 */
-function readNotice(data: unknown): { background: string; color: string } | null {
+function readNotice(data: unknown): { started: boolean; theme: { background: string; color: string } } | null {
   if (typeof data !== 'object' || data === null) return null;
   const { protocol, version, type, theme } = data as Record<string, unknown>;
   if (protocol !== APP_PROTOCOL || version !== APP_PROTOCOL_VERSION || (type !== 'ready' && type !== 'theme')) return null;
   if (typeof theme !== 'object' || theme === null) return null;
   const { background, color } = theme as Record<string, unknown>;
-  return typeof background === 'string' && HEX_COLOR.test(background) && typeof color === 'string' && HEX_COLOR.test(color) ? { background, color } : null;
+  return typeof background === 'string' && HEX_COLOR.test(background) && typeof color === 'string' && HEX_COLOR.test(color)
+    ? { started: type === 'ready', theme: { background, color } }
+    : null;
 }
 
 /**
@@ -77,10 +79,12 @@ export default function ArrangePage({ hidden = false, onLeave }: { hidden?: bool
     if (SAME_ORIGIN) return;
     const onMessage = (event: MessageEvent): void => {
       if (event.origin !== ARRANGE_ORIGIN || !event.source || event.source !== frameRef.current?.contentWindow) return;
-      const theme = readNotice(event.data);
-      if (!theme) return;
+      const notice = readNotice(event.data);
+      if (!notice) return;
+      setColors(notice.theme);
+      // 配色の通知だけでは、起動したことにしない。
+      if (!notice.started) return;
       window.clearTimeout(startWatch.current);
-      setColors(theme);
       setLoaded(true);
       setBroken(false);
     };

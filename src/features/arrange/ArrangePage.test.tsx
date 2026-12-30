@@ -51,6 +51,19 @@ describe('独立オリジンの 01AS', () => {
     expect(screen.queryByTestId('arrange-load-error')).toBeNull();
   });
 
+  it('配色の通知だけでは起動したことにしない (配色は変える)', () => {
+    fireEvent.load(frame());
+    post({ ...READY, type: 'theme', theme: { background: '#0c1017', color: '#e7e9ec' } });
+    expect(background()).toBe('#0c1017');
+    expect(waiting()).toBe(true);
+    act(() => void vi.advanceTimersByTime(SLOW_LOAD_MS));
+    expect(screen.getByTestId('arrange-load-error')).toBeTruthy();
+    post({ ...READY, type: 'theme' });
+    expect(screen.getByTestId('arrange-load-error')).toBeTruthy();
+    post(READY);
+    expect(screen.queryByTestId('arrange-load-error')).toBeNull();
+  });
+
   it.each<[string, unknown, string?, (() => Window | null)?]>([
     ['別のオリジン', READY, 'https://evil.example'],
     ['不透明なオリジン', READY, 'null'],
