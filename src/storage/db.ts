@@ -444,11 +444,12 @@ async function mayHoldData(error: unknown): Promise<boolean> {
   const name = (error as { name?: unknown } | null)?.name;
   // VersionError: この版より新しいデータベース。AbortError: 版の更新の途中で中断。
   if (name === 'VersionError' || name === 'AbortError' || markedIndexedDb()) return true;
-  // ブラウザが IndexedDB を使わせない (Cookie のブロック・古い Firefox のプライベートウィンドウ)。
-  if (name === 'SecurityError' || name === 'InvalidStateError') return false;
   try {
     return (await indexedDB.databases()).some((database) => database.name === DB_NAME);
   } catch {
+    // ブラウザが IndexedDB を使わせない (Cookie のブロック・古い Firefox のプライベートウィンドウ)。
+    // shortcut: 許可されていた頃のデータの有無は分からないまま始める, 断ると、この設定の人は観戦もできなくなるため。
+    if (name === 'SecurityError' || name === 'InvalidStateError') return false;
     // 確かめられない: すでに localStorage で使っている端末だけは、そのまま続ける。
     return !holdsLocalData();
   }

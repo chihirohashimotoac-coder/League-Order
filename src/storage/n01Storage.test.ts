@@ -117,6 +117,25 @@ describe('遅れて終わった同期', () => {
   });
 });
 
+describe('古い取得結果の再計画', () => {
+  it('保存する時刻が新しくても、先に保存された同期より前に取得した結果では上書きしない', async () => {
+    const repository = new Repository(new MemoryBackend());
+    await repository.replaceAll({ teams: [team], players: [player], formats: [], pairs: [], orders: [], seasonCommits: [], settings: DEFAULT_SETTINGS });
+    const plan = (at: number, fetchedAt: number, syncedAt: number) => ({
+      team: { ...team, n01: { ...team.n01!, lastSuccessfulSyncAt: at } },
+      players: [],
+      format,
+      cache: [{ ...cache, fetchedAt }],
+      base: { team, players: [player], syncedAt },
+    });
+    await repository.applyN01Sync(plan(20, 20, 2));
+    await expect(repository.applyN01Sync(plan(30, 10, 20))).rejects.toMatchObject({ kind: 'conflict' });
+    expect((await repository.loadN01Cache())[0]).toMatchObject({ fetchedAt: 20 });
+    // 同じ取得結果の答え直しは通る。
+    await repository.applyN01Sync(plan(31, 20, 20));
+  });
+});
+
 describe('IndexedDB v3 (n01Cache)', () => {
   it('upgrades a v2 database in place, keeping its data', async () => {
     await new Promise<void>((resolve, reject) => {

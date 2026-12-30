@@ -7,6 +7,7 @@ import { openBackend, resetBackendCache } from '../storage/db';
 import { Repository } from '../storage/repository';
 import { parseBackup, serialiseBackup } from '../storage/backup';
 import { buildSeed } from '../storage/seed';
+import { KNOWN_LEAGUES } from '../integrations/n01/leagueRegistry';
 import { finalizedOrder, revised } from '../test/seasonFixtures';
 
 /** 2 つのタブ: 同じデータベースを、別々の接続と別々の画面の状態で開く。 */
@@ -43,6 +44,19 @@ async function openTab(): Promise<() => AppStore> {
   );
   await waitFor(() => expect(current?.ready).toBe(true));
   return () => current!;
+}
+
+/** `run` の間、保存先への書き込みを失敗させる (容量不足)。 */
+async function withoutSpace(run: () => Promise<void>): Promise<void> {
+  const put = IDBObjectStore.prototype.put;
+  IDBObjectStore.prototype.put = () => {
+    throw new DOMException('quota', 'QuotaExceededError');
+  };
+  try {
+    await act(run);
+  } finally {
+    IDBObjectStore.prototype.put = put;
+  }
 }
 
 const stored = async () => new Repository(await openBackend()).loadAll();
@@ -398,5 +412,138 @@ describe('2 つのタブからの保存', () => {
     expect((await stored()).settings.followed?.map((entry) => entry.name)).toEqual(['先']);
     expect(b().settings.followed?.map((entry) => entry.name)).toEqual(['先']);
     expect(b().activeTeamId).toBe(seed.teams[0].id);
+  });
+
+  it('データ全体を置き換えられた古い画面からの書き出しも、累計と台帳がそろう (別のタブの反映を台帳なしで数えない)', async () => {
+    const a = await openTab();
+    const b = await openTab();
+    await act(async () => {
+      const order = orderOf(a(), 'ord_a');
+      await a().commitSeason(order, order.versions[0]);
+    });
+    await act(async () => {
+      const order = orderOf(b(), 'ord_b');
+      await b().commitSeason(order, order.versions[0]);
+    });
+    await act(async () => a().replaceEverything({ ...seed, orders: [] }));
+    const { snapshot, unsaved } = await b().exportSnapshot();
+    expect(unsaved).toBe(true);
+    const file = parseBackup(serialiseBackup(snapshot));
+    if (!file.ok) throw new Error(file.errors.join());
+    await act(async () => a().replaceEverything(file.snapshot));
+    for (const id of ['ord_a', 'ord_b']) {
+      await act(async () => {
+        const order = orderOf(a(), id);
+        await a().commitSeason(order, order.versions[0]);
+      });
+    }
+    expect(playerIn(await stored()).seasonAppearances).toBe(4);
+  });
+
+  it('古い画面の書き出しに、その画面で削除したものは戻らない', async () => {
+    const a = await openTab();
+    const b = await openTab();
+    await act(async () => {
+      expect((await b().deleteOrder('ord_b')).ok).toBe(true);
+      await b().deletePlayer(seed.players[1].id);
+    });
+    await act(async () => a().replaceEverything({ ...seed, orders: [] }));
+    const { snapshot } = await b().exportSnapshot();
+    expect(snapshot.orders.map((order) => order.id)).toEqual(['ord_a']);
+    expect(snapshot.players.map((entry) => entry.id)).not.toContain(seed.players[1].id);
+  });
+
+  it('保存できなかった版と、別のタブが反映した同じ番号の版が違っても、控えは復元でき、両方の内容が残る', async () => {
+    const a = await openTab();
+    const b = await openTab();
+    const v1 = orderOf(a(), 'ord_a');
+    const mine = { ...revised(v1, player.id, 1), title: '保存できない版' };
+    await withoutSpace(async () => {
+      expect((await b().saveOrder(mine, v1)).status).toBe('failed');
+    });
+    const theirs = revised(v1, player.id, 3);
+    await act(async () => {
+      await a().saveTeam({ id: 'team_other', name: '別のチーム', createdAt: 9 }, null);
+      await a().saveOrder(theirs, v1);
+      expect((await a().commitSeason(theirs, theirs.versions[1])).ok).toBe(true);
+    });
+    const file = parseBackup(serialiseBackup((await b().exportSnapshot()).snapshot));
+    if (!file.ok) throw new Error(file.errors.join());
+    expect(file.warnings).toEqual([]);
+    const { orders, seasonCommits, teams } = file.snapshot;
+    expect(orders.find((order) => order.id === 'ord_a')!.versions[1].fingerprint).toBe(theirs.versions[1].fingerprint);
+    expect(orders.find((order) => order.id !== 'ord_a' && order.title.includes('保存できない版'))).toMatchObject({ versions: [], seasonApplied: false });
+    expect(seasonCommits).toHaveLength(1);
+    // 別のタブだけにあるものも落とさない。
+    expect(teams.map((team) => team.id)).toContain('team_other');
+  });
+
+  it('保存に失敗した変更は、次の保存が成功したときに一緒に保存する', async () => {
+    const a = await openTab();
+    await withoutSpace(async () => {
+      expect(await a().savePlayer({ ...playerIn(a()), name: '改名' })).toBe(false);
+    });
+    await act(async () => {
+      expect(await a().savePlayer({ ...playerIn(a()), rating: 9 })).toBe(true);
+    });
+    expect(playerIn(await stored())).toMatchObject({ name: '改名', rating: 9 });
+    expect(playerIn(a())).toMatchObject({ name: '改名', rating: 9 });
+  });
+
+  it('続けて行った 2 つの編集の先だけが失敗しても、画面から消さず、次の保存で保存する', async () => {
+    const a = await openTab();
+    const put = IDBObjectStore.prototype.put;
+    let failures = 1;
+    IDBObjectStore.prototype.put = function (this: IDBObjectStore, ...args: Parameters<typeof put>) {
+      if (failures-- > 0) throw new DOMException('quota', 'QuotaExceededError');
+      return put.apply(this, args);
+    };
+    try {
+      await act(async () => {
+        const first = a().savePlayer({ ...playerIn(a()), name: '改名' });
+        await Promise.resolve();
+        const second = a().savePlayer({ ...playerIn(a()), name: '改名', rating: 9 }, { ...playerIn(a()), name: '改名' });
+        expect(await Promise.all([first, second])).toEqual([false, true]);
+      });
+    } finally {
+      IDBObjectStore.prototype.put = put;
+    }
+    expect(playerIn(a())).toMatchObject({ name: '改名', rating: 9 });
+    await act(async () => {
+      await a().savePlayer({ ...playerIn(a()), note: 'x' });
+    });
+    expect(playerIn(await stored())).toMatchObject({ name: '改名', rating: 9, note: 'x' });
+  });
+
+  it('保存に失敗した後でも、断られた変更だけを画面から取り消し、保存できていない変更は残す', async () => {
+    const a = await openTab();
+    const b = await openTab();
+    const [x, y] = seed.players;
+    await withoutSpace(async () => {
+      await b().savePlayer({ ...playerIn(b()), name: '保存できない改名' });
+    });
+    const before = b().pairs;
+    const row = { teamId: x.teamId, a: x.id, b: y.id, pastTogetherCount: 0 };
+    await act(async () => {
+      for (const old of a().pairs.filter((entry) => [entry.a, entry.b].sort().join() === [x.id, y.id].sort().join())) await a().savePair({ ...old, affinity: 'NEUTRAL', pastTogetherCount: 0 });
+      await a().savePair({ ...row, id: 'pr_a', affinity: 'FORBIDDEN' });
+    });
+    await act(async () => {
+      expect(await b().savePair({ ...row, id: 'pr_b', affinity: 'GOOD' })).toBe(false);
+    });
+    expect(b().pairs).toEqual(before);
+    expect(playerIn(b()).name).toBe('保存できない改名');
+  });
+
+  it('サンプルを読み込んでも、観戦と自分の設定は残る', async () => {
+    const a = await openTab();
+    await act(async () => {
+      for (const team of a().teams) await a().deleteTeam(team.id);
+      await a().updateSettings({ watch: { kind: 'league', id: KNOWN_LEAGUES[0].leagueId, title: 'L' }, followed: [{ name: '選手', team: null }] });
+    });
+    await act(async () => a().loadSample());
+    for (const settings of [a().settings, (await stored()).settings]) {
+      expect(settings).toMatchObject({ watch: { id: KNOWN_LEAGUES[0].leagueId }, followed: [{ name: '選手' }], activeTeamId: a().teams[0].id });
+    }
   });
 });

@@ -63,14 +63,14 @@ describe('localStorage での複数のタブ', () => {
   it('Web Locks がなければ、削除も断る (同時の削除で、消したはずのものが戻らない)', async () => {
     vi.stubGlobal('navigator', {});
     const repository = new Repository(new LocalStorageBackend());
-    await repository.replaceAll({ ...seed, orders }, { onlyIfEmpty: true });
+    await repository.replaceAll({ ...seed, orders, pairs: [{ id: 'pr_1', teamId: seed.teams[0].id, a: seed.players[0].id, b: seed.players[1].id, affinity: 'GOOD', pastTogetherCount: 0 }] }, { onlyIfEmpty: true });
     const before = await repository.loadAll();
     for (const remove of [
       () => repository.deleteOrder('ord_a'),
       () => repository.deletePlayer(player.id),
       () => repository.deleteTeam(seed.teams[0].id),
       () => repository.deleteFormat(seed.formats[0].id),
-      () => repository.deletePair('pr_1'),
+      () => repository.savePair({ ...before.pairs[0], affinity: 'NEUTRAL', pastTogetherCount: 0 }, before.pairs[0]),
     ]) {
       await expect(remove()).rejects.toMatchObject({ kind: 'unsupported' });
     }

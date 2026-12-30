@@ -1,4 +1,6 @@
 import type { AppearanceRecord, SeasonCommit } from '../domain/types';
+import { distinctPairs } from '../domain/games/pairKey';
+import { createId } from '../utils/id';
 import { sameValue } from '../utils/merge';
 import type { Snapshot } from './repository';
 
@@ -46,22 +48,40 @@ export function totalsBelowLedger(data: SeasonData): string[] {
     .map((player) => `${player.name} のシーズン累計 ${player.seasonAppearances} 回が、台帳の合計 ${sums.get(player.id)} 回より少なくなっています。手で直した値でなければ、累計を確認してください。`);
 }
 
+const missingFrom = <T extends { id: string }>(rows: readonly T[], stored: readonly T[]): T[] => {
+  const ids = new Set(rows.map((row) => row.id));
+  return stored.filter((row) => !ids.has(row.id));
+};
+
 /**
  * 保存できていない変更が残る画面の控え。編集の内容は画面のものを使い、別のタブも動かす累計・台帳と、
- * 台帳の元のオーダーは保存先の値にそろえる (混ざると、復元した後に同じ出場をもう一度数えてしまう)。
+ * 台帳の元の版は保存先の値にそろえる (混ざると、復元した後に同じ出場をもう一度数えてしまう)。台帳の元の版が
+ * 画面と違うオーダーは保存先のものを使い、画面の内容は別の下書きとして残す。保存先だけにあるものも落とさない。
  */
 export function rescueSnapshot(screen: Snapshot, stored: Snapshot): Snapshot {
   const totals = new Map(stored.players.map((player) => [player.id, player]));
   const committed = new Map(stored.seasonCommits.map((commit) => [commit.id, commit.committedVersion]));
-  const orders = screen.orders.filter((order) => !committed.has(order.id) || order.versions.some((version) => version.version === committed.get(order.id)));
-  const kept = new Set(orders.map((order) => order.id));
+  const saved = new Map(stored.orders.map((order) => [order.id, order]));
+  const orders = screen.orders.flatMap((order) => {
+    const source = saved.get(order.id);
+    if (!source || !committed.has(order.id)) return [order];
+    const [mine, theirs] = [order, source].map((entry) => entry.versions.find((version) => version.version === committed.get(order.id)));
+    if (mine && theirs && mine.fingerprint === theirs.fingerprint && sameValue(mine.appearances, theirs.appearances)) return [order];
+    return [source, { ...order, id: createId('ord'), title: `${order.title} (この画面の内容)`, versions: [] }];
+  });
   return {
-    ...screen,
-    players: screen.players.map((player) => {
-      const known = totals.get(player.id);
-      return known ? { ...player, seasonAppearances: known.seasonAppearances, seasonAppearancesByKind: known.seasonAppearancesByKind } : player;
-    }),
-    orders: [...orders, ...stored.orders.filter((order) => committed.has(order.id) && !kept.has(order.id))].map((order) => ({ ...order, seasonApplied: committed.has(order.id) })),
+    teams: [...screen.teams, ...missingFrom(screen.teams, stored.teams)],
+    players: [
+      ...screen.players.map((player) => {
+        const known = totals.get(player.id);
+        return known ? { ...player, seasonAppearances: known.seasonAppearances, seasonAppearancesByKind: known.seasonAppearancesByKind } : player;
+      }),
+      ...missingFrom(screen.players, stored.players),
+    ],
+    formats: [...screen.formats, ...missingFrom(screen.formats, stored.formats)],
+    pairs: distinctPairs([...screen.pairs, ...missingFrom(screen.pairs, stored.pairs)]),
+    orders: [...orders, ...missingFrom(orders, stored.orders)].map((order) => ({ ...order, seasonApplied: committed.has(order.id) })),
     seasonCommits: stored.seasonCommits,
+    settings: screen.settings,
   };
 }

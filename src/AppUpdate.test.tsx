@@ -127,6 +127,22 @@ describe('新しい版への更新', () => {
   });
 });
 
+describe('保存できない環境での更新', () => {
+  it('このタブにしかないデータがすべて失われることを示す', async () => {
+    vi.stubGlobal('indexedDB', undefined);
+    vi.spyOn(Storage.prototype, 'setItem').mockImplementation(() => {
+      throw new DOMException('no', 'SecurityError');
+    });
+    const user = userEvent.setup();
+    renderApp();
+    await user.click(await screen.findByRole('button', { name: 'サンプルで試す' }));
+    await user.click(await screen.findByRole('button', { name: '更新' }));
+    expect(within(await screen.findByRole('dialog', { name: 'アプリを更新する' })).getByText(/このタブにしかないすべてのデータ/u)).toBeInTheDocument();
+    expect(pwa.apply).not.toHaveBeenCalled();
+    vi.unstubAllGlobals();
+  });
+});
+
 describe('データベースを開けないとき', () => {
   it('別のタブの古い接続を待つ間は案内を出し、閉じられたら同じデータで始まる', async () => {
     // v2 のアプリを開いたままのタブ (n01Cache がまだない)。
@@ -209,5 +225,20 @@ describe('別のタブが新しい版でデータベースを開こうとした�
       request.onsuccess = () => resolve(request.result);
     });
     expect(rows).toHaveLength(1);
+  });
+
+  it('チーム登録の入力中なら接続を保ち、失う内容を示す。何も入力していなければ譲る', async () => {
+    const user = userEvent.setup();
+    renderApp();
+    await user.click(await screen.findByRole('button', { name: '自分のチームを作る' }));
+    await user.type(await screen.findByLabelText(/チーム名/u), '入力中のチーム');
+    let handedOver = false;
+    const other = openRaw(4).then((db) => ((handedOver = true), db));
+    expect(await screen.findByText(/別のタブ.*チーム登録で入力中の内容/u)).toBeInTheDocument();
+    expect(handedOver).toBe(false);
+    expect(screen.getByLabelText(/チーム名/u)).toHaveValue('入力中のチーム');
+    await user.clear(screen.getByLabelText(/チーム名/u));
+    await other;
+    expect(await screen.findByRole('alert')).toHaveTextContent('再読み込み');
   });
 });

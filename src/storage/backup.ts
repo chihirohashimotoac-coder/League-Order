@@ -24,6 +24,7 @@ import { DEFAULT_SETTINGS, type Snapshot } from './repository';
 import { parseLeagueRules } from '../domain/orders/leagueRules';
 import { parseRuleAnswers } from '../domain/orders/ruleResolution';
 import { parseViewerSettings } from '../features/matches/watchSettings';
+import { sameValue } from '../utils/merge';
 import { ledgerProblems, totalsBelowLedger } from './integrity';
 
 /**
@@ -123,18 +124,62 @@ function hasArrays(value: unknown, keys: readonly string[]): boolean {
 const allRecords = (value: unknown, key: string): boolean =>
   (value as unknown[]).every((entry) => isRecord(entry) && isId(entry[key])) && new Set((value as Record<string, unknown>[]).map((entry) => entry[key])).size === (value as unknown[]).length;
 
+/** 要素がすべて `check` を満たすレコードの配列か。 */
+const allRows = (value: unknown, check: (row: Record<string, unknown>) => boolean): boolean => Array.isArray(value) && value.every((row) => isRecord(row) && check(row));
+const hasStrings = (value: unknown, keys: readonly string[]): boolean => isRecord(value) && keys.every((key) => typeof value[key] === 'string');
+const hasNumbers = (value: unknown, keys: readonly string[]): boolean => isRecord(value) && keys.every((key) => isFiniteNumber(value[key]));
+
+const SCORE_KEYS = ['strength', 'gameFit', 'pairFit', 'fairness', 'novelty', 'consecutivePenalty', 'seasonImbalance', 'total', 'display'];
+const METRIC_KEYS = ['totalSlots', 'participantCount', 'appearanceSpread', 'appearanceStdDev', 'fairnessExcess', 'maxConsecutive'];
+const isMatch = (value: unknown): boolean => hasStrings(value, ['leagueName', 'teamName', 'opponentName', 'matchDate']);
+const isFactors = (value: unknown): boolean => allRows(value, (row) => hasStrings(row, ['label', 'detail']));
+
+const isThrowOrder = (value: unknown): boolean => allRows(value, (row) => isId(row.gameId) && hasArrays(row, ['order', 'strongOrder']) && allRows(row.basis, (member) => isId(member.playerId) && isFiniteNumber(member.strength)));
+
+const isPrediction = (value: unknown): boolean =>
+  hasNumbers(value, ['expectedGames', 'gameCount']) &&
+  typeof (value as Record<string, unknown>).opponentName === 'string' &&
+  allRows((value as Record<string, unknown>).games, (row) => isId(row.gameId) && Array.isArray(row.reasons) && row.reasons.every((reason) => typeof reason === 'string'));
+
+/** 出場回数の一覧 (`kinds`: 種目別の回数の項目名) が、割り当てを数えたものと同じか。違えば、反映で誤った累計になる。 */
+function countsAssignments(games: Record<string, unknown>[], assignments: Record<string, unknown>[], list: unknown, kinds: 'byKind' | 'countByKind'): boolean {
+  const kindsOf = new Map(games.map((game) => [game.id, game.kinds as string[]]));
+  const expected = new Map<unknown, { count: number; byKind: Record<string, number> }>();
+  for (const { gameId, playerIds } of assignments) {
+    for (const id of new Set(playerIds as unknown[])) {
+      const tally = expected.get(id) ?? { count: 0, byKind: {} };
+      tally.count += 1;
+      for (const kind of kindsOf.get(gameId) ?? []) tally.byKind[kind] = (tally.byKind[kind] ?? 0) + 1;
+      expected.set(id, tally);
+    }
+  }
+  const listed = (list as Record<string, unknown>[]).filter((row) => row.count !== 0);
+  return listed.length === expected.size && listed.every((row) => sameValue({ count: row.count, byKind: row[kinds] }, expected.get(row.playerId)));
+}
+
 /** 生成し直すのに要る入力と、結果の画面が読む出力がそろっているか。どれも最初の版から書いている項目。 */
 function isReopenable(input: Record<string, unknown>, solution: Record<string, unknown>): boolean {
   return (
-    hasArrays(input, ['pairs', 'locks']) &&
+    allRows(input.pairs, (row) => isId(row.a) && isId(row.b)) &&
+    allRows(input.locks, (row) => isId(row.gameId) && isId(row.playerId) && isCount(row.slotIndex)) &&
     isRecord(input.settings) &&
-    hasArrays(solution, ['tallies', 'warnings']) &&
+    allRows(solution.warnings, (row) => typeof row.message === 'string') &&
+    hasArrays(solution, ['tallies']) &&
     allRecords(solution.tallies, 'playerId') &&
-    hasArrays(solution.explanation, ['games', 'overall']) &&
+    allRows(solution.tallies, (row) => hasNumbers(row, ['seasonBefore', 'seasonTotal', 'maxConsecutive']) && [row.effectiveRating, row.effectivePpr].every((value) => optional(value, isFiniteNumber))) &&
+    countsAssignments(input.games as Record<string, unknown>[], solution.assignments as Record<string, unknown>[], solution.tallies, 'countByKind') &&
+    isRecord(solution.explanation) &&
+    allRows(solution.explanation.games, (row) => isId(row.gameId) && Array.isArray(row.playerIds) && isFactors(row.factors)) &&
+    isFactors(solution.explanation.overall) &&
     isRecord(solution.metrics) &&
-    isRecord(solution.score) &&
-    isRecord(solution.meta) &&
-    typeof solution.meta.label === 'string'
+    hasNumbers(solution.metrics, METRIC_KEYS) &&
+    [solution.metrics.averageRating, solution.metrics.averagePpr].every((value) => optional(value, isFiniteNumber)) &&
+    optional(solution.metrics.discipline, (value) => typeof value === 'string') &&
+    optional(solution.throwOrder, isThrowOrder) &&
+    optional(solution.prediction, isPrediction) &&
+    hasNumbers(solution.score, SCORE_KEYS) &&
+    hasStrings(solution.meta, ['label', 'stage']) &&
+    hasNumbers(solution.meta, ['nodesVisited', 'elapsedMs'])
   );
 }
 
@@ -144,9 +189,11 @@ function hasLineup(games: unknown, assignments: unknown): boolean {
   const row = games as Record<string, unknown>;
   return (
     allRecords(row.games, 'id') &&
-    (row.games as unknown[]).every((game) => hasArrays(game, ['kinds'])) &&
+    allRows(row.games, (game) => hasArrays(game, ['kinds']) && typeof game.name === 'string' && hasNumbers(game, ['order', 'playerCount'])) &&
     allRecords(row.players, 'id') &&
+    allRows(row.players, (player) => typeof player.name === 'string') &&
     allRecords(row.participants, 'playerId') &&
+    allRows(row.participants, (entry) => hasArrays(entry, ['excludedGameIds', 'excludedKinds'])) &&
     allRecords((assignments as Record<string, unknown>).assignments, 'gameId') &&
     ((assignments as Record<string, unknown>).assignments as unknown[]).every((entry) => hasArrays(entry, ['playerIds']))
   );
@@ -154,7 +201,7 @@ function hasLineup(games: unknown, assignments: unknown): boolean {
 
 /** True when a saved order carries the nested arrays the app and the upgrade read. */
 function isUsableOrder(row: Record<string, unknown>): boolean {
-  if (!isId(row.id) || !isId(row.teamId) || !hasLineup(row.input, row.solution)) return false;
+  if (!isId(row.id) || !isId(row.teamId) || !hasLineup(row.input, row.solution) || !optional(row.match, isMatch) || typeof row.title !== 'string') return false;
   if (!isReopenable(row.input as Record<string, unknown>, row.solution as Record<string, unknown>)) return false;
   if (row.versions === undefined) return true;
   if (!Array.isArray(row.versions)) return false;
@@ -165,11 +212,12 @@ function isUsableOrder(row: Record<string, unknown>): boolean {
     row.versions.every(
       (version) =>
         hasLineup(version, version) &&
-        typeof (version as Record<string, unknown>).fingerprint === 'string' &&
-        isRecord((version as Record<string, unknown>).match) &&
+        hasStrings(version, ['fingerprint', 'label']) &&
+        isMatch((version as Record<string, unknown>).match) &&
         hasArrays(version, ['appearances', 'tallies']) &&
         allRecords((version as Record<string, unknown>).tallies, 'playerId') &&
-        isAppearances((version as Record<string, unknown>).appearances),
+        isAppearances((version as Record<string, unknown>).appearances) &&
+        countsAssignments(version.games, version.assignments, version.appearances, 'byKind'),
     )
   );
 }

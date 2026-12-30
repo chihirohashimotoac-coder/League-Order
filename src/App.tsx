@@ -109,7 +109,7 @@ function AppShell(): React.JSX.Element {
       {confirmLeave ? (
         <ConfirmDialog
           title="アプリを更新する"
-          message={`更新すると、この画面だけにある次の内容は失われます: ${losing.join('、')}。残す場合は、取りやめて保存してから更新してください。`}
+          message={`更新すると、この画面だけにある次の内容は失われます: ${losing.join('、')}。残す場合は、取りやめて保存するか、設定の「JSON エクスポート」で控えを取ってから更新してください。`}
           confirmLabel="破棄して更新"
           destructive
           onCancel={() => setConfirmLeave(null)}
@@ -203,6 +203,8 @@ function AppShell(): React.JSX.Element {
   const hasTeams = store.teams.length > 0;
   // Viewer without a team who chose 「チームを登録」.
   const [registering, setRegistering] = useState(false);
+  /** 初期登録に入力中の内容がある (`WelcomePage`)。 */
+  const [typingTeam, setTypingTeam] = useState(false);
 
   // The working order belongs to the team it was made for. Switching (or deleting) the
   // active team detaches it: otherwise SETUP re-syncs to the new team's roster while
@@ -416,7 +418,10 @@ function AppShell(): React.JSX.Element {
     unsaved ? '保存していないオーダー' : null,
     generating ? '生成中のオーダー' : null,
     page === 'setup' ? 'オーダー設定で入力中の条件' : null,
+    typingTeam ? 'チーム登録で入力中の内容' : null,
     store.hasFailedWrites ? '保存に失敗した変更' : null,
+    // 保存先のない環境では、再読み込みで何も残らない。
+    store.backendKind === 'memory' && (hasTeams || store.settings.watch || store.settings.me) ? 'このタブにしかないすべてのデータ' : null,
   ].filter((entry) => entry !== null);
   /** 失う内容があれば確かめてから行う。 */
   const leaveWith = (action: () => void): void => {
@@ -847,17 +852,21 @@ function AppShell(): React.JSX.Element {
 
   if (!hasTeams) {
     return withArrange(
-      <WelcomePage
-        onWatchBack={store.settings.watch || store.settings.me ? () => setRegistering(false) : undefined}
-        onCreated={(next) => {
-          if (next.kind === 'editFormat') {
-            setFormatToEdit(next.formatId);
-            setPage('formats');
-          } else {
-            setPage('home');
-          }
-        }}
-      />,
+      <>
+        {updateNotice}
+        <WelcomePage
+          onTyping={setTypingTeam}
+          onWatchBack={store.settings.watch || store.settings.me ? () => setRegistering(false) : undefined}
+          onCreated={(next) => {
+            if (next.kind === 'editFormat') {
+              setFormatToEdit(next.formatId);
+              setPage('formats');
+            } else {
+              setPage('home');
+            }
+          }}
+        />
+      </>,
     );
   }
 

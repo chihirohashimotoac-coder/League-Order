@@ -85,7 +85,10 @@ function AnalyticsBody({
   const [othersPart, setOthersPart] = useState<OthersPart>((restore?.othersPart as OthersPart | undefined) ?? 'others');
   const compareState = useRef<CompareState | null>(null);
   const [compareBlocked, setCompareBlocked] = useState(false);
-  const [savedAt, setSavedAt] = useState<number | null>(saved?.savedAt ?? null);
+  const [savedAt, setSavedAt] = useState<number | null>(
+    // 画面の設定に、保存に失敗した条件が残っていることがある: 確かめられないときは「保存済み」と言わない。
+    store.hasFailedWrites ? null : (saved?.savedAt ?? null),
+  );
   const scope = effectiveScope(mainScope, othersPart);
   const [focusSummary, setFocusSummaryState] = useState<FocusSummary | null>(null);
   const setFocusSummary = useCallback((next: FocusSummary | null) => {

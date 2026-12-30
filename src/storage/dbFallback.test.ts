@@ -70,4 +70,10 @@ describe('IndexedDB を開けないとき', () => {
     vi.spyOn(indexedDB, 'databases').mockRejectedValue(new DOMException('no', 'SecurityError'));
     expect((await openBackend()).kind).toBe('localstorage');
   });
+
+  it('SecurityError でも、データベースがあるとわかれば切り替えない', async () => {
+    await usedBefore();
+    failOpen('SecurityError');
+    await expect(openBackend()).rejects.toMatchObject({ name: 'SecurityError' });
+  });
 });

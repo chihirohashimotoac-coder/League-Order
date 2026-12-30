@@ -2,7 +2,7 @@ import { LeaguePicker } from '../features/matches/ui/LeaguePicker';
 import { KNOWN_LEAGUES } from '../integrations/n01/leagueRegistry';
 import { replaceWatchLink, requestWatchDraw, requestWatchTab } from '../features/matches/watchLink';
 import type { WatchSettings } from '../domain/types';
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import type { DartsDiscipline, Player, Team } from '../domain/types';
 import { DISCIPLINE_STRENGTH_WEIGHTS, describeStrengthWeights, parsePprInput } from '../domain/players/strength';
 import { createId } from '../utils/id';
@@ -27,7 +27,16 @@ export type FirstRunNext = { kind: 'home' } | { kind: 'editFormat'; formatId: st
  * What the captain types into the manual setup lives here, not in the setup steps, so
  * leaving the setup and coming back (or trying n01 first) loses nothing.
  */
-export function WelcomePage({ onCreated, onWatchBack }: { onCreated?: (next: FirstRunNext) => void; onWatchBack?: () => void }): React.JSX.Element {
+export function WelcomePage({
+  onCreated,
+  onWatchBack,
+  onTyping,
+}: {
+  onCreated?: (next: FirstRunNext) => void;
+  onWatchBack?: () => void;
+  /** 手入力の内容があるか (アプリの更新で、黙って失わないように)。 */
+  onTyping?: (typed: boolean) => void;
+}): React.JSX.Element {
   const store = useAppStore();
   const toast = useToast();
   const [mode, setMode] = useState<'welcome' | 'setup'>('welcome');
@@ -35,6 +44,11 @@ export function WelcomePage({ onCreated, onWatchBack }: { onCreated?: (next: Fir
   const [n01Open, setN01Open] = useState(false);
   const [setup, setSetup] = useState<OnboardingDraft>(emptyDraft);
   const [statsOpen, setStatsOpen] = useState(false);
+  const typed = [setup.teamName, setup.leagueName, ...setup.roster.flatMap((entry) => [entry.name, entry.rating, entry.ppr])].some((text) => text.trim() !== '');
+  useEffect(() => {
+    onTyping?.(typed);
+    return () => onTyping?.(false);
+  }, [onTyping, typed]);
   // 選手の成績: 選んだリーグの既定シーズン (観戦と同じ選択規則) のスタッツを開く。タブはアドレスにも入る。
   const openStats = (target: WatchSettings): void => {
     requestWatchTab('stats');

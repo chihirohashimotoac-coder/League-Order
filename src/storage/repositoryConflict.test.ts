@@ -51,8 +51,36 @@ describe('ペア設定', () => {
     await a.savePair({ ...row, affinity: 'GOOD' }, row);
     expect((await backend.getAll<PairSetting>('pairs')).map((entry) => [entry.id, entry.affinity])).toEqual([['pr_1', 'GOOD']]);
     await backend.put('pairs', pair('pr_2', { affinity: 'FORBIDDEN' }));
-    await a.deletePair('pr_1');
+    await a.savePair(pair('pr_1', {}), pair('pr_1', { affinity: 'GOOD' }));
     expect(await backend.getAll('pairs')).toEqual([]);
+  });
+});
+
+describe('ペア設定を「普通・0 回」に戻す', () => {
+  const pairs = async () => (await b.loadAll()).pairs.map(({ affinity, pastTogetherCount }) => [affinity, pastTogetherCount]);
+
+  it('回数を 0 にしても、別のタブが付けた禁止は消さない', async () => {
+    const row = pair('pr_1', { pastTogetherCount: 3 });
+    await a.savePair(row, null);
+    await a.savePair({ ...row, affinity: 'FORBIDDEN' }, row);
+    await b.savePair({ ...row, pastTogetherCount: 0 }, row);
+    expect(await pairs()).toEqual([['FORBIDDEN', 0]]);
+  });
+
+  it('相性を別々に変えていたら、どちらかで上書きせずに断る', async () => {
+    const row = pair('pr_1', { affinity: 'GOOD' });
+    await a.savePair(row, null);
+    await a.savePair({ ...row, affinity: 'FORBIDDEN' }, row);
+    await expect(b.savePair({ ...row, affinity: 'NEUTRAL' }, row)).rejects.toMatchObject({ kind: 'conflict' });
+    await expect(b.savePair({ ...row, affinity: 'VERY_GOOD' }, row)).rejects.toMatchObject({ kind: 'conflict' });
+    expect(await pairs()).toEqual([['FORBIDDEN', 0]]);
+  });
+
+  it('何も残らなければ行を消す', async () => {
+    const row = pair('pr_1', { affinity: 'GOOD' });
+    await a.savePair(row, null);
+    await b.savePair({ ...row, affinity: 'NEUTRAL' }, row);
+    expect(await pairs()).toEqual([]);
   });
 });
 
@@ -89,7 +117,7 @@ describe('保存してすぐに読み込み直しても残る', () => {
     ['チーム', () => a.saveTeam({ ...team, name: '改名' }, team)],
     ['選手', () => a.savePlayer({ ...first, name: '改名' }, first)],
     ['フォーマット', () => a.saveFormat({ ...seed.formats[0], name: '改名' }, seed.formats[0])],
-    ['ペア設定', () => a.savePair(pair('pr_a', {}), null)],
+    ['ペア設定', () => a.savePair(pair('pr_a', { affinity: 'GOOD' }), null)],
   ];
   it.each(saves)('%s: 照合の読み取りをまとめて送り、書いたらすぐに確定する', async (_name, save) => {
     const log: string[] = [];

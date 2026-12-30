@@ -27,6 +27,9 @@ export function buildPairLookup(pairs: readonly PairSetting[]): PairLookup {
   };
 }
 
+/** 相性も過去の回数も持たない設定 (行がないのと同じ)。 */
+export const isBlankPair = (pair: PairSetting): boolean => pair.affinity === 'NEUTRAL' && pair.pastTogetherCount === 0;
+
 /** 同じ 2 人の設定は 1 件にする。重なっていれば禁止を優先し、禁止がなければ後のものを使う。 */
 export function distinctPairs(pairs: readonly PairSetting[]): PairSetting[] {
   const rows = new Map<string, PairSetting>();

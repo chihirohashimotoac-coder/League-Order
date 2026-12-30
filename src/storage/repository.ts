@@ -11,7 +11,7 @@ import type {
   Team,
 } from '../domain/types';
 import { DEFAULT_OPTIMIZER_SETTINGS, DEFAULT_WEIGHTS } from '../domain/orders/presets';
-import { distinctPairs, pairKey } from '../domain/games/pairKey';
+import { distinctPairs, isBlankPair, pairKey } from '../domain/games/pairKey';
 import { latestVersion } from '../domain/orders/lifecycle';
 import { planSeasonCommit, planSeasonWithdrawal, type SeasonApplication } from '../domain/orders/seasonLedger';
 import type { N01CacheRecord } from '../domain/n01/types';
@@ -320,7 +320,10 @@ export class Repository {
         const syncedAt = current?.n01?.lastSuccessfulSyncAt ?? null;
         // 後から計画した同期の結果を、遅れて終わった古い計画で戻さない。先の同期が加えた選手を、別の ID で
         // もう一度加えない。
-        const older = syncedAt !== null && syncedAt > (change.team.n01?.lastSuccessfulSyncAt ?? 0);
+        // 取得済みの結果を後から計画し直すこともあるので、取得した時刻どうしも比べる。
+        const read = change.cache.find((record) => record.kind === 'sync');
+        const held = read && (await tx.get<N01CacheRecord>('n01Cache', read.id));
+        const older = (syncedAt !== null && syncedAt > (change.team.n01?.lastSuccessfulSyncAt ?? 0)) || (read !== undefined && held?.kind === 'sync' && held.fetchedAt > read.fetchedAt);
         if (older || (current && syncedAt !== base.syncedAt && change.players.some((player) => !known.has(player.id)))) {
           throw conflict('別のタブで n01 との同期が先に終わりました。最新の内容を表示したので、もう一度同期してください。');
         }
@@ -397,30 +400,28 @@ export class Repository {
 
   /**
    * ペア設定を保存する。同じ 2 人の設定は 1 件だけにする: 新しい行を作る前に別のタブが作っていれば断り、
-   * 既存の行を変えるときは、以前の版で重なった行を片付ける。
+   * 既存の行を変えるときは、以前の版で重なった行を片付ける。相性 (禁止を含む) を別のタブも変えていれば断る。
+   * 何も設定していない状態に戻す編集なら、最新の行に合わせた後も何も残らないときだけ行を消す。
    */
   savePair(pair: PairSetting, base?: PairSetting | null): Promise<PairSetting> {
     return this.mutate(['teams', 'players', 'pairs'], async (tx) => {
-      const [others, merged, a, b] = await Promise.all([
+      const [others, merged, current, a, b] = await Promise.all([
         this.otherRowsOf(tx, pair),
         this.merged(tx, 'pairs', pair, base),
+        tx.get<PairSetting>('pairs', pair.id),
         tx.get<Player>('players', pair.a),
         tx.get<Player>('players', pair.b),
         base !== undefined && this.requireTeam(tx, pair.teamId),
       ]);
       if (base !== undefined && [a, b].some((member) => member?.teamId !== pair.teamId)) throw conflict('このペアの選手は別のタブで削除されているため、保存していません。');
       if (base === null && others.length > 0) throw conflict('この 2 人のペア設定は、別のタブで先に作られています。最新の内容を表示したので、確認してからもう一度設定してください。');
-      applyBatch(tx, [{ store: 'pairs', remove: others.map((row) => row.id), put: [merged] }]);
+      if (base && current && ![base.affinity, pair.affinity].includes(current.affinity) && base.affinity !== pair.affinity) {
+        throw conflict('この 2 人の相性は、別のタブで変更されています。最新の内容を表示したので、確認してからもう一度設定してください。');
+      }
+      const cleared = isBlankPair(pair) && isBlankPair(merged);
+      applyBatch(tx, [{ store: 'pairs', remove: [...others.map((row) => row.id), ...(cleared ? [pair.id] : [])], put: cleared ? [] : [merged] }]);
       return merged;
-    });
-  }
-
-  deletePair(pairId: string): Promise<void> {
-    return this.mutate(['pairs'], async (tx) => {
-      const pair = await tx.get<PairSetting>('pairs', pairId);
-      const others = pair ? await this.otherRowsOf(tx, pair) : [];
-      applyBatch(tx, [{ store: 'pairs', remove: [pairId, ...others.map((row) => row.id)] }]);
-    }, DELETION);
+    }, isBlankPair(pair) ? DELETION : undefined);
   }
 
   /** 画面が見ていたオーダー (`base`) が、保存済みのものと同じ版・同じ保存回か。 */
@@ -559,13 +560,17 @@ export class Repository {
   /**
    * データベース全体を置き換える (JSON の取り込み・サンプル・全データ削除)。1 回のまとめ書きなので、
    * 書き込みに失敗しても空にはならず、元のデータが残る。`seen` (確認画面に示した内容) があれば、
-   * それから何か変わっていたときは置き換えずに断る。
+   * それから何か変わっていたときは置き換えずに断る。`onlyIfEmpty` (サンプル) は、使用中のチーム以外の
+   * 保存済みの設定 (観戦・自分・注目など) を残す。保存した設定を返す。
    */
-  async replaceAll(snapshot: Snapshot, options: { onlyIfEmpty?: boolean; seen?: Snapshot } = {}): Promise<void> {
+  async replaceAll(snapshot: Snapshot, options: { onlyIfEmpty?: boolean; seen?: Snapshot } = {}): Promise<AppSettings> {
     const epoch: EpochRecord = { id: EPOCH_ID, value: createId('epoch') };
-    await this.mutate(
+    const saved = await this.mutate(
       STORE_NAMES,
       async (tx) => {
+        const settings = options.onlyIfEmpty
+          ? { ...readSettings(await tx.get<SettingsRecord>('settings', SETTINGS_ID)), activeTeamId: snapshot.settings.activeTeamId }
+          : snapshot.settings;
         if (options.onlyIfEmpty && (await tx.getAll('teams')).length > 0) {
           throw conflict('別のタブでチームが作成されています。最新の内容を表示しました。');
         }
@@ -579,13 +584,15 @@ export class Repository {
           { store: 'pairs', clear: true, put: snapshot.pairs },
           { store: 'orders', clear: true, put: snapshot.orders },
           { store: 'seasonCommits', clear: true, put: snapshot.seasonCommits },
-          { store: 'settings', clear: true, put: [{ id: SETTINGS_ID, ...snapshot.settings } as SettingsRecord, epoch] },
+          { store: 'settings', clear: true, put: [{ id: SETTINGS_ID, ...settings } as SettingsRecord, epoch] },
           { store: 'n01Cache', clear: true },
         ]);
+        return settings;
       },
       // 空の保存先への書き込み (サンプル) は、失うものがないので排他を求めない。
       { exclusive: !options.onlyIfEmpty },
     );
     this.epoch = epoch.value;
+    return saved;
   }
 }

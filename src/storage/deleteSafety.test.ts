@@ -39,8 +39,9 @@ function versionOf(order: SavedOrder, playerIds: readonly string[]): OrderVersio
     version: 1,
     finalizedAt: 1_000,
     fingerprint: 'fp-v1',
-    assignments: order.solution.assignments,
-    games: order.input.games,
+    // 出場記録と合う割り当て: 全員が Singles と 501 に 1 回ずつ出る。
+    assignments: ['g1', 'g2'].map((gameId) => ({ gameId, playerIds: [...playerIds] })),
+    games: (['SINGLES', 'G501'] as const).map((kind, i) => ({ id: `g${i + 1}`, order: i + 1, name: kind, kinds: [kind], playerCount: playerIds.length })),
     players: order.input.players,
     participants: order.input.participants,
     match: { leagueName: '', teamName: '', opponentName: '', matchDate: '' },

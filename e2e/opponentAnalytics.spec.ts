@@ -101,6 +101,20 @@ test.describe('公開リーグの分析 (チーム未登録)', () => {
     await expect(page.getByTestId('analytics-target-summary')).toContainText('kalavinka');
     await expect(page.getByTestId('compare-table')).toContainText(option ?? '', { timeout: 30_000 });
     await expect(page.getByTestId('save-compare-status')).toContainText('保存済み');
+    // 保存に失敗した条件は、開き直しても「保存済み」と言わない。
+    await page.evaluate(() => {
+      const put = IDBObjectStore.prototype.put;
+      IDBObjectStore.prototype.put = () => {
+        IDBObjectStore.prototype.put = put;
+        throw new DOMException('quota', 'QuotaExceededError');
+      };
+    });
+    await page.getByTestId('save-compare').click();
+    await expect(page.getByText(/保存に失敗しました/).first()).toBeVisible();
+    await tabBar(page).getByRole('button', { name: 'ホーム', exact: true }).click();
+    await tabBar(page).getByRole('button', { name: '分析', exact: true }).click();
+    await expect(page.getByTestId('compare-table')).toContainText(option ?? '', { timeout: 30_000 });
+    await expect(page.getByTestId('save-compare-status')).toContainText('この端末に保存します');
     // チーム分析も同じ対象で開ける。
     await page.getByRole('radio', { name: 'チーム' }).or(page.getByRole('button', { name: 'チーム', exact: true })).first().click();
     await expect(page.getByTestId('analytics-page')).toContainText('kalavinka');

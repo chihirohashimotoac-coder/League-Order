@@ -25,6 +25,7 @@ import { Repository, type N01SyncChange, type SeasonChange, type Snapshot } from
 import { onConnectionEvent, StorageRefusal, type BackendKind } from '../storage/db';
 import { buildSeed } from '../storage/seed';
 import { adoptDeviceTicket } from '../storage/deviceTicket';
+import { isBlankPair } from '../domain/games/pairKey';
 import { useToast } from '../components/ui';
 import { rescueSnapshot } from '../storage/integrity';
 import { sameValue } from '../utils/merge';
@@ -135,8 +136,8 @@ export interface AppStore extends AppData {
   deletePlayer(playerId: string): Promise<boolean>;
   saveFormat(format: LeagueFormat, base?: LeagueFormat | null): Promise<boolean>;
   deleteFormat(formatId: string): Promise<boolean>;
+  /** 何も設定していない状態 (`isBlankPair`) に戻すと、行を消す。 */
   savePair(pair: PairSetting): Promise<boolean>;
-  deletePair(pairId: string): Promise<boolean>;
   /** `base` は、作業を始めたとき (または最後に保存したとき) のオーダー。新しいオーダーなら null。 */
   saveOrder(order: SavedOrder, base: SavedOrder | null): Promise<SaveOrderResult>;
   /**
@@ -268,8 +269,13 @@ export function AppStoreProvider({ children }: { children: ReactNode }): React.J
    * 置き換えると新しいインスタンスに替わり、置き換え前から続く処理 (n01 の同期など) の書き込みは断られる。
    */
   const [repository, setRepository] = useState<Repository | null>(null);
-  /** 作成の書き込みに失敗し、画面にだけあるレコード。次の保存も「新しいレコード」として扱う。 */
-  const notStored = useRef(new Set<string>());
+  /**
+   * 保存に失敗し、画面にだけ変更があるレコードと、最後に保存できていた値 (作成に失敗したものは null)。次の
+   * 保存はこの値からの差分にして、保存できなかった変更も一緒に保存する。
+   */
+  const unsavedFrom = useRef(new Map<string, { id: string } | null>());
+  /** 保存先から最後にまとめて読んだ内容。もう読めないとき (置き換え後など) に、累計と台帳をそろえて書き出す。 */
+  const lastRead = useRef<Snapshot | null>(null);
   const channelRef = useRef<BroadcastChannel | null>(null);
   const toast = useToast();
 
@@ -298,6 +304,7 @@ export function AppStoreProvider({ children }: { children: ReactNode }): React.J
       if (cancelled) return;
       setRepository(opened);
       setBackendKind(opened.backendKind);
+      lastRead.current = loaded;
       setData(loaded);
       // 読み込みの間に、新しい版のタブが待ち始めていることがある。
       setConnection((current) => (current === 'wanted' ? current : 'open'));
@@ -349,13 +356,22 @@ export function AppStoreProvider({ children }: { children: ReactNode }): React.J
         // 捨てない。そのチームが消えていれば切り替えず、読み直しを案内する。
         const working = activeTeamOf(dataRef.current);
         if (!(await from.isCurrent()) || (working !== null && !loaded.teams.some((team) => team.id === working))) setOutdated(true);
-        else setData({ ...loaded, settings: { ...loaded.settings, activeTeamId: working ?? loaded.settings.activeTeamId } });
+        else {
+          lastRead.current = loaded;
+          setData({ ...loaded, settings: { ...loaded.settings, activeTeamId: working ?? loaded.settings.activeTeamId } });
+        }
       } catch {
         // 読み直せなくても、断ったこと自体は知らせてある。
       }
     },
     [load, toast],
   );
+
+  /** 累計・台帳を動かした後や消した後に、書き出し用の控え (`lastRead`) を新しくする。画面には出さない。 */
+  const remember = useCallback(async (from: Repository): Promise<void> => {
+    const snapshot = await from.readSnapshot().catch(() => null);
+    if (snapshot) lastRead.current = snapshot;
+  }, []);
 
   /**
    * Applies a state change and persists it.
@@ -364,17 +380,26 @@ export function AppStoreProvider({ children }: { children: ReactNode }): React.J
    * so the captain can finish the match — but it is never swallowed either: a lost write
    * is reported immediately and latched into `storageNotice`, because a save that only
    * looks successful is how an order disappears on the next reload (spec §24).
+   *
+   * 競合で断られた変更は、保存できなかった変更とは違って画面に残さない: この変更だけを取り消す。
    */
   const write = useCallback(
     async (update: (current: AppData) => AppData, persist: (from: Repository) => Promise<void>): Promise<boolean> => {
-      setData((current) => update(current));
+      let change: { before: AppData; after: AppData } | undefined;
+      setData((current) => {
+        const after = update(current);
+        change = { before: current, after };
+        return after;
+      });
       if (!repository) return false;
       try {
         await persist(repository);
         return true;
       } catch (error) {
-        if (error instanceof StorageRefusal) await handleRefusal(repository, error);
-        else reportFailure();
+        if (error instanceof StorageRefusal) {
+          if (error.kind === 'conflict') setData((current) => (change ? undone(current, change.before, change.after) : current));
+          await handleRefusal(repository, error);
+        } else reportFailure();
         return false;
       }
     },
@@ -419,7 +444,7 @@ export function AppStoreProvider({ children }: { children: ReactNode }): React.J
 
     /**
      * 1 件の編集を保存する。別のタブの変更が合わさったときは、合わせた後のレコードを画面に出す。
-     * `base` を省くと、今の画面の値を編集前の値とみなす。
+     * `base` を省くと、今の画面の値を編集前の値とみなす。保存に失敗した変更が残っていれば `unsavedFrom` を使う。
      */
     const stored = async <K extends 'teams' | 'players' | 'formats' | 'pairs'>(
       kind: K,
@@ -428,15 +453,18 @@ export function AppStoreProvider({ children }: { children: ReactNode }): React.J
       save: (known: AppData[K][number] | null) => Promise<AppData[K][number]>,
     ): Promise<void> => {
       const rows = data[kind] as AppData[K][number][];
-      const known = notStored.current.has(next.id) ? null : base === undefined ? (rows.find((row) => row.id === next.id) ?? null) : base;
+      const held = unsavedFrom.current.has(next.id);
+      const known = held ? (unsavedFrom.current.get(next.id) as AppData[K][number] | null) : base === undefined ? (rows.find((row) => row.id === next.id) ?? null) : base;
       try {
         const merged = await save(known);
-        notStored.current.delete(next.id);
+        // 先に始めた保存が、この保存の間に失敗した: その変更はまだ保存できていないので、画面から消さず、次に保存する。
+        if (!held && unsavedFrom.current.has(next.id)) return;
+        unsavedFrom.current.delete(next.id);
         if (!sameValue(merged, next)) {
           setData((current) => ({ ...current, [kind]: upsert(current[kind] as { id: string }[], merged) }));
         }
       } catch (error) {
-        if (known === null && !(error instanceof StorageRefusal)) notStored.current.add(next.id);
+        if (!(error instanceof StorageRefusal) && !unsavedFrom.current.has(next.id)) unsavedFrom.current.set(next.id, known);
         throw error;
       }
     };
@@ -496,6 +524,7 @@ export function AppStoreProvider({ children }: { children: ReactNode }): React.J
         setWriteFailed(true);
         return refused(SEASON_WRITE_FAILED);
       }
+      void remember(repository);
       setData((current) => ({
         ...current,
         players: (change?.updatedPlayers ?? []).reduce((acc, player) => upsert(acc, player), current.players),
@@ -544,6 +573,8 @@ export function AppStoreProvider({ children }: { children: ReactNode }): React.J
         const next = repository.fork();
         const loaded = await load(next);
         adoptDeviceTicket();
+        lastRead.current = loaded;
+        unsavedFrom.current.clear();
         setRepository(next);
         setData(loaded);
         setOutdated(false);
@@ -583,7 +614,7 @@ export function AppStoreProvider({ children }: { children: ReactNode }): React.J
        */
       deleteTeam: async (teamId) => {
         const seen = new Set([...data.players, ...data.orders].filter((row) => row.teamId === teamId).map((row) => row.id));
-        await confirmed((from) => from.deleteTeam(teamId, seen));
+        await confirmed((from) => from.deleteTeam(teamId, seen).then(() => void remember(from)));
 
         setData((current) => {
           const teams = current.teams.filter((team) => team.id !== teamId);
@@ -607,7 +638,7 @@ export function AppStoreProvider({ children }: { children: ReactNode }): React.J
       savePlayer: (player, base) =>
         write(
           (current) => ({ ...current, players: upsert(current.players, player) }),
-          (from) => stored('players', player, base, (known) => from.savePlayer(player, known)),
+          (from) => stored('players', player, base, (known) => from.savePlayer(player, known)).then(() => void remember(from)),
         ),
 
       deletePlayer: (playerId) =>
@@ -618,7 +649,7 @@ export function AppStoreProvider({ children }: { children: ReactNode }): React.J
             // Pair settings that reference the removed player are meaningless.
             pairs: current.pairs.filter((pair) => pair.a !== playerId && pair.b !== playerId),
           }),
-          (from) => from.deletePlayer(playerId),
+          (from) => from.deletePlayer(playerId).then(() => void remember(from)),
         ),
 
       saveFormat: (format, base) =>
@@ -630,19 +661,13 @@ export function AppStoreProvider({ children }: { children: ReactNode }): React.J
       deleteFormat: (formatId) =>
         write(
           (current) => ({ ...current, formats: current.formats.filter((f) => f.id !== formatId) }),
-          (from) => from.deleteFormat(formatId),
+          (from) => from.deleteFormat(formatId).then(() => void remember(from)),
         ),
 
       savePair: (pair) =>
         write(
-          (current) => ({ ...current, pairs: upsert(current.pairs, pair) }),
-          (from) => stored('pairs', pair, undefined, (known) => from.savePair(pair, known)),
-        ),
-
-      deletePair: (pairId) =>
-        write(
-          (current) => ({ ...current, pairs: current.pairs.filter((p) => p.id !== pairId) }),
-          (from) => from.deletePair(pairId),
+          (current) => ({ ...current, pairs: isBlankPair(pair) ? current.pairs.filter((entry) => entry.id !== pair.id) : upsert(current.pairs, pair) }),
+          (from) => stored('pairs', pair, undefined, (known) => from.savePair(pair, known)).then(() => void remember(from)),
         ),
 
       saveOrder: async (order, base) => {
@@ -683,6 +708,7 @@ export function AppStoreProvider({ children }: { children: ReactNode }): React.J
           }
           return { ok: false, reason: 'failed', message: '保存に失敗したため、削除していません。もう一度お試しください。' };
         }
+        if (repository) void remember(repository);
         setData((current) => ({ ...current, orders: current.orders.filter((entry) => entry.id !== orderId) }));
         return { ok: true, reason: 'deleted', message: '削除しました' };
       },
@@ -747,6 +773,8 @@ export function AppStoreProvider({ children }: { children: ReactNode }): React.J
             console.error('データの置き換え後の処理に失敗しました', error);
           }
         }
+        lastRead.current = incoming;
+        unsavedFrom.current.clear();
         setRepository(next);
         // A replace clears every store, the n01 cache included (it is re-fetchable).
         setData({ ...incoming, n01Cache: [] });
@@ -760,11 +788,12 @@ export function AppStoreProvider({ children }: { children: ReactNode }): React.J
         const sample = buildSeed();
         const next = await confirmed(async (from) => {
           const replaced = from.fork();
-          await replaced.replaceAll(sample, { onlyIfEmpty: true });
-          return replaced;
+          const settings = await replaced.replaceAll(sample, { onlyIfEmpty: true });
+          return { replaced, loaded: { ...sample, settings } };
         });
-        setRepository(next);
-        setData({ ...sample, n01Cache: [] });
+        lastRead.current = next.loaded;
+        setRepository(next.replaced);
+        setData({ ...next.loaded, n01Cache: [] });
       },
 
       createTeamSetup: async (team, players, format) => {
@@ -811,13 +840,37 @@ export function AppStoreProvider({ children }: { children: ReactNode }): React.J
 
       exportSnapshot: async () => {
         const stored = await repository?.readSnapshot().catch(() => null);
-        if (!stored) return { snapshot: snapshot(), unsaved: true };
-        return writeFailed ? { snapshot: rescueSnapshot(snapshot(), stored), unsaved: true } : { snapshot: stored, unsaved: false };
+        if (stored && !writeFailed) return { snapshot: stored, unsaved: false };
+        // 画面の累計は、別のタブの反映を台帳なしで含むことがある: 累計と台帳は、同時に読んだものを使う。
+        const known = stored ?? lastRead.current;
+        return { snapshot: known ? rescueSnapshot(snapshot(), known) : snapshot(), unsaved: true };
       },
     };
-  }, [data, ready, connection, dataset, outdated, backendKind, writeFailed, repository, load, write, sessionSyncs, handleRefusal, reportFailure]);
+  }, [data, ready, connection, dataset, outdated, backendKind, writeFailed, repository, load, write, sessionSyncs, handleRefusal, reportFailure, remember]);
 
   return <AppStoreContext.Provider value={store}>{children}</AppStoreContext.Provider>;
+}
+
+/** `before` → `after` の変更だけを `current` から取り消す。その後にまた変わった行は、そのままにする。 */
+function undone(current: AppData, before: AppData, after: AppData): AppData {
+  const revert = <T extends { id: string }>(rows: T[], old: readonly T[], next: readonly T[]): T[] => {
+    if (old === next) return rows;
+    const [was, now] = [new Map(old.map((row) => [row.id, row])), new Map(next.map((row) => [row.id, row]))];
+    let result = rows;
+    for (const id of new Set([...was.keys(), ...now.keys()])) {
+      const row = was.get(id);
+      if (row === now.get(id) || result.find((entry) => entry.id === id) !== now.get(id)) continue;
+      result = row ? upsert(result, row) : result.filter((entry) => entry.id !== id);
+    }
+    return result;
+  };
+  return {
+    ...current,
+    teams: revert(current.teams, before.teams, after.teams),
+    players: revert(current.players, before.players, after.players),
+    formats: revert(current.formats, before.formats, after.formats),
+    pairs: revert(current.pairs, before.pairs, after.pairs),
+  };
 }
 
 function upsert<T extends { id: string }>(list: readonly T[], value: T): T[] {

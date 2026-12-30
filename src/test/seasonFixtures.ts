@@ -41,16 +41,17 @@ export function finalizedOrder(snapshot: Snapshot, id: string, playerId: string,
 }
 
 export function versionOf(order: SavedOrder, playerId: string, count: number, version: number): OrderVersion {
+  const games = Array.from({ length: count }, (_, i) => ({ id: `s${i + 1}`, order: i + 1, name: `Singles ${i + 1}`, kinds: ['SINGLES' as const], playerCount: 1 }));
   return {
     version,
     finalizedAt: version,
     fingerprint: `${order.id}:v${version}:${playerId}:${count}`,
-    assignments: [],
-    games: order.input.games,
+    assignments: games.map((game) => ({ gameId: game.id, playerIds: [playerId] })),
+    games,
     players: order.input.players,
     participants: order.input.participants,
     match: { leagueName: '', teamName: '', opponentName: '', matchDate: '' },
-    tallies: [],
+    tallies: [{ playerId, count, seasonBefore: 0, seasonTotal: count, effectiveRating: null, ratingImputed: false, maxConsecutive: count, countByKind: { SINGLES: count } }],
     appearances: [{ playerId, count, byKind: { SINGLES: count } }],
     label: 'バランス',
     hasImputedRating: false,

@@ -1,7 +1,7 @@
 import { useMemo, useState } from 'react';
 import type { PairAffinity, PairSetting, PlayerId } from '../domain/types';
 import { PAIR_AFFINITIES, PAIR_AFFINITY_LABELS } from '../domain/types';
-import { canonicalPair, pairKey } from '../domain/games/pairKey';
+import { canonicalPair, isBlankPair, pairKey } from '../domain/games/pairKey';
 import { createId } from '../utils/id';
 import { useAppStore } from '../state/appStore';
 import { Card, EmptyState, Field, Stepper, useToast } from '../components/ui';
@@ -72,13 +72,9 @@ export function PairsPage(): React.JSX.Element {
         pastTogetherCount: 0,
       };
     const next: PairSetting = { ...base, ...change };
-    // A neutral pair with no history carries no information, so drop the row entirely
-    // instead of accumulating empty records.
-    if (next.affinity === 'NEUTRAL' && next.pastTogetherCount === 0) {
-      if (existing) store.deletePair(existing.id);
-      return;
-    }
-    store.savePair(next);
+    // A neutral pair with no history carries no information: a new one is not stored, and
+    // `savePair` drops an existing row — unless another tab has put something in it since.
+    if (existing || !isBlankPair(next)) void store.savePair(next);
   };
 
   if (players.length < 2) {

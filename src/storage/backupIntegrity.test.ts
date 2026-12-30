@@ -3,7 +3,9 @@ import type { SeasonCommit } from '../domain/types';
 import { finalizedOrder } from '../test/seasonFixtures';
 import { parseBackup, serialiseBackup } from './backup';
 import { DEFAULT_SETTINGS, type Snapshot } from './repository';
-import { buildSeed } from './seed';
+import { FORMAT_TEMPLATES, buildSeed, formatFromTemplate } from './seed';
+import { createVersion } from '../domain/orders/lifecycle';
+import { generateOrder } from '../optimizer/generateOrder';
 
 /**
  * 復元は全置換なので、読み落としたものは無言で消える。欠落・壊れた要素・矛盾は置き換える前に断り、旧版や
@@ -174,6 +176,23 @@ describe('設定は、許可した項目を型と範囲を確かめて戻す', (
     ['生成の設定 (settings)', (data: Record<string, Json[]>) => void delete input(data).settings],
     ['ゲーム ID が重複', (data: Record<string, Json[]>) => void (input(data).games as Json[]).push({ ...(input(data).games as Json[])[0] })],
     ['選手 ID が重複', (data: Record<string, Json[]>) => void (input(data).players as Json[]).push({ ...(input(data).players as Json[])[0] })],
+    ['対戦情報の中身', (data: Record<string, Json[]>) => void (data.orders[0].match = {})],
+    ['警告の中の null', (data: Record<string, Json[]>) => void (solution(data).warnings = [null])],
+    ['固定の中の null', (data: Record<string, Json[]>) => void (input(data).locks = [null])],
+    ['ペアの中の null', (data: Record<string, Json[]>) => void (input(data).pairs = [null])],
+    ['説明の中の null', (data: Record<string, Json[]>) => void ((solution(data).explanation as Json).games = [null])],
+    ['出場条件の中身', (data: Record<string, Json[]>) => void delete (input(data).participants as Json[])[0].excludedGameIds],
+    ['評価の値', (data: Record<string, Json[]>) => void (solution(data).score = {})],
+    ['指標の値', (data: Record<string, Json[]>) => void (solution(data).metrics = {})],
+    ['投順の記録の中身', (data: Record<string, Json[]>) => void (solution(data).throwOrder = [{ gameId: 'g1' }])],
+    ['勝率の予測の中身', (data: Record<string, Json[]>) => void (solution(data).prediction = {})],
+    ['タイトル', (data: Record<string, Json[]>) => void (data.orders[0].title = {})],
+    ['ゲームの名前', (data: Record<string, Json[]>) => void ((input(data).games as Json[])[0].name = {})],
+    ['版の対戦情報の中身', (data: Record<string, Json[]>) => void ((data.orders[0].versions as Json[])[0].match = {})],
+    ['版の出場回数 (割り当てと合わない)', (data: Record<string, Json[]>) => void (((data.orders[0].versions as Json[])[0].appearances as Json[])[0].count = 9999)],
+    ['版の種目別の回数 (割り当てと合わない)', (data: Record<string, Json[]>) => void (((data.orders[0].versions as Json[])[0].appearances as Json[])[0].byKind = { SINGLES: 9999 })],
+    ['版の出場者 (割り当てにいない)', (data: Record<string, Json[]>) => void (((data.orders[0].versions as Json[])[0].appearances as Json[]) .push({ playerId: 'x', count: 1, byKind: {} }))],
+    ['集計の回数 (割り当てと合わない)', (data: Record<string, Json[]>) => void (solution(data).tallies = [{ playerId: data.players[0].id, count: 9999, countByKind: {} }])],
     ['版の対戦情報 (match)', (data: Record<string, Json[]>) => void delete ((data.orders[0].versions as Json[])[0]).match],
     ['版の集計 (tallies)', (data: Record<string, Json[]>) => void delete ((data.orders[0].versions as Json[])[0]).tallies],
   ])('オーダーに「%s」の欠けや誤りがあれば、開けないものとして除き、件数を知らせる', (_label, change) => {
@@ -183,6 +202,27 @@ describe('設定は、許可した項目を型と範囲を確かめて戻す', (
     if (!result.ok) throw new Error(result.errors.join());
     expect(result.snapshot.orders).toEqual([]);
     expect(result.warnings.join()).toContain('オーダー 1 件を読み込みません');
+  });
+
+  it.each(FORMAT_TEMPLATES.map((template) => [template.name, template] as const))('アプリが作って確定したオーダーは、そのまま戻る (%s)', (_name, template) => {
+    const seed = buildSeed();
+    const team = seed.teams[0];
+    const { input: base, ...rest } = finalizedOrder(seed, 'ord_1', seed.players[0].id);
+    const input = { ...base, games: formatFromTemplate(template, team.id, 1, 'SOFT').games };
+    const result = generateOrder(input, { candidateCount: 1, timeLimitMs: 100 });
+    if (!result.ok) throw new Error('生成できません');
+    const [solution] = result.candidates;
+    const match = { leagueName: '', teamName: team.name, opponentName: '', matchDate: '' };
+    const order = { ...rest, input, solution, match, versions: [createVersion(input, solution, match, [], 1)] };
+    const parsed = parseBackup(serialiseBackup({ ...seed, orders: [order] }));
+    if (!parsed.ok) throw new Error(parsed.errors.join());
+    expect(parsed.warnings).toEqual([]);
+    expect(parsed.snapshot.orders[0].versions[0].appearances).toEqual(order.versions[0].appearances);
+  });
+
+  it('対戦情報ができる前のオーダーは、そのまま読む', () => {
+    const result = parseBackup(edited((data) => void delete data.orders[0].match, uncommitted()));
+    expect(result.ok && result.snapshot.orders).toHaveLength(1);
   });
 
   it('同じ 2 人のペア設定の重なりは、禁止を優先して 1 件にまとめ、知らせる', () => {
