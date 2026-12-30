@@ -278,3 +278,40 @@ describe('MoneyballStats のディビジョン', () => {
     expect(screen.getByTestId('moneyball-stats').textContent).not.toContain('A Division');
   });
 });
+
+describe('集計できない新しい再試合の行', () => {
+  type Row = Record<string, unknown> & { schid: string; startTime: number; statsData: Record<string, unknown>[] };
+  const slot = (id: string): Row => (c001Rows() as Row[]).find((row) => row.schid === id)!;
+  /** sg01 の、開始時刻が新しく、片側の出場順がない終了行。 */
+  const broken = (): Row => ({ ...slot('sg01'), mid: 'm_broken', startTime: slot('sg01').startTime + 9999, statsData: slot('sg01').statsData.map((entry, index) => (index ? entry : { ...entry, order: [] })) });
+  const show = async (rows: unknown[], results: Parameters<typeof tournamentDoc>[0] = {}) => {
+    const base = globalThis.fetch;
+    vi.stubGlobal('fetch', async (input: string) => (input.includes('match/list') ? new Response(JSON.stringify(list(rows))) : input.includes('tournament/get') ? new Response(JSON.stringify(tournamentDoc(results))) : base(input)));
+    const api = new MatchesApi();
+    const at = Date.now();
+    const hook = renderHook((p: Props) => useMoneyball(p), { initialProps: { enabled: true, leagueId: 'lg', tournamentId: TDID, data: { ...(await seasonData(api)), gamesReadAt: at }, failure: null, api } });
+    await waitFor(() => expect(hook.result.current.result).not.toBeNull());
+    await settle();
+    return hook.result.current;
+  };
+  const games = async () => (await loadSnapshot('lg', TDID))!.result;
+
+  it('有効な古い行を置き換えず、完全な保存結果も減らさない', async () => {
+    await show(c001Rows());
+    const before = await games();
+    expect(before.matchCount).toBe(5);
+    const view = await show([...c001Rows(), broken()]);
+    expect(view.result!.matchCount).toBe(5);
+    expect(await games()).toEqual(before);
+    expect(view.notice).toContain('欠け');
+  });
+
+  it('有効な行が一覧になければ、公式結果と数が合っていても、完全な保存結果を残す', async () => {
+    // c001 は AAAA が 3-2 で勝った: 行の数は公式結果と合う。
+    const official = { '0_c001': { AAAA: { BBBB: { r: 3 } }, BBBB: { AAAA: { r: 2 } } } };
+    await show(c001Rows(), official);
+    const before = await games();
+    await show([...c001Rows().filter((row) => (row as Row).schid !== 'sg01'), broken()], official);
+    expect(await games()).toEqual(before);
+  });
+});

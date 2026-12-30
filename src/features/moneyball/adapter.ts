@@ -1,7 +1,9 @@
 import { n01Avg3 } from '../analytics/n01Figures';
 import type { PlayerStatsRow } from '../analytics/types';
+import { latestRows, slotKey } from '../matches/cards';
 import { parseLeagueTmid, slotOf } from '../matches/parse';
 import type { GameRow, GameSide, SeasonDocument } from '../matches/parse';
+import { validateMatch } from './normalize';
 import type { MoneyballMatchInput, MoneyballTeamInput, PlayerBaseStats } from './types';
 
 const teamOf = (side: GameSide): MoneyballTeamInput => ({
@@ -31,6 +33,18 @@ export function toMatchInputs(season: SeasonDocument, games: readonly GameRow[])
       teamB: teamOf(game.sides[1]),
     };
   });
+}
+
+/**
+ * 指標に使う行 (`latestRows`)。終了したのに集計できない行は、有効な行の置き換えとはみなさない (応答の欠けかもしれない)。
+ * `passed`: そのために飛ばした、選んだ行より新しい行。
+ */
+export function countableRows(season: SeasonDocument, games: readonly GameRow[]): { rows: GameRow[]; passed: GameRow[] } {
+  const unusable = new Set(games.filter((game) => game.finished && validateMatch(toMatchInputs(season, [game])[0]) !== null));
+  const rows = latestRows(season, games, (game) => unusable.has(game));
+  const kept = new Set(rows);
+  const chosen = new Map(rows.map((game) => [slotKey(season, game), game.startTime ?? 0]));
+  return { rows, passed: [...unusable].filter((game) => !kept.has(game) && (game.startTime ?? 0) >= (chosen.get(slotKey(season, game)) ?? 0)) };
 }
 
 /** 基準値はスタッツ画面の 3DA (主催者が手入力した平均も含む)。`opid` は「助っ人」などの仮の値を別人が共有するので、識別に使わない。 */

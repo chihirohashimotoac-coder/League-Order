@@ -3,10 +3,9 @@ import type { N01RosterPlayer } from '../../integrations/n01/types';
 import type { PlayerStatsRow } from '../analytics/types';
 import { MatchBudgetError } from '../matches/api';
 import type { MatchesApi } from '../matches/api';
-import { latestRows } from '../matches/cards';
 import { N01_STATUS } from '../../integrations/n01/types';
 import type { N01TournamentSummary } from '../../integrations/n01/types';
-import { cardKey, toBaseStats, toMatchInputs } from './adapter';
+import { cardKey, countableRows, toBaseStats, toMatchInputs } from './adapter';
 import { badLegs, validateMatch } from './normalize';
 import { SEASON_RECORD_VERSION, seasonKey } from './cache';
 import type { SeasonRecord } from './cache';
@@ -52,7 +51,8 @@ export interface LoadedSeason {
  */
 export function buildRecord(leagueId: string, input: SeasonGames & { listComplete: boolean }, rows: readonly PlayerStatsRow[] | null, roster: readonly N01RosterPlayer[] | null, savedAt: number): LoadedSeason {
   const { season } = input;
-  const matches = toMatchInputs(season, latestRows(season, input.games));
+  const { rows: counted, passed } = countableRows(season, input.games);
+  const matches = toMatchInputs(season, counted);
   const finished = season.status === N01_STATUS.FINISHED;
   const cards = checkCards(input);
   const listed = input.listComplete && !input.unsureGames && input.unreadableGames === 0;
@@ -67,7 +67,8 @@ export function buildRecord(leagueId: string, input: SeasonGames & { listComplet
   // 終了したゲームに欠け (開始時刻・参加者・勝敗、部門表にない部門) があれば、応答の欠けとして扱う。
   const broken = finished ? ['invalid_time', 'unidentified_player'] : ['invalid_time', 'unidentified_player', 'empty_team', 'no_result'];
   // どのカードか分からない終了ゲームも同じ (部門が決まらず、再試合の行とも区別できない)。
-  const damaged = unknownCards.length > 0 || matches.some(
+  // 有効な古い行があるので飛ばした行 (`passed`) も、欠けは欠けとして調べる。
+  const damaged = unknownCards.length > 0 || [...matches, ...toMatchInputs(season, passed)].some(
     (match) =>
       (match.division !== null && match.division >= season.divisions.length) ||
       // 勝ちレッグ数の欠けや不正は別に調べる: 人数の不一致もあると、`validateMatch` はそちらを先に返す。

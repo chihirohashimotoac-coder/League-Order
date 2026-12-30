@@ -3,13 +3,13 @@ import { describeMatchError } from '../matches/api';
 import type { MatchesApi } from '../matches/api';
 import { seasonGamesGap } from '../matches/ui/useMatchContext';
 import type { SeasonData } from '../matches/ui/useMatchContext';
-import { latestRows } from '../matches/cards';
-import { toBaseStats, toMatchInputs } from './adapter';
+import { cardKey, countableRows, toBaseStats, toMatchInputs } from './adapter';
 import { loadSnapshot, pruneLeagues, saveSnapshot } from './cache';
 import { PARTIAL, checkCards, incomplete } from './completeness';
 import type { MoneyballSnapshot } from './cache';
 import { seasonBases } from './divisionBase';
 import { computeMoneyball } from './eloEngine';
+import { validateMatch } from './normalize';
 import type { MoneyballLeagueResult } from './types';
 
 export interface MoneyballView {
@@ -38,6 +38,8 @@ interface Live {
   result: MoneyballLeagueResult;
   /** 3DA を読めなかった: 保存済みがあればそちらを優先する。 */
   withoutStats: string | null;
+  /** 集計できない新しい行を飛ばし、同じ枠の古い行を使った。 */
+  passed: boolean;
 }
 
 /** 枠ごとに最新の行だけを数える前の版の保存。オンラインで読めれば置き換わる。 */
@@ -84,9 +86,13 @@ export function useMoneyball({
     if (!enabled || !leagueId || !tournamentId || !season || gap) return;
     let alive = true;
     const controller = new AbortController();
-    const rows = new Set(latestRows(season.season, season.games));
-    const matches = toMatchInputs(season.season, [...rows]);
-    const replaced = new Set(season.games.filter((game) => !rows.has(game)).map((game) => game.mid));
+    const { rows, passed: skipped } = countableRows(season.season, season.games);
+    const matches = toMatchInputs(season.season, rows);
+    const listed = new Set([...rows, ...skipped]);
+    const replaced = new Set(season.games.filter((game) => !listed.has(game)).map((game) => game.mid));
+    const passed = skipped.length > 0;
+    // 集計できない終了行があるカードは、行の数が公式結果と合っていても、消えたゲームを「n01 で削除された」とは言えない。
+    const unclear = new Set([...matches.filter((match) => match.finished && validateMatch(match)).map((match) => match.card), ...skipped.map((game) => cardKey(game.tmid, tournamentId))]);
     const teams = [...season.season.teams.entries()];
     const divisions = season.season.divisions.map((d) => d.title);
     const bases = seasonBases(leagueId, divisions);
@@ -97,21 +103,21 @@ export function useMoneyball({
         const result = computeMoneyball(matches, players, bases);
         // 成功の応答でも 3DA が 1 件もなければ、取得の失敗と同じ扱い (保存済みを優先し、保存しない)。
         if (result.players.length > 0 && !players.some((p) => p.compositeStatsValue !== null)) {
-          setLive({ key, result, withoutStats: '応答に 3DA がありません' });
+          setLive({ key, result, withoutStats: '応答に 3DA がありません', passed });
           return;
         }
-        setLive({ key, result, withoutStats: null });
+        setLive({ key, result, withoutStats: null, passed });
         // 組み合わせた応答のうち最も古い取得時刻。時刻の分からない一覧は、いちばん古い扱い。
         const savedAt = Math.min(season.gamesReadAt ?? 0, api.documentsReadAt(tournamentId));
         // 読めない行、ゲームのない一覧、終了ゲームの項目欠けがある結果は、欠けがありうる。
-        const partial = incomplete(season) || matches.length === 0 || Object.keys(result.skipped).some((reason) => reason !== 'unfinished');
+        const partial = incomplete(season) || passed || matches.length === 0 || Object.keys(result.skipped).some((reason) => reason !== 'unfinished');
         // 見送られた (別のタブのほうが新しい) ときも読み直す。
-        void saveSnapshot({ leagueId, tournamentId, savedAt, title: season.season.title, teams, divisions, players, result, partial, settled: checkCards(season).settled, replaysDropped: true }, matches, replaced).then(() => {
+        void saveSnapshot({ leagueId, tournamentId, savedAt, title: season.season.title, teams, divisions, players, result, partial, settled: checkCards(season).settled.filter((card) => !unclear.has(card)), replaysDropped: true }, matches, replaced).then(() => {
           setSaves((n) => n + 1);
           return pruneLeagues(leagueId, controller.signal);
         });
       },
-      (error: unknown) => alive && setLive({ key, result: computeMoneyball(matches, [], bases), withoutStats: describeMatchError(error) }),
+      (error: unknown) => alive && setLive({ key, result: computeMoneyball(matches, [], bases), withoutStats: describeMatchError(error), passed }),
     );
     return () => {
       alive = false;
@@ -126,7 +132,7 @@ export function useMoneyball({
   if (current && !(current.withoutStats && snapshot)) {
     const notices = [
       current.withoutStats ? `3DA を取得できないため、勝負強さは表示できません (${current.withoutStats})。` : null,
-      season && incomplete(season) ? `${PARTIAL}欠けのない保存済みの結果は上書きしません。` : null,
+      current.passed || (season && incomplete(season)) ? `${PARTIAL}欠けのない保存済みの結果は上書きしません。` : null,
     ].filter(Boolean);
     return { result: current.result, teams: season?.season.teams ?? NO_TEAMS, divisions: season?.season.divisions.map((d) => d.title) ?? [], isStale: false, savedAt: null, title: null, loading: false, notice: notices.join(' ') || null };
   }

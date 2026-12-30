@@ -290,6 +290,31 @@ describe('欠けた応答を確定にしない', () => {
   });
 });
 
+describe('集計できない新しい再試合の行', () => {
+  const load = async (status: number) => {
+    const fake = fakeApi({ s2: { status } });
+    const { seasonGames } = fake.api;
+    fake.api.seasonGames = async (id) => {
+      const loaded = await seasonGames(id);
+      const [first] = loaded.games;
+      const broken = { ...first, mid: 'broken', startTime: first.startTime! + 9999, sides: [{ ...first.sides[0], members: [] }, first.sides[1]] as typeof first.sides };
+      return { ...loaded, games: [...loaded.games, broken] };
+    };
+    const seasons = await run(fake.api, memoryStore(), ['s2'], [], 1);
+    return { record: seasons![0].record, first: (await seasonGames('s2')).games[0].mid };
+  };
+
+  it('終了したシーズンでは、有効な古い行を通算に使う', async () => {
+    const { record, first } = await load(40);
+    expect(record.matches.map((match) => match.matchId)).toContain(first);
+    expect(record.matches.map((match) => match.matchId)).not.toContain('broken');
+  });
+
+  it('進行中なら、応答の欠けかもしれないので、そろったシーズンとは扱わない', async () => {
+    expect((await load(30)).record).toMatchObject({ complete: false });
+  });
+});
+
 describe('終了したシーズンの、n01 側に残った軽微な不備 (TDO 2026 3rd・TDA 2026 前期 / 中期の形)', () => {
   type Games = Awaited<ReturnType<LoaderApi['seasonGames']>>['games'];
   const results = new Map([['0_c001', new Map([['AAAA', { r: 3, a: 2 }], ['BBBB', { r: 2, a: 3 }]])]]) as never;
