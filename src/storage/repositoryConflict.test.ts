@@ -1,4 +1,4 @@
-import { beforeEach, describe, expect, it } from 'vitest';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
 import 'fake-indexeddb/auto';
 import { buildPairLookup } from '../domain/games/pairKey';
 import type { PairSetting } from '../domain/types';
@@ -76,5 +76,44 @@ describe('シーズン反映の取り消し', () => {
     await backend.put('players', { ...first, teamId: 'team_x', seasonAppearances: 7 });
     await expect(a.withdrawSeason('ord_1')).rejects.toMatchObject({ kind: 'conflict' });
     expect((await a.loadAll()).players.find((player) => player.id === first.id)!.seasonAppearances).toBe(7);
+  });
+});
+
+describe('保存してすぐに読み込み直しても残る', () => {
+  // ページが閉じると、確定前のトランザクションは中断される。読み取りを 1 件ずつ待つと、その間が長くなる。
+  const order = finalizedOrder(seed, 'ord_1', first.id);
+  const saves: [string, () => Promise<unknown>][] = [
+    ['オーダー', () => a.saveOrder({ ...order, updatedAt: order.updatedAt + 1 }, order)],
+    ['新しいオーダー', () => a.saveOrder(finalizedOrder(seed, 'ord_new', first.id), null)],
+    ['設定', () => a.updateSettings((latest) => ({ ...latest, activeTeamId: team.id }))],
+    ['チーム', () => a.saveTeam({ ...team, name: '改名' }, team)],
+    ['選手', () => a.savePlayer({ ...first, name: '改名' }, first)],
+    ['フォーマット', () => a.saveFormat({ ...seed.formats[0], name: '改名' }, seed.formats[0])],
+    ['ペア設定', () => a.savePair(pair('pr_a', {}), null)],
+  ];
+  it.each(saves)('%s: 照合の読み取りをまとめて送り、書いたらすぐに確定する', async (_name, save) => {
+    const log: string[] = [];
+    const spies = (['get', 'getAll', 'put'] as const).map((method) => {
+      const original = IDBObjectStore.prototype[method] as (this: IDBObjectStore, ...args: unknown[]) => IDBRequest;
+      return vi.spyOn(IDBObjectStore.prototype, method).mockImplementation(function (this: IDBObjectStore, ...args: unknown[]) {
+        log.push(method === 'put' ? 'write' : 'read');
+        const request = original.apply(this, args);
+        request.addEventListener('success', () => log.push('answered'));
+        return request;
+      } as never);
+    });
+    const commit = vi.spyOn(IDBTransaction.prototype, 'commit').mockImplementation(function (this: IDBTransaction) {
+      log.push('commit');
+    });
+    await save();
+    for (const spy of [...spies, commit]) spy.mockRestore();
+    expect(log.lastIndexOf('read')).toBeLessThan(log.indexOf('answered'));
+    expect(log.slice(log.lastIndexOf('write'), log.lastIndexOf('write') + 2)).toEqual(['write', 'commit']);
+  });
+
+  it('全体の置き換えの後の保存は、チームが消えていても、置き換えとして断る', async () => {
+    await a.replaceAll({ ...seed, teams: [], players: [], formats: [], orders: [] });
+    await expect(b.saveOrder(order, order)).rejects.toMatchObject({ kind: 'stale' });
+    expect((await a.loadAll()).orders).toEqual([]);
   });
 });

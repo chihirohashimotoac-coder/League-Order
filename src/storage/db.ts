@@ -243,6 +243,9 @@ class IndexedDbBackend extends StorageBackend {
     let result: T;
     try {
       result = await run(this.view(transaction));
+      // 書き込みの応答を待つ自動の確定に任せず、すぐに確定する: その間にページが閉じると、保存が失われる。
+      // Safari 14 以前には `commit` がなく、自動で確定する。
+      (transaction as Partial<Pick<IDBTransaction, 'commit'>>).commit?.();
     } catch (error) {
       try {
         transaction.abort();

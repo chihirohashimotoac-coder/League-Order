@@ -159,15 +159,21 @@ export class Repository {
     });
   }
 
-  /** 世代を照合してから、`run` の読み書きを 1 つのトランザクションで行う。 */
+  /**
+   * 世代の照合と `run` の読み書きを、1 つのトランザクションで行う。世代が違えば、`run` の書き込みごと取り消す。
+   * 照合を待たずに `run` を始め、`run` も読み取りをまとめて送る: 確定までが短いほど、保存を押してすぐに
+   * ページを閉じても残る。
+   */
   private mutate<T>(stores: readonly StoreName[], run: (tx: StorageTransaction) => Promise<T>, options?: TransactOptions): Promise<T> {
     return this.backend.transact(
       ['settings', ...stores],
       async (tx) => {
-        if (this.epoch !== undefined && ((await tx.get<EpochRecord>('settings', EPOCH_ID))?.value ?? null) !== this.epoch) {
-          throw new StorageRefusal('stale', STALE_MESSAGE);
-        }
-        return run(tx);
+        const stored = this.epoch === undefined ? undefined : tx.get<EpochRecord>('settings', EPOCH_ID);
+        const result = run(tx);
+        // 世代が違うときは、`run` の失敗ではなく、置き換えられたことを理由にする。
+        result.catch(() => undefined);
+        if (stored && ((await stored)?.value ?? null) !== this.epoch) throw new StorageRefusal('stale', STALE_MESSAGE);
+        return result;
       },
       options,
     );
@@ -242,8 +248,7 @@ export class Repository {
 
   private async put<T extends Identified & { teamId: string | null }>(store: StoreName, next: T, base: T | null | undefined): Promise<T> {
     return this.mutate(['teams', store], async (tx) => {
-      if (base !== undefined) await this.requireTeam(tx, next.teamId);
-      const merged = await this.merged(tx, store, next, base);
+      const [merged] = await Promise.all([this.merged(tx, store, next, base), base !== undefined && this.requireTeam(tx, next.teamId)]);
       tx.put(store, merged);
       return merged;
     });
@@ -252,9 +257,11 @@ export class Repository {
   /** チームを保存する。使用中のチームがなければ、これを使用中にする。 */
   saveTeam(team: Team, base?: Team | null): Promise<Team> {
     return this.mutate(['teams'], async (tx) => {
-      const merged = await this.merged(tx, 'teams', team, base);
+      const [merged] = await Promise.all([
+        this.merged(tx, 'teams', team, base),
+        base !== undefined && this.settingsIn(tx, (latest) => (latest.activeTeamId ? latest : { ...latest, activeTeamId: team.id })),
+      ]);
       tx.put('teams', merged);
-      if (base !== undefined) await this.settingsIn(tx, (latest) => (latest.activeTeamId ? latest : { ...latest, activeTeamId: team.id }));
       return merged;
     });
   }
@@ -340,9 +347,12 @@ export class Repository {
    */
   savePlayer(player: Player, base?: Player | null): Promise<Player> {
     return this.mutate(['teams', 'players'], async (tx) => {
-      if (base !== undefined) await this.requireTeam(tx, player.teamId);
+      const [merged, current] = await Promise.all([
+        this.merged(tx, 'players', player, base, normalisePlayer),
+        tx.get<Player>('players', player.id),
+        base !== undefined && this.requireTeam(tx, player.teamId),
+      ]);
       if (base) {
-        const current = await tx.get<Player>('players', player.id);
         for (const key of ['seasonAppearances', 'seasonAppearancesByKind'] as const) {
           if (current && !sameValue(base[key], player[key]) && !sameValue(base[key], current[key]) && !sameValue(player[key], current[key])) {
             throw conflict(
@@ -351,7 +361,6 @@ export class Repository {
           }
         }
       }
-      const merged = await this.merged(tx, 'players', player, base, normalisePlayer);
       tx.put('players', merged);
       return merged;
     });
@@ -392,14 +401,15 @@ export class Repository {
    */
   savePair(pair: PairSetting, base?: PairSetting | null): Promise<PairSetting> {
     return this.mutate(['teams', 'players', 'pairs'], async (tx) => {
-      if (base !== undefined) {
-        await this.requireTeam(tx, pair.teamId);
-        const members = await Promise.all([pair.a, pair.b].map((id) => tx.get<Player>('players', id)));
-        if (members.some((member) => member?.teamId !== pair.teamId)) throw conflict('このペアの選手は別のタブで削除されているため、保存していません。');
-      }
-      const others = await this.otherRowsOf(tx, pair);
+      const [others, merged, a, b] = await Promise.all([
+        this.otherRowsOf(tx, pair),
+        this.merged(tx, 'pairs', pair, base),
+        tx.get<Player>('players', pair.a),
+        tx.get<Player>('players', pair.b),
+        base !== undefined && this.requireTeam(tx, pair.teamId),
+      ]);
+      if (base !== undefined && [a, b].some((member) => member?.teamId !== pair.teamId)) throw conflict('このペアの選手は別のタブで削除されているため、保存していません。');
       if (base === null && others.length > 0) throw conflict('この 2 人のペア設定は、別のタブで先に作られています。最新の内容を表示したので、確認してからもう一度設定してください。');
-      const merged = await this.merged(tx, 'pairs', pair, base);
       applyBatch(tx, [{ store: 'pairs', remove: others.map((row) => row.id), put: [merged] }]);
       return merged;
     });
@@ -427,13 +437,16 @@ export class Repository {
    */
   saveOrder(order: SavedOrder, base?: SavedOrder | null): Promise<SavedOrder> {
     return this.mutate(['teams', 'orders', 'seasonCommits'], async (tx) => {
-      if (base !== undefined) await this.requireTeam(tx, order.teamId);
+      const [current, commit] = await Promise.all([
+        tx.get<SavedOrder>('orders', order.id),
+        tx.get('seasonCommits', order.id),
+        base !== undefined && this.requireTeam(tx, order.teamId),
+      ]);
       if (base) {
-        const current = await tx.get<SavedOrder>('orders', order.id);
         if (!current) throw conflict('このオーダーは、別のタブで削除されています。');
         this.requireSameOrder(base, current);
       }
-      const stored = { ...order, seasonApplied: (await tx.get('seasonCommits', order.id)) !== undefined };
+      const stored = { ...order, seasonApplied: commit !== undefined };
       tx.put('orders', stored);
       return stored;
     });

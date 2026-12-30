@@ -57,6 +57,7 @@ test('a helper and a next-time member, from the next match’s SETUP to a reload
 
   // Saved, the order keeps the helper; after a reload the member is still on the roster and the helper is not.
   await page.getByRole('button', { name: /下書きを保存/ }).click();
+  await expect(page.getByText('履歴に保存しました')).toBeVisible();
   await page.reload();
   await expect(page.getByRole('heading', { name: 'kalavinka', level: 1 })).toBeVisible();
   await tab(page, 'メンバー').click();
