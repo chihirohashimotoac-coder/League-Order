@@ -47,7 +47,13 @@ const done = <T>(request: IDBRequest<T>): Promise<T> =>
     request.onerror = () => reject(request.error);
   });
 
+/** 別のタブの古い接続を待っている間の、開く要求の数と、まだ答えていない要求の取り消し。 */
+let blocked = 0;
+const waiting = new Set<(error: Error) => void>();
+
 async function openDb(): Promise<IDBDatabase> {
+  // 先の要求が待たされている間の要求には `onblocked` が来ないので、並べずに断る。
+  if (blocked > 0) throw new Error('IndexedDB open blocked');
   const open = indexedDB.open(MONEYBALL_DB_NAME, 2);
   open.onupgradeneeded = () => {
     const stores = open.result.objectStoreNames;
@@ -58,15 +64,30 @@ async function openDb(): Promise<IDBDatabase> {
   };
   return new Promise((resolve, reject) => {
     let refused = false;
+    let held = false;
+    const refuse = (error: Error): void => {
+      refused = true;
+      reject(error);
+    };
+    const settled = (): void => {
+      waiting.delete(refuse);
+      if (held) blocked -= 1;
+    };
+    waiting.add(refuse);
     open.onsuccess = () => {
+      settled();
       if (refused) open.result.close();
       else resolve(open.result);
     };
-    open.onerror = () => reject(open.error);
-    // 別のタブの古い接続が閉じるのを待ち続けない。待った後に開けた接続は、残さず閉じる。
+    open.onerror = () => {
+      settled();
+      reject(open.error);
+    };
+    // 別のタブの古い接続が閉じるのを待ち続けない (後ろに並んだ要求も)。待った後に開けた接続は、残さず閉じる。
     open.onblocked = () => {
-      refused = true;
-      reject(new Error('IndexedDB open blocked'));
+      held = true;
+      blocked += 1;
+      for (const each of waiting) each(new Error('IndexedDB open blocked'));
     };
   });
 }

@@ -116,6 +116,8 @@ export interface GameList {
    * the list is not known to be whole. A later read usually settles it.
    */
   unsure: boolean;
+  /** 境目の時刻を読み直せなかったときの理由 (通信回数の上限・オフラインなど)。 */
+  unsureReason?: string;
   /** 使い回す一覧を n01 へ取りに行った時刻 (最初のページ)。`live` の読み取りにはない。 */
   readAt?: number;
 }
@@ -308,6 +310,7 @@ export class MatchesApi {
     };
     /** 読み直しの途中で通信回数の上限に達したときの理由。 */
     let overBudget: unknown;
+    let unsureReason: string | undefined;
     /**
      * 開始時刻が `at` の試合すべて。`known`: 境目の前後のページにあった、その時刻の行 (重複を含む)。
      * 並びの入れ替わりなら、行の数は読み直した試合の数と同じ。違えば (一覧に試合が増えてずれたなど) `null`。
@@ -315,6 +318,7 @@ export class MatchesApi {
     const sameStart = async (at: number, known: readonly GameRow[]): Promise<GameRow[] | null> => {
       const tie = await readPage(0, MATCH_ROWS_PAGE, at).catch((error: unknown) => {
         if (error instanceof MatchBudgetError) overBudget = error;
+        else unsureReason = error instanceof Error ? error.message : String(error);
         return null;
       });
       if (!tie) return null;
@@ -330,7 +334,7 @@ export class MatchesApi {
     let previous: GameRow[] = [];
     const seen = new Set<string>();
     let readAt: number | undefined;
-    const stopped = (error: unknown): GameList & { failedAfter: string; budget?: MatchBudgetError } => ({ games, unreadable, truncated: true, unsure, readAt, failedAfter: error instanceof Error ? error.message : String(error), ...(error instanceof MatchBudgetError ? { budget: error } : {}) });
+    const stopped = (error: unknown): GameList & { failedAfter: string; budget?: MatchBudgetError } => ({ games, unreadable, truncated: true, unsure, unsureReason, readAt, failedAfter: error instanceof Error ? error.message : String(error), ...(error instanceof MatchBudgetError ? { budget: error } : {}) });
     for (let page = 0; page < SEASON_ROWS_MAX_PAGES; page += 1) {
       let result: RowsPage;
       try {
@@ -359,7 +363,7 @@ export class MatchesApi {
       }
       unreadable += result.unreadable;
       if (overBudget) return stopped(overBudget);
-      if (result.rows < MATCH_ROWS_PAGE) return { games, unreadable, truncated: false, unsure, readAt };
+      if (result.rows < MATCH_ROWS_PAGE) return { games, unreadable, truncated: false, unsure, unsureReason, readAt };
     }
     // すべてのページが満杯: 上限の先に 1 件もなければ全試合。
     let after: RowsPage;
@@ -368,7 +372,7 @@ export class MatchesApi {
     } catch (error) {
       return stopped(error);
     }
-    return { games, unreadable, truncated: after.rows > 0, unsure, readAt };
+    return { games, unreadable, truncated: after.rows > 0, unsure, unsureReason, readAt };
   }
 
   /**

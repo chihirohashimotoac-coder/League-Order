@@ -251,12 +251,25 @@ describe('moneyball cache', () => {
     });
     await expect(clearMoneyballDatabase()).rejects.toThrow();
     old.close();
-    await clearMoneyballDatabase();
+    // 待たされていた要求が片付くまでは断られる。
+    await vi.waitFor(() => clearMoneyballDatabase());
     // 遅れて開いた接続が残って、次の更新や削除を待たせない。
     await new Promise<void>((resolve, reject) => {
       const request = indexedDB.deleteDatabase(MONEYBALL_DB_NAME);
       request.onsuccess = () => resolve();
       request.onblocked = () => reject(new Error('blocked'));
     });
+  });
+
+  it('待たされている間の 2 回目以降の読み書きも、待ち続けずに「なし」を返す', async () => {
+    globalThis.indexedDB = new IDBFactory();
+    const old = await new Promise<IDBDatabase>((resolve) => {
+      const request = indexedDB.open(MONEYBALL_DB_NAME, 1);
+      request.onsuccess = () => resolve(request.result);
+    });
+    expect(await Promise.all([savedScopes('lg', 't1'), savedScopes('lg', 't1')])).toHaveLength(2);
+    await expect(clearMoneyballDatabase()).rejects.toThrow();
+    old.close();
+    await vi.waitFor(() => clearMoneyballDatabase());
   });
 });

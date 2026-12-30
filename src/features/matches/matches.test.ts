@@ -1,5 +1,6 @@
 import { describe, expect, it, vi } from 'vitest';
 import { LIST_LIMITS, MatchesApi, MatchBudgetError } from './api';
+import { coverageText } from './ui/ListCoverage';
 import type { AnalyticsOperation, AnalyticsTransport } from '../analytics/api/readApi';
 import { N01Error } from '../../integrations/n01/client';
 import { buildCards, cardScore } from './cards';
@@ -505,6 +506,12 @@ describe('the read adapter', () => {
         ['ほかの時刻の行を含む', () => list([rows[99], rows[100], rows[5]])],
       ])('読み直しが%sときは、全試合とは言わない', async (_name, tie) => {
         expect(await api(tied(true, tie).transport).seasonGames(TDID)).toMatchObject({ truncated: false, unsure: true });
+      });
+
+      it('読み直しに失敗したら、その理由を一覧に付ける', async () => {
+        const failed = await api(tied(true, () => { throw new N01Error('http', 'busy', 'match/list', 429); }).transport).seasonGames(TDID);
+        expect(failed).toMatchObject({ truncated: false, unsure: true, unsureReason: 'busy' });
+        expect(coverageText(failed, 'season')).toContain('busy');
       });
 
       it('読み直しの途中で通信回数の上限に達したら、読めた試合を残して、その理由を返す', async () => {
