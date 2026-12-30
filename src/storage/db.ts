@@ -266,6 +266,8 @@ abstract class MapBackend extends StorageBackend {
 
   protected abstract load(store: StoreName): Identified[];
   protected abstract store(store: StoreName, values: Identified[]): void;
+  /** いま入っている量 (書く順番を決めるため)。 */
+  protected abstract size(store: StoreName): number;
 
   /** `task` を、ほかの読み書きが終わってから 1 つずつ行う (この基本形はタブの中だけ)。 */
   protected serialise<T>(task: () => Promise<T>, _options: TransactOptions): Promise<T> {
@@ -320,9 +322,8 @@ abstract class MapBackend extends StorageBackend {
   private commit(next: ReadonlyMap<StoreName, Identified[]>): void {
     // 縮むストアから書く。localStorage は容量を全キーで共有するので、先に空きを作れば、結果が
     // 容量に収まるまとめ書きは途中で容量を超えない (例: 置き換えで n01Cache を消してから teams を増やす)。
-    const size = (values: readonly Identified[]): number => JSON.stringify(values).length;
     const writes = [...next]
-      .map(([store, values]) => ({ store, values, growth: size(values) - size(this.load(store)) }))
+      .map(([store, values]) => ({ store, values, growth: JSON.stringify(values).length - this.size(store) }))
       .sort((a, b) => a.growth - b.growth);
     // 書き込みが失敗したら (localStorage の容量超過)、書いたストアだけを元に戻す。まだ書いていない
     // ストアには触らない (その間に別のタブが保存した内容を、古い値で消さない)。
@@ -376,14 +377,24 @@ class LocalStorageBackend extends MapBackend {
     return super.serialise(task, options);
   }
 
+  /**
+   * 空とみなすのは、キーがないときだけ。読めない・壊れているときは例外にする: 空として扱うと、空の内容を
+   * 書き出したり、次の保存で残っているデータを上書きしたりする。取り直せる n01 のキャッシュだけは空にする。
+   */
   protected load(store: StoreName): Identified[] {
     try {
       const raw = localStorage.getItem(storageKeyOf(store));
-      const parsed = raw ? JSON.parse(raw) : [];
-      return Array.isArray(parsed) ? parsed : [];
-    } catch {
-      return [];
+      const parsed: unknown = raw === null ? [] : JSON.parse(raw);
+      if (!Array.isArray(parsed)) throw new Error(`${storageKeyOf(store)} is not a list`);
+      return parsed;
+    } catch (error) {
+      if (store === 'n01Cache') return [];
+      throw error;
     }
+  }
+
+  protected size(store: StoreName): number {
+    return localStorage.getItem(storageKeyOf(store))?.length ?? 0;
   }
 
   protected store(store: StoreName, values: Identified[]): void {
@@ -406,6 +417,10 @@ class MemoryBackend extends MapBackend {
 
   protected load(store: StoreName): Identified[] {
     return [...(this.data.get(store) ?? [])];
+  }
+
+  protected size(): number {
+    return 0;
   }
 
   protected store(store: StoreName, values: Identified[]): void {

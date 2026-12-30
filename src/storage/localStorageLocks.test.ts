@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { LocalStorageBackend } from './db';
+import { LocalStorageBackend, storageKeyOf } from './db';
 import { Repository } from './repository';
 import { buildSeed } from './seed';
 import { finalizedOrder } from '../test/seasonFixtures';
@@ -75,5 +75,44 @@ describe('localStorage での複数のタブ', () => {
       await expect(remove()).rejects.toMatchObject({ kind: 'unsupported' });
     }
     expect(await repository.loadAll()).toEqual(before);
+  });
+});
+
+describe('localStorage を読めないとき', () => {
+  const key = storageKeyOf('players');
+  const row = (id: string) => ({ ...player, id });
+
+  it.each([
+    ['読み取りの例外', () => {
+      const { getItem } = localStorage;
+      localStorage.getItem = (name) => {
+        if (name === key) throw new DOMException('io', 'UnknownError');
+        return getItem(name);
+      };
+    }],
+    ['壊れた JSON', () => void items.set(key, '[{"id":"p1"')],
+    ['空の文字列', () => void items.set(key, '')],
+    ['配列でない値', () => void items.set(key, '{"id":"p1"}')],
+  ])('%sを空のデータとして扱わない: 保存も書き出しも失敗し、残っている値を上書きしない', async (_label, damage) => {
+    const repository = new Repository(new LocalStorageBackend());
+    await repository.replaceAll(seed, { onlyIfEmpty: true });
+    damage();
+    const before = items.get(key);
+    await expect(repository.savePlayer(row('new'), null)).rejects.toThrow();
+    await expect(repository.readSnapshot()).rejects.toThrow();
+    await expect(new Repository(new LocalStorageBackend()).loadAll()).rejects.toThrow();
+    expect(items.get(key)).toBe(before);
+  });
+
+  it('壊れていても、全データの置き換え (復元・全データ削除) はできる。取り直せるキャッシュが壊れているだけなら、ほかは使える', async () => {
+    vi.stubGlobal('navigator', { locks: locks() });
+    const repository = new Repository(new LocalStorageBackend());
+    items.set(storageKeyOf('n01Cache'), '{');
+    await repository.replaceAll(seed, { onlyIfEmpty: true });
+    items.set(storageKeyOf('n01Cache'), '{');
+    expect(await repository.loadN01Cache()).toEqual([]);
+    items.set(key, '{');
+    await repository.replaceAll(seed);
+    expect((await repository.loadAll()).players).toHaveLength(seed.players.length);
   });
 });

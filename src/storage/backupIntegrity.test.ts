@@ -206,6 +206,33 @@ describe('設定は、許可した項目を型と範囲を確かめて戻す', (
     ['戦力の根拠の中身', (data: Record<string, Json[]>) => void (input(data).strengthBasis = {})],
     ['役割ごとの実績の中身', (data: Record<string, Json[]>) => void (input(data).roleStrength = {})],
     ['版の対戦情報 (match)', (data: Record<string, Json[]>) => void delete ((data.orders[0].versions as Json[])[0]).match],
+    ['版のゲーム (割り当てだけが残る)', (data: Record<string, Json[]>) => {
+      const [version] = data.orders[0].versions as Json[];
+      version.games = [];
+      version.appearances = (version.appearances as Json[]).map((row) => ({ ...row, byKind: {} }));
+    }],
+    ['版の割り当て (一部のゲームにない)', (data: Record<string, Json[]>) => {
+      const [version] = data.orders[0].versions as Json[];
+      (version.assignments as Json[]).pop();
+      version.appearances = (version.appearances as Json[]).map((row) => ({ ...row, count: 1, byKind: { SINGLES: 1 } }));
+    }],
+    ['版の割り当ての人数', (data: Record<string, Json[]>) => {
+      const [version] = data.orders[0].versions as Json[];
+      const extra = data.players[1].id;
+      for (const entry of version.assignments as Json[]) (entry.playerIds as unknown[]).push(extra);
+      version.appearances = [...(version.appearances as Json[]), { ...(version.appearances as Json[])[0], playerId: extra }];
+    }],
+    ['版の割り当ての選手 (同じ選手が 2 枠)', (data: Record<string, Json[]>) => {
+      const [version] = data.orders[0].versions as Json[];
+      for (const game of version.games as Json[]) game.playerCount = 2;
+      for (const entry of version.assignments as Json[]) entry.playerIds = [(entry.playerIds as unknown[])[0], (entry.playerIds as unknown[])[0]];
+    }],
+    ['版の割り当ての選手 (その版の選手にいない)', (data: Record<string, Json[]>) => {
+      const [version] = data.orders[0].versions as Json[];
+      const [fielded] = (version.assignments as Json[])[0].playerIds as unknown[];
+      version.players = (version.players as Json[]).filter((row) => row.id !== fielded);
+    }],
+    ['結果の割り当て (存在しないゲーム)', (data: Record<string, Json[]>) => void (solution(data).assignments = [{ gameId: 'none', playerIds: [data.players[0].id] }])],
     ['版の集計 (tallies)', (data: Record<string, Json[]>) => void delete ((data.orders[0].versions as Json[])[0]).tallies],
   ])('オーダーに「%s」の欠けや誤りがあれば、開けないものとして除き、件数を知らせる', (_label, change) => {
     const intact = parseBackup(serialiseBackup(uncommitted()));
@@ -257,6 +284,15 @@ describe('設定は、許可した項目を型と範囲を確かめて戻す', (
   it('対戦情報ができる前のオーダーは、そのまま読む', () => {
     const result = parseBackup(edited((data) => void delete data.orders[0].match, uncommitted()));
     expect(result.ok && result.snapshot.orders).toHaveLength(1);
+  });
+
+  it('確定した後に名簿から消した選手と、その日だけの助っ人がいる版は、そのまま読む', () => {
+    const seed = buildSeed();
+    const guest = { ...seed.players[1], id: 'pl_guest', guest: true };
+    const order = finalizedOrder({ ...seed, players: [...seed.players, guest] }, 'ord_1', guest.id);
+    const parsed = parseBackup(serialiseBackup({ ...seed, players: seed.players.slice(2), orders: [order] }));
+    if (!parsed.ok) throw new Error(parsed.errors.join());
+    expect(parsed.snapshot.orders[0].versions).toHaveLength(1);
   });
 
   it('同じ 2 人のペア設定の重なりは、禁止を優先して 1 件にまとめ、知らせる', () => {

@@ -220,8 +220,24 @@ function isReopenable(input: Record<string, unknown>, solution: Record<string, u
   );
 }
 
+/**
+ * 割り当てが、同じ記録のゲーム・人数・選手と合うか。選手は、その記録が持つ当時の一覧で調べる (後で消した選手や、その日
+ * だけの助っ人もいる)。`complete` (確定した版): すべてのゲームに割り当てがある。アプリが書く記録は、いつもこの形。
+ */
+function isPlayable(games: Record<string, unknown>[], assignments: Record<string, unknown>[], players: Record<string, unknown>[], complete: boolean): boolean {
+  const seats = new Map(games.map((game) => [game.id, game.playerCount]));
+  const known = new Set(players.map((player) => player.id));
+  return (
+    (!complete || assignments.length === games.length) &&
+    assignments.every(({ gameId, playerIds }) => {
+      const ids = playerIds as unknown[];
+      return seats.get(gameId) === ids.length && new Set(ids).size === ids.length && ids.every((id) => known.has(id));
+    })
+  );
+}
+
 /** 試合・選手・出場者・割り当ての配列がそろい、要素も読めるか。 */
-function hasLineup(games: unknown, assignments: unknown): boolean {
+function hasLineup(games: unknown, assignments: unknown, complete: boolean): boolean {
   if (!hasArrays(games, ['games', 'players', 'participants']) || !hasArrays(assignments, ['assignments'])) return false;
   const row = games as Record<string, unknown>;
   return (
@@ -232,13 +248,14 @@ function hasLineup(games: unknown, assignments: unknown): boolean {
     allRecords(row.participants, 'playerId') &&
     allRows(row.participants, (entry) => hasArrays(entry, ['excludedGameIds', 'excludedKinds'])) &&
     allRecords((assignments as Record<string, unknown>).assignments, 'gameId') &&
-    ((assignments as Record<string, unknown>).assignments as unknown[]).every((entry) => hasArrays(entry, ['playerIds']))
+    ((assignments as Record<string, unknown>).assignments as unknown[]).every((entry) => hasArrays(entry, ['playerIds'])) &&
+    isPlayable(row.games as Record<string, unknown>[], (assignments as Record<string, Record<string, unknown>[]>).assignments, row.players as Record<string, unknown>[], complete)
   );
 }
 
 /** True when a saved order carries the nested arrays the app and the upgrade read. */
 function isUsableOrder(row: Record<string, unknown>): boolean {
-  if (!isId(row.id) || !isId(row.teamId) || !hasLineup(row.input, row.solution) || !optional(row.match, isMatch) || typeof row.title !== 'string') return false;
+  if (!isId(row.id) || !isId(row.teamId) || !hasLineup(row.input, row.solution, false) || !optional(row.match, isMatch) || typeof row.title !== 'string') return false;
   if (!isReopenable(row.input as Record<string, unknown>, row.solution as Record<string, unknown>)) return false;
   if (row.versions === undefined) return true;
   if (!Array.isArray(row.versions)) return false;
@@ -248,7 +265,7 @@ function isUsableOrder(row: Record<string, unknown>): boolean {
     numbers.every((number, index) => isCount(number) && number > ((numbers[index - 1] as number | undefined) ?? 0)) &&
     row.versions.every(
       (version) =>
-        hasLineup(version, version) &&
+        hasLineup(version, version, true) &&
         hasStrings(version, ['fingerprint', 'label']) &&
         isMatch((version as Record<string, unknown>).match) &&
         hasArrays(version, ['appearances', 'tallies']) &&
