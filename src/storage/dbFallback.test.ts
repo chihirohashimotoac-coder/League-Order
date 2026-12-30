@@ -71,6 +71,24 @@ describe('IndexedDB を開けないとき', () => {
     expect((await openBackend()).kind).toBe('localstorage');
   });
 
+  it('保存先に触るだけで例外になる設定でも、このタブだけの保存で始める', async () => {
+    failOpen('SecurityError');
+    vi.spyOn(indexedDB, 'databases').mockRejectedValue(new DOMException('no', 'SecurityError'));
+    const originals = Object.getOwnPropertyDescriptors(globalThis);
+    const get = () => {
+      throw new DOMException('no', 'SecurityError');
+    };
+    try {
+      Object.defineProperty(globalThis, 'localStorage', { configurable: true, get });
+      expect((await openBackend()).kind).toBe('memory');
+      resetBackendCache();
+      Object.defineProperty(globalThis, 'indexedDB', { configurable: true, get });
+      expect((await openBackend()).kind).toBe('memory');
+    } finally {
+      for (const name of ['localStorage', 'indexedDB'] as const) Object.defineProperty(globalThis, name, originals[name]);
+    }
+  });
+
   it('SecurityError でも、データベースがあるとわかれば切り替えない', async () => {
     await usedBefore();
     failOpen('SecurityError');

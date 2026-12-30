@@ -241,4 +241,14 @@ describe('別のタブが新しい版でデータベースを開こうとした�
     await other;
     expect(await screen.findByRole('alert')).toHaveTextContent('再読み込み');
   });
+
+  it('チーム登録でダーツ種別を選んだだけでも、接続を保ち、失う内容を示す', async () => {
+    const user = userEvent.setup();
+    renderApp();
+    await user.click(await screen.findByRole('button', { name: '自分のチームを作る' }));
+    await user.click(await screen.findByRole('radio', { name: /ハードダーツ/u }));
+    void openRaw(4);
+    expect(await screen.findByText(/別のタブ.*チーム登録で入力中の内容/u)).toBeInTheDocument();
+    expect(screen.getByRole('radio', { name: /ハードダーツ/u })).toBeChecked();
+  });
 });

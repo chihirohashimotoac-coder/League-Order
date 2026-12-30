@@ -44,7 +44,8 @@ export function WelcomePage({
   const [n01Open, setN01Open] = useState(false);
   const [setup, setSetup] = useState<OnboardingDraft>(emptyDraft);
   const [statsOpen, setStatsOpen] = useState(false);
-  const typed = [setup.teamName, setup.leagueName, ...setup.roster.flatMap((entry) => [entry.name, entry.rating, entry.ppr])].some((text) => text.trim() !== '');
+  // メンバーとフォーマットの手順には、ダーツ種別を選ばないと進めない。
+  const typed = setup.discipline !== null || [setup.teamName, setup.leagueName].some((text) => text.trim() !== '');
   useEffect(() => {
     onTyping?.(typed);
     return () => onTyping?.(false);

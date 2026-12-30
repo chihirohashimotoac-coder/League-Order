@@ -176,14 +176,14 @@ export class AnalyticsCache {
   private async backend(): Promise<RawStore> {
     if (this.store) return this.store;
     this.opening ??= (async () => {
-      if (!this.options.memoryOnly && typeof indexedDB !== 'undefined') {
-        try {
+      try {
+        if (!this.options.memoryOnly && typeof indexedDB !== 'undefined') {
           const store = await IdbStore.open();
           this.currentMode = 'indexeddb';
           return store;
-        } catch {
-          // fall through to memory: analytics must work without durable storage
         }
+      } catch {
+        // fall through to memory: analytics must work without durable storage
       }
       this.currentMode = 'memory';
       return new MemoryStore();

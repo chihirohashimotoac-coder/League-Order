@@ -272,7 +272,7 @@ function AnalyticsBody({
                       const others = analyticsCompare.filter((held) => !(held.leagueId === binding.leagueId && (held.teamId ?? '') === binding.lastTeamId));
                       return { analyticsCompare: [entry, ...others].slice(0, MAX_SAVED_COMPARES) };
                     })
-                    .then((saved) => saved && setSavedAt(now));
+                    .then((stored) => setSavedAt(stored ? now : null));
                 }}
               >
                 比較条件を保存

@@ -272,4 +272,36 @@ describe('moneyball cache', () => {
     old.close();
     await vi.waitFor(() => clearMoneyballDatabase());
   });
+
+  it('別のタブの更新が待たされていて知らせが来ないときも、待ち続けずに「なし」を返し、解けた後は使える', async () => {
+    globalThis.indexedDB = new IDBFactory();
+    const old = await new Promise<IDBDatabase>((resolve) => {
+      const request = indexedDB.open(MONEYBALL_DB_NAME, 1);
+      request.onsuccess = () => resolve(request.result);
+    });
+    // 別のタブの、版を上げる要求。この後に並ぶ要求には onblocked が来ない。
+    const other = new Promise<void>((resolve) => {
+      const request = indexedDB.open(MONEYBALL_DB_NAME, 2);
+      request.onupgradeneeded = () => {
+        const { result } = request;
+        result.createObjectStore('match_cache');
+        for (const name of ['snapshot_cache', 'season_cache', 'cumulative_cache']) result.createObjectStore(name, { keyPath: 'key' });
+      };
+      request.onsuccess = () => {
+        request.result.close();
+        resolve();
+      };
+    });
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+    try {
+      const answers = Promise.allSettled([savedScopes('lg', 't1'), clearMoneyballDatabase()]);
+      await vi.advanceTimersByTimeAsync(10_000);
+      expect((await answers).map((answer) => answer.status)).toEqual(['fulfilled', 'rejected']);
+    } finally {
+      vi.useRealTimers();
+    }
+    old.close();
+    await other;
+    await vi.waitFor(() => clearMoneyballDatabase());
+  });
 });

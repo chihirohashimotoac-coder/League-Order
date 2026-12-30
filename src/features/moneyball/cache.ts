@@ -49,6 +49,8 @@ const done = <T>(request: IDBRequest<T>): Promise<T> =>
 
 /** 別のタブの古い接続を待っている間の、開く要求の数と、まだ答えていない要求の取り消し。 */
 let blocked = 0;
+/** 別のタブの要求の後ろに並ぶと `onblocked` は来ない: 答えがなければ、待たされているとみなす。 */
+const OPEN_WAIT_MS = 5000;
 const waiting = new Set<(error: Error) => void>();
 
 async function openDb(): Promise<IDBDatabase> {
@@ -69,7 +71,15 @@ async function openDb(): Promise<IDBDatabase> {
       refused = true;
       reject(error);
     };
+    const hold = (): void => {
+      if (held) return;
+      held = true;
+      blocked += 1;
+      for (const each of waiting) each(new Error('IndexedDB open blocked'));
+    };
+    const timer = setTimeout(hold, OPEN_WAIT_MS);
     const settled = (): void => {
+      clearTimeout(timer);
       waiting.delete(refuse);
       if (held) blocked -= 1;
     };
@@ -84,11 +94,7 @@ async function openDb(): Promise<IDBDatabase> {
       reject(open.error);
     };
     // 別のタブの古い接続が閉じるのを待ち続けない (後ろに並んだ要求も)。待った後に開けた接続は、残さず閉じる。
-    open.onblocked = () => {
-      held = true;
-      blocked += 1;
-      for (const each of waiting) each(new Error('IndexedDB open blocked'));
-    };
+    open.onblocked = hold;
   });
 }
 

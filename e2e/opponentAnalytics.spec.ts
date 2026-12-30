@@ -111,6 +111,8 @@ test.describe('公開リーグの分析 (チーム未登録)', () => {
     });
     await page.getByTestId('save-compare').click();
     await expect(page.getByText(/保存に失敗しました/).first()).toBeVisible();
+    // 前に保存した時刻を、失敗した今の条件の「保存済み」として残さない。
+    await expect(page.getByTestId('save-compare-status')).toContainText('この端末に保存します');
     await tabBar(page).getByRole('button', { name: 'ホーム', exact: true }).click();
     await tabBar(page).getByRole('button', { name: '分析', exact: true }).click();
     await expect(page.getByTestId('compare-table')).toContainText(option ?? '', { timeout: 30_000 });

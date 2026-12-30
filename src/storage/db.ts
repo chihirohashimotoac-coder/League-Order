@@ -415,6 +415,7 @@ class MemoryBackend extends MapBackend {
 
 async function probeLocalStorage(): Promise<boolean> {
   try {
+    // `localStorage` に触るだけ (typeof も) で例外になる設定がある。
     const key = `${DB_NAME}:probe`;
     localStorage.setItem(key, '1');
     localStorage.removeItem(key);
@@ -472,8 +473,9 @@ let cached: Promise<StorageBackend> | null = null;
 export function openBackend(): Promise<StorageBackend> {
   if (!cached) {
     const opening = (async () => {
-      if (typeof indexedDB !== 'undefined') {
-        try {
+      try {
+        // 設定によっては `indexedDB` に触るだけ (typeof も) で例外になる。
+        if (typeof indexedDB !== 'undefined') {
           const backend = await IndexedDbBackend.open();
           try {
             localStorage.setItem(BACKEND_MARK_KEY, 'indexeddb');
@@ -481,12 +483,12 @@ export function openBackend(): Promise<StorageBackend> {
             // 印がなくても動く。
           }
           return backend;
-        } catch (error) {
-          if (await mayHoldData(error)) throw error;
-          // Fall through to the next backend.
         }
+      } catch (error) {
+        if (await mayHoldData(error)) throw error;
+        // Fall through to the next backend.
       }
-      if (typeof localStorage !== 'undefined' && (await probeLocalStorage())) {
+      if (await probeLocalStorage()) {
         return new LocalStorageBackend();
       }
       return new MemoryBackend();
