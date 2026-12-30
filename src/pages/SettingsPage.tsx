@@ -369,7 +369,7 @@ export function SettingsPage(): React.JSX.Element {
         <button
           type="button"
           className="btn small"
-          onClick={() => update({ customWeights: { ...DEFAULT_WEIGHTS } })}
+          onClick={() => void store.updateSettings(() => ({ customWeights: { ...DEFAULT_WEIGHTS } }))}
         >
           既定値に戻す
         </button>
@@ -428,7 +428,8 @@ export function SettingsPage(): React.JSX.Element {
         <button
           type="button"
           className="btn small"
-          onClick={() => update({ optimizer: { ...DEFAULT_OPTIMIZER_SETTINGS } })}
+          // 関数で渡す: 画面で既定値に見えている項目も含めて、すべてを既定値にする。
+          onClick={() => void store.updateSettings(() => ({ optimizer: { ...DEFAULT_OPTIMIZER_SETTINGS } }))}
         >
           既定値に戻す
         </button>

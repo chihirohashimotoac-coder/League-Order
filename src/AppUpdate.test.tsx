@@ -6,7 +6,7 @@ import 'fake-indexeddb/auto';
 import '@testing-library/jest-dom/vitest';
 import { STORE_NAMES, openBackend, resetBackendCache } from './storage/db';
 import { Repository } from './storage/repository';
-import { TEAM_A, renderApp, seed } from './test/appHarness';
+import { TEAM_A, openScreen, renderApp, seed } from './test/appHarness';
 import { generateOrder } from './optimizer/generateOrder';
 import type { GenerateResult, OrderInput } from './domain/types';
 
@@ -250,5 +250,44 @@ describe('別のタブが新しい版でデータベースを開こうとした�
     void openRaw(4);
     expect(await screen.findByText(/別のタブ.*チーム登録で入力中の内容/u)).toBeInTheDocument();
     expect(screen.getByRole('radio', { name: /ハードダーツ/u })).toBeChecked();
+  });
+});
+
+describe('保存が終わる前の更新', () => {
+  /** メンバーの名前を変え、保存の結果を待たせる。返り値は、その保存を失敗させる関数。 */
+  async function renameSlowly(user: User): Promise<() => Promise<void>> {
+    await seed();
+    renderApp();
+    await screen.findByRole('heading', { name: 'チームA', level: 1 });
+    await openScreen(user, 'メンバー');
+    let fail: () => void = () => undefined;
+    vi.spyOn(Repository.prototype, 'savePlayer').mockImplementation(() => new Promise((_, reject) => (fail = () => reject(new DOMException('quota', 'QuotaExceededError')))));
+    await user.click(await screen.findByRole('button', { name: /Aさん1/ }));
+    const editor = await screen.findByRole('dialog', { name: 'メンバーを編集' });
+    await user.type(within(editor).getByLabelText(/^名前/u), '改');
+    await user.click(within(editor).getByRole('button', { name: '保存' }));
+    await waitFor(() => expect(editor).not.toBeInTheDocument());
+    return () => act(async () => fail());
+  }
+
+  it('保存中の変更があることを示して確かめ、失敗した変更は再試行できる', async () => {
+    const user = userEvent.setup();
+    const fail = await renameSlowly(user);
+    await pressUpdate(user);
+    expect(await confirmation()).toHaveTextContent('保存中の変更');
+    expect(pwa.apply).not.toHaveBeenCalled();
+    await user.click(within(await confirmation()).getByRole('button', { name: 'キャンセル' }));
+    await fail();
+    expect(await screen.findByTestId('unsaved-changes')).toHaveTextContent('Aさん1改');
+  });
+
+  it('別のタブの新しい版にも、結果が分かるまで接続を譲らない', async () => {
+    const user = userEvent.setup();
+    const fail = await renameSlowly(user);
+    void openRaw(4);
+    expect(await screen.findByText(/別のタブ.*保存中の変更/u)).toBeInTheDocument();
+    await fail();
+    expect(await screen.findByText(/別のタブ.*保存に失敗した変更/u)).toBeInTheDocument();
+    expect(screen.queryByText(/再読み込みすると/u)).toBeNull();
   });
 });

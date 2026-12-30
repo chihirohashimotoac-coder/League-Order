@@ -24,20 +24,21 @@ export function sameValue(a: unknown, b: unknown): boolean {
   return [...new Set([...Object.keys(left), ...Object.keys(right)])].every((key) => sameValue(left[key], right[key]));
 }
 
+/** `from` と `to` で値が違うキー。 */
+export function changedKeys(from: object, to: object): string[] {
+  const [before, after] = [from, to] as Record<string, unknown>[];
+  return [...new Set([...Object.keys(before), ...Object.keys(after)])].filter((key) => !sameValue(before[key], after[key]));
+}
+
 /** `base` から `next` への変更だけを `current` に当てる (変えていない項目は `current` のまま)。 */
 export function rebase<T extends object>(base: T, next: T, current: T): T {
   const result = { ...current } as Record<string, unknown>;
-  const [from, to] = [base as Record<string, unknown>, next as Record<string, unknown>];
-  for (const key of new Set([...Object.keys(from), ...Object.keys(to)])) {
-    if (!sameValue(from[key], to[key])) result[key] = to[key];
-  }
+  for (const key of changedKeys(base, next)) result[key] = (next as Record<string, unknown>)[key];
   return result as T;
 }
 
 /** `base` から `next` へ変えた項目のうち、`current` では元の値でも変えた値でもないものがあるか。 */
 export function clashes<T extends object>(base: T, next: T, current: T): boolean {
   const [from, to, now] = [base, next, current] as Record<string, unknown>[];
-  return [...new Set([...Object.keys(from), ...Object.keys(to)])].some(
-    (key) => !sameValue(from[key], to[key]) && !sameValue(now[key], from[key]) && !sameValue(now[key], to[key]),
-  );
+  return changedKeys(from, to).some((key) => !sameValue(now[key], from[key]) && !sameValue(now[key], to[key]));
 }

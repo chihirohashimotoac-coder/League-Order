@@ -557,9 +557,23 @@ export class Repository {
     return next;
   }
 
-  /** 保存済みの最新の設定に `change` を当てる (画面の古い設定で、ほかの項目を戻さない)。 */
+  /** 保存済みの最新の設定に `change` を当てる (画面の古い設定で、ほかの項目を戻さない)。消えたチームには切り替えない。 */
   updateSettings(change: (latest: AppSettings) => AppSettings): Promise<AppSettings> {
-    return this.mutate([], (tx) => this.settingsIn(tx, change));
+    return this.mutate(['teams'], async (tx) => {
+      let chosen: string | null = null;
+      const [teams, stored] = await Promise.all([
+        tx.getAll<Team>('teams'),
+        this.settingsIn(tx, (latest) => {
+          const next = change(latest);
+          if (next.activeTeamId !== latest.activeTeamId) chosen = next.activeTeamId;
+          return next;
+        }),
+      ]);
+      if (chosen !== null && !teams.some((team) => team.id === chosen)) {
+        throw conflict('切り替え先のチームは別のタブで削除されているため、保存していません。');
+      }
+      return stored;
+    });
   }
 
   /** データ全体の置き換えを始められるか (世代と、ほかのタブの締め出し) だけを確かめる。できなければ断る。 */

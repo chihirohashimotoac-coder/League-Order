@@ -27,7 +27,7 @@ import { buildSeed } from '../storage/seed';
 import { adoptDeviceTicket } from '../storage/deviceTicket';
 import { isBlankPair, pairKey } from '../domain/games/pairKey';
 import { useToast } from '../components/ui';
-import { rebase, sameValue } from '../utils/merge';
+import { changedKeys, rebase, sameValue } from '../utils/merge';
 
 /**
  * Application data store.
@@ -61,11 +61,16 @@ export interface UnsavedChange {
   /** 保存できたら true。できなければ理由を知らせ、一覧に残す。 */
   retry(): Promise<boolean>;
   discard(): void;
+  /** 取り消すと使用中になるチームの名前 (取り消してもチームが変わらなければ、ない)。 */
+  returnsTo?: string;
 }
 
 type RowKind = 'teams' | 'players' | 'formats' | 'pairs' | 'orders';
 type SettingsChange = Partial<AppSettings> | ((latest: AppSettings) => Partial<AppSettings>);
-/** 保存できなかった行。`base` は最後に保存できていた値 (新しい行なら null)、`next` はそれに変更を当てた値。 */
+/**
+ * 保存できなかった行。`base` と `next` で違う項目だけが未保存で、`base` のその項目は変える直前の保存済みの値。
+ * `base` が null なら新しい行 (ペア設定は、行がないことを「普通・0 回」とみなすので null にしない)。
+ */
 interface UnsavedRow {
   kind: RowKind;
   base: { id: string } | null;
@@ -77,8 +82,29 @@ interface Unsaved {
 }
 const NOTHING_UNSAVED: Unsaved = { rows: [], settings: [] };
 
+/** 中の 1 つずつを項目とみなす設定。変更には、変えた項目だけを入れる (`narrowed`)。 */
+const NESTED_SETTINGS = ['optimizer', 'customWeights', 'n01'] as const;
+type Fields = Record<string, unknown>;
+
 const withSettings = (settings: AppSettings, changes: readonly SettingsChange[]): AppSettings =>
-  changes.reduce<AppSettings>((latest, change) => ({ ...latest, ...(typeof change === 'function' ? change(latest) : change) }), settings);
+  changes.reduce<AppSettings>((latest, change) => {
+    if (typeof change === 'function') return { ...latest, ...change(latest) };
+    const nested = NESTED_SETTINGS.filter((key) => change[key]).map((key) => [key, { ...latest[key], ...change[key] }]);
+    return { ...latest, ...change, ...Object.fromEntries(nested) };
+  }, settings);
+
+/** `shown` (画面の設定) から変えた項目だけにする: 別のタブが変えた隣の項目を、画面の古い値に戻さない。 */
+function narrowed(shown: AppSettings, change: Partial<AppSettings>): Partial<AppSettings> {
+  const result = { ...change } as Fields;
+  for (const key of NESTED_SETTINGS) {
+    if (!change[key]) continue;
+    const [from, to] = [shown[key] ?? {}, change[key]] as Fields[];
+    const keys = changedKeys(from, to);
+    if (keys.length > 0) result[key] = Object.fromEntries(keys.map((name) => [name, to[name]]));
+    else delete result[key];
+  }
+  return result as Partial<AppSettings>;
+}
 
 type SaveResult = 'stored' | 'failed' | 'refused';
 
@@ -127,6 +153,10 @@ export interface AppStore extends AppData {
   retryOpen(): void;
   /** 新しい版のタブに接続を譲る。 */
   release(): void;
+  /** 結果を待っている保存がある (まだ保存済みではない)。 */
+  saving: boolean;
+  /** 保存中のペア設定の結果が決まるのを待ち、保存済みのペア設定を返す (先に見せているだけの値で生成しない)。 */
+  settledPairs(teamId: TeamId): Promise<PairSetting[]>;
   /** 保存できなかった変更。正本の写し (ほかの項目) には混ぜない (docs/UNSAVED_CHANGES.md)。 */
   unsaved: readonly UnsavedChange[];
   /** データ全体を置き換えるたびに増える。作業中の画面の状態は、これをキーに捨てる。 */
@@ -281,7 +311,13 @@ const SEASON_WRITE_FAILED = '保存に失敗したため、シーズン累計は
 
 export function AppStoreProvider({ children }: { children: ReactNode }): React.JSX.Element {
   /** 正本の写し: 保存できた値だけを入れる。画面に出すのは `data`。 */
-  const [saved, setSaved] = useState<AppData>(EMPTY);
+  const [saved, showSaved] = useState<AppData>(EMPTY);
+  const savedRef = useRef(saved);
+  /** ref は、描画を待たずに続く保存・生成・読み直しが読む。 */
+  const replaceSaved = useCallback((change: (current: AppData) => AppData): void => {
+    savedRef.current = change(savedRef.current);
+    showSaved(savedRef.current);
+  }, []);
   const [ready, setReady] = useState(false);
   const [connection, setConnection] = useState<StorageConnection>('opening');
   const [openAttempt, setOpenAttempt] = useState(0);
@@ -295,6 +331,8 @@ export function AppStoreProvider({ children }: { children: ReactNode }): React.J
   }, []);
   /** 保存の間だけ先に見せる変更 (ペア設定と設定)。 */
   const [previews, setPreviews] = useState<readonly { apply: (current: AppData) => AppData }[]>([]);
+  /** 結果を待っている保存の数。 */
+  const [saving, setSaving] = useState(0);
   /** 同じレコードの、いちばん後の保存。次の保存はこれを待つ。 */
   const lastSave = useRef(new Map<string, Promise<SaveResult>>());
   /** 保存が確定するたびに増える。読み直しの間に進んでいたら、読んだ内容は古い。 */
@@ -335,7 +373,7 @@ export function AppStoreProvider({ children }: { children: ReactNode }): React.J
       if (cancelled) return;
       setRepository(opened);
       setBackendKind(opened.backendKind);
-      setSaved(loaded);
+      replaceSaved(() => loaded);
       // 読み込みの間に、新しい版のタブが待ち始めていることがある。
       setConnection((current) => (current === 'wanted' ? current : 'open'));
       setReady(true);
@@ -346,7 +384,7 @@ export function AppStoreProvider({ children }: { children: ReactNode }): React.J
     return () => {
       cancelled = true;
     };
-  }, [load, openAttempt]);
+  }, [load, openAttempt, replaceSaved]);
 
   useEffect(() => {
     if (!repository || typeof BroadcastChannel === 'undefined') return;
@@ -369,16 +407,27 @@ export function AppStoreProvider({ children }: { children: ReactNode }): React.J
       ),
     [saved, unsaved.settings, previews],
   );
-  const dataRef = useRef(data);
-  dataRef.current = data;
   const repositoryRef = useRef(repository);
   repositoryRef.current = repository;
 
   /** 保存できた変更を、正本の写しに入れる。 */
   const adopt = useCallback((change: (current: AppData) => AppData): void => {
     revision.current += 1;
-    setSaved(change);
-  }, []);
+    replaceSaved(change);
+  }, [replaceSaved]);
+
+  /** 保存先を読み直す。読む間にこの画面の保存が確定したら、読んだ内容は古いので、もう一度読む。 */
+  const readSettled = useCallback(
+    async (next: Repository, from: Repository): Promise<{ loaded: AppData; current: boolean }> => {
+      for (;;) {
+        const seen = revision.current;
+        const loaded = await load(next);
+        const current = await from.isCurrent();
+        if (seen === revision.current) return { loaded, current };
+      }
+    },
+    [load],
+  );
 
   /** 書き込みを断られた: 理由を知らせ、画面を保存済みの最新の内容にそろえる。 */
   const handleRefusal = useCallback(
@@ -391,25 +440,25 @@ export function AppStoreProvider({ children }: { children: ReactNode }): React.J
         return;
       }
       try {
-        const next = from.fork();
-        let seen: number;
-        let loaded: AppData;
-        do {
-          seen = revision.current;
-          loaded = await load(next);
-        } while (seen !== revision.current);
+        const { loaded, current } = await readSettled(from.fork(), from);
+        if (repositoryRef.current !== from) return;
         // 作業中のチームのまま読み直す: 別のタブが使用中のチームを切り替えても、この画面の未保存のオーダーを
         // 捨てない。そのチームが消えていれば切り替えず、読み直しを案内する。
-        const working = activeTeamOf(dataRef.current);
-        const current = await from.isCurrent();
-        if (repositoryRef.current !== from) return;
-        if (!current || (working !== null && !loaded.teams.some((team) => team.id === working))) setOutdated(true);
-        else setSaved({ ...loaded, settings: { ...loaded.settings, activeTeamId: working ?? loaded.settings.activeTeamId } });
+        const held = savedRef.current;
+        const remains = (id: TeamId | null): boolean => loaded.teams.some((team) => team.id === id);
+        const working = activeTeamOf({ ...held, settings: withSettings(held.settings, unsavedRef.current.settings) });
+        if (!current || (working !== null && !remains(working))) {
+          setOutdated(true);
+          return;
+        }
+        // 保存できていない切り替え先は、正本の写しに入れない。
+        const own = activeTeamOf(held);
+        replaceSaved(() => ({ ...loaded, settings: { ...loaded.settings, activeTeamId: remains(own) ? own : loaded.settings.activeTeamId } }));
       } catch {
         // 読み直せなくても、断ったこと自体は知らせてある。
       }
     },
-    [load, toast],
+    [readSettled, replaceSaved, toast],
   );
 
   const store = useMemo<AppStore>(() => {
@@ -448,17 +497,29 @@ export function AppStoreProvider({ children }: { children: ReactNode }): React.J
     const seasonCommitFor = (orderId: OrderId): SeasonCommit | null =>
       data.seasonCommits.find((commit) => commit.id === orderId) ?? null;
 
+    /** 結果を待つ間、保存中とする。 */
+    const tracked = async <T,>(work: () => Promise<T>): Promise<T> => {
+      setSaving((count) => count + 1);
+      try {
+        return await work();
+      } finally {
+        setSaving((count) => count - 1);
+      }
+    };
+
     /**
      * 変更を 1 つ保存する (docs/UNSAVED_CHANGES.md §2, §3.1)。同じ `key` の保存は順番に行う。`preview` があれば
-     * 保存の間だけ先に見せ、続けて行った変更は先の変更の上にあるので、先が成功しなければ同じ扱いにする。
+     * 保存の間だけ先に見せる。`follows` (ペア設定を続けて押したとき) は先の変更の上にあるので、先が成功しなければ
+     * 同じ扱いにする。
      */
     const save = async (
       key: string,
       persist: (from: Repository) => Promise<() => void>,
       onFailure: () => void,
-      { preview, quiet = false }: { preview?: (current: AppData) => AppData; quiet?: boolean } = {},
+      { preview, quiet = false, follows = false }: { preview?: (current: AppData) => AppData; quiet?: boolean; follows?: boolean } = {},
     ): Promise<SaveResult> => {
       if (!repository) return 'refused';
+      setSaving((count) => count + 1);
       const shown = preview && { apply: preview };
       if (shown) setPreviews((current) => [...current, shown]);
       const previous = lastSave.current.get(key);
@@ -466,7 +527,7 @@ export function AppStoreProvider({ children }: { children: ReactNode }): React.J
         const before = previous && (await previous);
         let settle: (() => void) | undefined;
         let result: SaveResult;
-        if (key.startsWith('pairs:') && before && before !== 'stored') result = before;
+        if (follows && before && before !== 'stored') result = before;
         else {
           try {
             settle = await persist(repository);
@@ -477,10 +538,11 @@ export function AppStoreProvider({ children }: { children: ReactNode }): React.J
             else if (!quiet) toast.show(WRITE_FAILED, 'error');
           }
         }
-        // 結果と、先に見せた変更の取り下げは、同じ描画で行う。
+        // 結果と、先に見せた変更の取り下げと、保存中の終わりは、同じ描画で行う。
         if (result === 'failed') onFailure();
         settle?.();
         if (shown) setPreviews((current) => current.filter((entry) => entry !== shown));
+        setSaving((count) => count - 1);
         return result;
       })();
       lastSave.current.set(key, saving);
@@ -489,54 +551,86 @@ export function AppStoreProvider({ children }: { children: ReactNode }): React.J
       return result;
     };
 
-    /** 1 行を保存する。`base` を省くと、今の画面の値を編集前の値とみなす。`strict` は再試行。 */
+    const show = (current: AppData, kind: RowKind, value: AppData[RowKind][number]): AppData => ({
+      ...current,
+      [kind]: kind === 'pairs' && isBlankPair(value as PairSetting) ? current.pairs.filter((pair) => pair.id !== value.id) : upsert(current[kind] as { id: string }[], value),
+      // 最初のチームは、保存と同時に使用中になる (`Repository.saveTeam`)。
+      settings: kind === 'teams' && !current.settings.activeTeamId ? { ...current.settings, activeTeamId: value.id } : current.settings,
+    });
+    const showPair = (kind: RowKind, value: { id: string }) => (kind === 'pairs' ? (current: AppData) => show(current, kind, value as PairSetting) : undefined);
+
+    /** 1 行の `from` → `next` を書き、保存できたら画面と未保存の変更に反映する処理を返す。 */
+    const putRow = async (from: Repository, kind: RowKind, base: { id: string } | null, next: { id: string }, strict?: boolean) => {
+      const write = (): Promise<AppData[RowKind][number]> => {
+        switch (kind) {
+          case 'teams': return from.saveTeam(next as Team, base as Team | null, strict);
+          case 'players': return from.savePlayer(next as Player, base as Player | null, strict);
+          case 'formats': return from.saveFormat(next as LeagueFormat, base as LeagueFormat | null, strict);
+          case 'pairs': return from.savePair(next as PairSetting, base as PairSetting | null, strict);
+          default: return from.saveOrder(next as SavedOrder, base as SavedOrder | null);
+        }
+      };
+      const row = await write();
+      const settle = (): void => {
+        adopt((current) => show(current, kind, row));
+        setUnsaved((current) => ({ ...current, rows: current.rows.flatMap((entry) => (keyOf(entry.kind, entry.next) === keyOf(kind, next) ? withoutSaved(entry, base, next) : [entry])) }));
+      };
+      return { row, settle };
+    };
+
+    /** 1 行を保存する。`base` を省くと、今の画面の値を編集前の値とみなす。 */
     const saveRow = async <K extends RowKind>(
       kind: K,
       next: AppData[K][number],
       base: AppData[K][number] | null | undefined,
-      { strict, quiet }: { strict?: boolean; quiet?: boolean } = {},
+      quiet?: boolean,
     ): Promise<{ result: SaveResult; row: AppData[K][number]; message: string }> => {
       const known: { id: string } | null = base === undefined ? ((data[kind] as { id: string }[]).find((row) => row.id === next.id) ?? null) : base;
       let row = next;
       let message = '';
-      const put = async (from: Repository): Promise<AppData[RowKind][number]> => {
-        switch (kind) {
-          case 'teams': return from.saveTeam(next as Team, known as Team | null, strict);
-          case 'players': return from.savePlayer(next as Player, known as Player | null, strict);
-          case 'formats': return from.saveFormat(next as LeagueFormat, known as LeagueFormat | null, strict);
-          case 'pairs': return from.savePair(next as PairSetting, known as PairSetting | null, strict);
-          default: return from.saveOrder(next as SavedOrder, known as SavedOrder | null);
-        }
-      };
-      const show = (current: AppData, value: AppData[RowKind][number]): AppData => ({
-        ...current,
-        [kind]: kind === 'pairs' && isBlankPair(value as PairSetting) ? current.pairs.filter((pair) => pair.id !== value.id) : upsert(current[kind] as { id: string }[], value),
-        // 最初のチームは、保存と同時に使用中になる (`Repository.saveTeam`)。
-        settings: kind === 'teams' && !current.settings.activeTeamId ? { ...current.settings, activeTeamId: value.id } : current.settings,
-      });
       const result = await save(
         keyOf(kind, next),
         async (from) => {
           try {
-            row = (await put(from)) as AppData[K][number];
+            const written = await putRow(from, kind, known, next);
+            row = written.row as AppData[K][number];
+            return written.settle;
           } catch (error) {
             if (error instanceof StorageRefusal) message = error.message;
             throw error;
           }
-          return () => {
-            adopt((current) => show(current, row));
-            setUnsaved((current) => ({ ...current, rows: current.rows.flatMap((entry) => (keyOf(entry.kind, entry.next) === keyOf(kind, next) ? withoutSaved(entry, known, next) : [entry])) }));
-          };
         },
-        () => setUnsaved((current) => ({ ...current, rows: withFailed(current.rows, kind, known, next) })),
-        { preview: kind === 'pairs' ? (current) => show(current, next) : undefined, quiet },
+        () => setUnsaved((current) => ({ ...current, rows: withFailed(current.rows, kind, known, next, savedRef.current.pairs) })),
+        { preview: showPair(kind, next), quiet, follows: kind === 'pairs' },
       );
       return { result, row, message };
+    };
+
+    /** 保存できなかった行の再試行。待つ間に変わっていることがあるので、書く直前の未保存の変更を使う。 */
+    const retryRow = async ({ kind, next }: UnsavedRow): Promise<boolean> => {
+      const key = keyOf(kind, next);
+      const planned = (): Pick<UnsavedRow, 'base' | 'next'> | null => {
+        const held = unsavedRef.current.rows.find((row) => keyOf(row.kind, row.next) === key);
+        return held ? (kind === 'pairs' ? pairChange(held, savedRef.current.pairs) : held) : null;
+      };
+      const result = await save(
+        key,
+        async (from) => {
+          const change = planned();
+          if (!change) throw new StorageRefusal('conflict', 'この変更は、後の操作で置き換わったか取り消されているため、保存していません。');
+          return (await putRow(from, kind, change.base, change.next, true)).settle;
+        },
+        // 失敗しても、未保存の変更はそのまま残っている。
+        () => undefined,
+        { preview: showPair(kind, planned()?.next ?? next) },
+      );
+      return result === 'stored';
     };
     const isStored = async (row: Promise<{ result: SaveResult }>): Promise<boolean> => (await row).result === 'stored';
 
     /** 保存できなかった設定の変更があれば、最新の設定に重ねて一緒に保存する。 */
-    const changeSettings: AppStore['updateSettings'] = async (change) => {
+    const changeSettings: AppStore['updateSettings'] = async (wanted) => {
+      const change = typeof wanted === 'function' ? wanted : narrowed(data.settings, wanted);
       const result = await save(
         'settings',
         async (from) => {
@@ -549,26 +643,32 @@ export function AppStoreProvider({ children }: { children: ReactNode }): React.J
             setUnsaved((current) => ({ ...current, settings: [] }));
           };
         },
-        () => setUnsaved((current) => ({ ...current, settings: [...current.settings, change] })),
+        // 待つ間に消したチームへの切り替えは、残さない。
+        () => setUnsaved((current) => ({ ...current, settings: withoutSwitch([...current.settings, change], (id) => !savedRef.current.teams.some((team) => team.id === id)) })),
         { preview: (current) => ({ ...current, settings: withSettings(current.settings, [change]) }) },
       );
       return result === 'stored';
     };
 
     const nameOf = (id: string): string => data.players.find((player) => player.id === id)?.name ?? '削除された選手';
+    const own = activeTeamOf(saved);
+    const switched = activeTeamOf({ ...saved, settings: withSettings(saved.settings, unsaved.settings) }) !== own;
+    const returnsTo = switched ? saved.teams.find((team) => team.id === own)?.name : undefined;
     const unsavedChanges: UnsavedChange[] = [
       ...unsaved.rows.map((entry) => {
-        const { kind, base, next } = entry;
+        const { kind, next } = entry;
+        const key = keyOf(kind, next);
+        const base = kind === 'pairs' ? storedPair(saved.pairs, next as PairSetting) : entry.base;
         const title = kind === 'pairs' ? `${nameOf((next as PairSetting).a)} / ${nameOf((next as PairSetting).b)}` : kind === 'orders' ? (next as SavedOrder).title : (next as Team | Player | LeagueFormat).name;
         return {
-          key: keyOf(kind, next),
+          key,
           label: `${ROW_LABELS[kind]}「${title}」の${base ? '変更' : '追加'}`,
-          retry: () => isStored(saveRow(kind, next as never, base as never, { strict: true })),
-          discard: () => setUnsaved((current) => ({ ...current, rows: current.rows.filter((row) => row !== entry) })),
+          retry: () => retryRow(entry),
+          discard: () => setUnsaved((current) => ({ ...current, rows: current.rows.filter((row) => keyOf(row.kind, row.next) !== key) })),
         };
       }),
       ...(unsaved.settings.length > 0
-        ? [{ key: 'settings', label: '表示・観戦などの設定', retry: () => changeSettings({}), discard: () => setUnsaved((current) => ({ ...current, settings: [] })) }]
+        ? [{ key: 'settings', label: '表示・観戦などの設定', retry: () => changeSettings({}), discard: () => setUnsaved((current) => ({ ...current, settings: [] })), returnsTo }]
         : []),
     ];
 
@@ -579,7 +679,7 @@ export function AppStoreProvider({ children }: { children: ReactNode }): React.J
     const confirmed = async <T,>(persist: (from: Repository) => Promise<T>): Promise<T> => {
       if (!repository) throw new Error('storage is not ready');
       try {
-        return await persist(repository);
+        return await tracked(() => persist(repository));
       } catch (error) {
         if (error instanceof StorageRefusal) await handleRefusal(repository, error);
         else toast.show(NOTHING_CHANGED, 'error');
@@ -592,8 +692,7 @@ export function AppStoreProvider({ children }: { children: ReactNode }): React.J
       setUnsaved((current) => ({ ...current, rows: current.rows.filter((entry) => !gone(entry.next)) }));
 
     /** 使用中のチームを保存した: 保存できていなかった古い切り替えを、その上に重ねない。 */
-    const activated = (): void =>
-      setUnsaved((current) => ({ ...current, settings: current.settings.map((change) => (typeof change === 'function' ? change : omitActiveTeam(change))).filter((change) => typeof change === 'function' || Object.keys(change).length > 0) }));
+    const activated = (): void => setUnsaved((current) => ({ ...current, settings: withoutSwitch(current.settings) }));
 
     /** 削除: 消せてから画面から外す。失敗も拒否も知らせてある。 */
     const removed = async (id: string, persist: (from: Repository) => Promise<unknown>, change: (current: AppData) => AppData): Promise<boolean> => {
@@ -617,7 +716,7 @@ export function AppStoreProvider({ children }: { children: ReactNode }): React.J
       if (!repository) return refused(SEASON_WRITE_FAILED);
       let change: SeasonChange | null;
       try {
-        change = await persist(repository);
+        change = await tracked(() => persist(repository));
       } catch (error) {
         if (error instanceof StorageRefusal) {
           await handleRefusal(repository, error, false);
@@ -651,6 +750,11 @@ export function AppStoreProvider({ children }: { children: ReactNode }): React.J
         repository?.close();
         setConnection('released');
       },
+      saving: saving > 0,
+      settledPairs: async (teamId) => {
+        await Promise.all([...lastSave.current].filter(([key]) => key.startsWith('pairs:')).map(([, pending]) => pending));
+        return savedRef.current.pairs.filter((pair) => pair.teamId === teamId);
+      },
       unsaved: unsavedChanges,
       dataset,
       outdated,
@@ -667,10 +771,10 @@ export function AppStoreProvider({ children }: { children: ReactNode }): React.J
       reload: async () => {
         if (!repository) return;
         const next = repository.fork();
-        const loaded = await load(next);
+        const { loaded } = await readSettled(next, next);
         adoptDeviceTicket();
         setRepository(next);
-        setSaved(loaded);
+        replaceSaved(() => loaded);
         setUnsaved(() => NOTHING_UNSAVED);
         setOutdated(false);
         setSessionSyncs({});
@@ -694,6 +798,7 @@ export function AppStoreProvider({ children }: { children: ReactNode }): React.J
         const seen = new Set([...data.players, ...data.orders].filter((row) => row.teamId === teamId).map((row) => row.id));
         await confirmed((from) => from.deleteTeam(teamId, seen));
         forget((row) => row.id === teamId || row.teamId === teamId);
+        setUnsaved((current) => ({ ...current, settings: withoutSwitch(current.settings, (id) => id === teamId) }));
         adopt((current) => {
           const teams = current.teams.filter((team) => team.id !== teamId);
           return {
@@ -740,7 +845,7 @@ export function AppStoreProvider({ children }: { children: ReactNode }): React.J
 
       saveOrder: async (order, base) => {
         // 理由は呼び出し側が示す。
-        const { result, row, message } = await saveRow('orders', order, base, { quiet: true });
+        const { result, row, message } = await saveRow('orders', order, base, true);
         return result === 'stored' ? { status: 'stored', order: row } : { status: result, message: result === 'failed' ? WRITE_FAILED : message };
       },
 
@@ -753,7 +858,7 @@ export function AppStoreProvider({ children }: { children: ReactNode }): React.J
         const order = data.orders.find((entry) => entry.id === orderId);
         if (!order) return { ok: false, reason: 'notFound', message: 'オーダーが見つかりません' };
         try {
-          if ((await repository?.deleteOrder(orderId, order)) === 'blocked') {
+          if ((await tracked(async () => repository?.deleteOrder(orderId, order))) === 'blocked') {
             await handleRefusal(repository!, new StorageRefusal('conflict', SEASON_COMMITTED_DELETE_MESSAGE), false);
             return { ok: false, reason: 'seasonCommitted', message: SEASON_COMMITTED_DELETE_MESSAGE };
           }
@@ -894,36 +999,77 @@ export function AppStoreProvider({ children }: { children: ReactNode }): React.J
         }
       },
     };
-  }, [data, unsaved, ready, connection, dataset, outdated, backendKind, repository, load, adopt, setUnsaved, sessionSyncs, handleRefusal, toast]);
+  }, [data, saved, unsaved, saving, ready, connection, dataset, outdated, backendKind, repository, readSettled, replaceSaved, adopt, setUnsaved, sessionSyncs, handleRefusal, toast]);
 
   return <AppStoreContext.Provider value={store}>{children}</AppStoreContext.Provider>;
 }
 
 const ROW_LABELS: Record<RowKind, string> = { teams: 'チーム', players: 'メンバー', formats: 'フォーマット', pairs: 'ペア設定', orders: 'オーダー' };
 
-/** 失敗した変更を加える。同じレコードなら 1 件にまとめ、元の値は最初の失敗のときのままにする。 */
-function withFailed(rows: readonly UnsavedRow[], kind: RowKind, base: { id: string } | null, next: { id: string }): UnsavedRow[] {
+/** 行がないペア設定と同じ値 (「普通・0 回」)。 */
+const blankPair = (pair: PairSetting): PairSetting => ({ ...pair, affinity: 'NEUTRAL', pastTogetherCount: 0 });
+
+/** 同じ 2 人の、保存済みの行。 */
+const storedPair = (pairs: readonly PairSetting[], pair: PairSetting): PairSetting | null =>
+  pairs.filter((row) => row.teamId === pair.teamId && pairKey(row.a, row.b) === pairKey(pair.a, pair.b)).at(-1) ?? null;
+
+/** 失敗した変更 `from` → `next` を加える。同じレコードなら 1 件にまとめ、変えた項目だけを新しい値にする。 */
+function withFailed(rows: readonly UnsavedRow[], kind: RowKind, from: { id: string } | null, next: { id: string }, pairs: readonly PairSetting[]): UnsavedRow[] {
   const at = rows.findIndex((row) => keyOf(row.kind, row.next) === keyOf(kind, next));
-  if (at < 0) return [...rows, { kind, base, next }];
   const held = rows[at];
-  // オーダーは項目ごとに合わせず、まるごと新しい内容にする。
-  const merged = { ...held, next: base && kind !== 'orders' ? rebase(base, next, held.next) : next };
-  return rows.map((row, index) => (index === at ? merged : row));
+  const put = (row: UnsavedRow | null): UnsavedRow[] => (at < 0 ? [...rows, ...(row ? [row] : [])] : rows.flatMap((entry, index) => (index !== at ? [entry] : row ? [row] : [])));
+  const before = kind === 'pairs' ? (from ?? blankPair(next as PairSetting)) : from;
+  // オーダーは項目ごとに合わせず、まるごと新しい内容にする。新しいレコードも同じ。
+  if (kind === 'orders' || !before) return put({ kind, base: held ? held.base : before, next });
+  if (held && !held.base) return put({ ...held, next: rebase(before, next, held.next) });
+  const [seen, to, stored] = [before, next, kind === 'pairs' ? (storedPair(pairs, next as PairSetting) ?? blankPair(next as PairSetting)) : before] as unknown as Fields[];
+  const [base, value] = [{ ...(held?.base ?? next) }, { ...(held?.next ?? next) }] as unknown as Fields[];
+  for (const key of rowChanges(kind, before, next)) {
+    // 続けて押したペア設定: 画面で見ていたのは、先に見せていた (同じく保存できなかった) 値。元の値は、その前のもの。
+    const previewed = held !== undefined && !sameValue(seen[key], stored[key]) && sameValue(seen[key], value[key]);
+    if (!previewed) base[key] = seen[key];
+    value[key] = to[key];
+  }
+  return put(rowChanges(kind, base, value).length > 0 ? { kind, base: base as unknown as { id: string }, next: value as unknown as { id: string } } : null);
 }
 
-/** `base` → `next` を保存できた後に、まだ保存できていない残り。同じ項目は、後の操作のほうが正しい。 */
-function withoutSaved(held: UnsavedRow, base: { id: string } | null, next: { id: string }): UnsavedRow[] {
-  if (!base || !held.base || held.kind === 'orders') return [];
-  const [from, to, original] = [base, next, held.base] as Record<string, unknown>[];
-  const rest = { ...held.next } as Record<string, unknown>;
-  for (const key of new Set([...Object.keys(from), ...Object.keys(to)])) if (!sameValue(from[key], to[key])) rest[key] = original[key];
-  return sameValue(rest, original) ? [] : [{ ...held, next: rest as { id: string } }];
+/** `from` → `next` を保存できた後に、まだ保存できていない残り。同じ項目は、後の操作のほうが正しい。 */
+function withoutSaved(held: UnsavedRow, from: { id: string } | null, next: { id: string }): UnsavedRow[] {
+  const before = held.kind === 'pairs' ? (from ?? blankPair(next as PairSetting)) : from;
+  if (!before || !held.base || held.kind === 'orders') return [];
+  const kept = Object.fromEntries(rowChanges(held.kind, before, next).map((key) => [key, (next as unknown as Fields)[key]]));
+  const rest = { ...held, base: { ...held.base, ...kept }, next: { ...held.next, ...kept } };
+  return rowChanges(held.kind, rest.base, rest.next).length > 0 ? [rest] : [];
+}
+
+/** 変えた項目。ペア設定の行の ID は、内容ではない。 */
+const rowChanges = (kind: RowKind, from: object, to: object): string[] => changedKeys(from, to).filter((key) => kind !== 'pairs' || key !== 'id');
+
+/** 保存できなかったペア設定を、いま保存されている行 (なければ新しい行) への変更にする。 */
+function pairChange(held: UnsavedRow, pairs: readonly PairSetting[]): Pick<UnsavedRow, 'base' | 'next'> {
+  const [from, to] = [held.base, held.next] as unknown as Fields[];
+  const keys = rowChanges('pairs', from, to);
+  const pick = (values: Fields): Fields => Object.fromEntries(keys.map((key) => [key, values[key]]));
+  const row = storedPair(pairs, held.next as PairSetting);
+  const blank = blankPair(held.next as PairSetting);
+  // 行がなくても、元の値が「普通・0 回」のままなら新しく作れる。違えば、消えた行への変更として断られる。
+  const isNew = !row && sameValue(pick(from), pick(blank as unknown as Fields));
+  return { base: isNew ? null : { ...(row ?? blank), ...pick(from) }, next: { ...(row ?? blank), ...pick(to) } };
 }
 
 /** 同じものへの変更か。ペアは、行の ID ではなく 2 人の組で見る (保存できなかった新しい行は、次の操作で別の ID になる)。 */
 const keyOf = (kind: RowKind, row: { id: string }): string => `${kind}:${kind === 'pairs' ? pairKey((row as PairSetting).a, (row as PairSetting).b) : row.id}`;
 
 const omitActiveTeam = ({ activeTeamId: _omitted, ...rest }: Partial<AppSettings>): Partial<AppSettings> => rest;
+
+/** 使用中のチームの切り替え (`dropped` のものだけ。省くとすべて) を除いた、残りの設定の変更。 */
+const withoutSwitch = (changes: readonly SettingsChange[], dropped: (id: TeamId | null) => boolean = () => true): SettingsChange[] =>
+  changes
+    .map((change) => {
+      if (typeof change === 'function' || change.activeTeamId === undefined || !dropped(change.activeTeamId)) return change;
+      return omitActiveTeam(change);
+    })
+    .filter((change) => typeof change === 'function' || Object.keys(change).length > 0);
 
 function upsert<T extends { id: string }>(list: readonly T[], value: T): T[] {
   const index = list.findIndex((entry) => entry.id === value.id);

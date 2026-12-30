@@ -1,5 +1,5 @@
 import { Suspense, lazy, useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import type { Diagnostic, MatchInfo, OrderInput, SavedOrder } from './domain/types';
+import type { Diagnostic, MatchInfo, OrderInput, PairSetting, SavedOrder } from './domain/types';
 import { createMatchInfo } from './domain/types';
 import {
   createVersion,
@@ -21,7 +21,7 @@ import {
   type AutoMatchValues,
 } from './domain/orders/matchInfo';
 import { createRunner, type OrderRunner } from './optimizer/runner';
-import { useAppStore, type SaveOrderResult } from './state/appStore';
+import { useAppStore, type SaveOrderResult, type UnsavedChange } from './state/appStore';
 import {
   createUndoable,
   undoableReducer,
@@ -155,6 +155,8 @@ function AppShell(): React.JSX.Element {
   const [applyUpdate, setApplyUpdate] = useState<(() => void) | null>(null);
   /** What to do once the captain agrees to discard unsaved work (null = no dialog). */
   const [confirmDiscard, setConfirmDiscard] = useState<(() => void) | null>(null);
+  /** 取り消すとチームが変わり、作業中の未保存のオーダーを失う変更 (null = 確認なし)。 */
+  const [confirmReturn, setConfirmReturn] = useState<UnsavedChange | null>(null);
   /** 再読み込みで失う内容があるときに、確かめた後で行うこと (null = 確認なし)。 */
   const [confirmLeave, setConfirmLeave] = useState<(() => void) | null>(null);
   const [menuOpen, setMenuOpen] = useState(false);
@@ -311,12 +313,12 @@ function AppShell(): React.JSX.Element {
   }, []);
 
   const run = useCallback(
-    async (input: OrderInput, options?: { candidateCount?: number }) => {
+    async (requested: OrderInput, options?: { candidateCount?: number }, settledPairs?: (teamId: string) => Promise<PairSetting[]>) => {
       const runner = runnerRef.current;
       if (!runner) return;
       // A game that contradicts itself (two player-count kinds, a two-player Singles) is
       // never generated: the format is corrected first (FORMAT screen).
-      const structure = formatStructureIssues(input.games);
+      const structure = formatStructureIssues(requested.games);
       if (structure.length > 0) {
         toast.show(`生成できません: ${structure[0].message} フォーマット画面で修正してください。`, 'error');
         return;
@@ -324,10 +326,12 @@ function AppShell(): React.JSX.Element {
       generationRef.current += 1;
       const token = generationRef.current;
       // Still wanted: no newer request, no reset since, and still the active team's.
-      const live = (): boolean => token === generationRef.current && input.teamId === workingTeam.current;
+      const live = (): boolean => token === generationRef.current && requested.teamId === workingTeam.current;
       setGenerating(true);
       setDiagnostics([]);
       try {
+        const input = settledPairs ? { ...requested, pairs: await settledPairs(requested.teamId) } : requested;
+        if (!live()) return;
         const result = await runner.generate(input, options);
         if (!live()) return;
         if (result.ok) {
@@ -382,13 +386,16 @@ function AppShell(): React.JSX.Element {
    */
   const handleGenerate = useCallback(
     (input: OrderInput) => {
+      // SETUP で変えられる項目だけ: 作りかけの条件が持つほかの値で、設定画面の変更を戻さない。
+      const { fairnessScope, consecutiveMode, minAppearanceMode, defaultMaxConsecutive } = input.settings;
       store.updateSettings({
         lastPreset: input.preset,
-        optimizer: input.settings,
+        optimizer: { ...store.settings.optimizer, fairnessScope, consecutiveMode, minAppearanceMode, defaultMaxConsecutive },
       });
       // Never revise another team's order with this team's input.
       if (record && record.teamId !== input.teamId) setRecord(null);
-      void run(input);
+      // 保存中のペア設定は、結果が決まってから使う: 保存できなかった「禁止の解除」で組ませない。
+      void run(input, undefined, store.settledPairs);
     },
     [run, store, record],
   );
@@ -424,6 +431,7 @@ function AppShell(): React.JSX.Element {
     generating ? '生成中のオーダー' : null,
     page === 'setup' ? 'オーダー設定で入力中の条件' : null,
     typingTeam ? 'チーム登録で入力中の内容' : null,
+    store.saving ? '保存中の変更' : null,
     store.unsaved.length > 0 ? '保存に失敗した変更' : null,
     // 保存先のない環境では、再読み込みで何も残らない。
     store.backendKind === 'memory' && (hasTeams || store.settings.watch || store.settings.me) ? 'このタブにしかないすべてのデータ' : null,
@@ -461,7 +469,7 @@ function AppShell(): React.JSX.Element {
   const notices = (
     <>
       {updateNotice}
-      <UnsavedChanges />
+      <UnsavedChanges onDiscard={(change) => (change.returnsTo && unsaved ? setConfirmReturn(change) : change.discard())} />
     </>
   );
 
@@ -1092,6 +1100,21 @@ function AppShell(): React.JSX.Element {
             const action = confirmDiscard;
             setConfirmDiscard(null);
             action();
+          }}
+        />
+      ) : null}
+
+      {confirmReturn ? (
+        <ConfirmDialog
+          title="チームを切り替える"
+          message={`作業中のオーダーに保存されていない変更があります。${confirmReturn.label}を取り消すと、使用中のチームが ${confirmReturn.returnsTo} に戻り、このオーダーは破棄されます。残す場合は結果画面で保存または確定してください。`}
+          confirmLabel="破棄して切り替える"
+          destructive
+          onCancel={() => setConfirmReturn(null)}
+          onConfirm={() => {
+            const change = confirmReturn;
+            setConfirmReturn(null);
+            change.discard();
           }}
         />
       ) : null}

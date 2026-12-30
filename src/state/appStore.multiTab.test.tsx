@@ -305,6 +305,7 @@ describe('2 つのタブからの保存', () => {
   it('同じ操作の中のチーム切替と設定の保存は、互いの変更を消さない', async () => {
     const a = await openTab();
     await act(async () => {
+      await a().saveTeam({ id: 'team_other', name: '別のチーム', createdAt: 9 }, null);
       a().updateSettings({ lastPreset: 'WIN_FIRST' });
       a().setActiveTeam('team_other');
     });
@@ -405,6 +406,7 @@ describe('2 つのタブからの保存', () => {
     const add = (name: string) => (latest: AppStore['settings']) =>
       (latest.followed ?? []).length >= 1 ? {} : { followed: [{ name, team: null }] };
     await act(async () => {
+      await a().saveTeam({ id: 'team_other', name: '別のチーム', createdAt: 9 }, null);
       await a().updateSettings(add('先'));
       await a().updateSettings({ activeTeamId: 'team_other' });
     });
@@ -734,5 +736,163 @@ describe('2 つのタブからの保存', () => {
     for (const settings of [a().settings, (await stored()).settings]) {
       expect(settings).toMatchObject({ watch: { id: KNOWN_LEAGUES[0].leagueId }, followed: [{ name: '選手' }], activeTeamId: a().teams[0].id });
     }
+  });
+});
+
+/** docs/UNSAVED_CHANGES.md: 未保存の変更は項目ごとに、変える直前の保存値と一緒に持つ。 */
+describe('未保存の変更と、その間に保存できた変更', () => {
+  /** 次の書き込みだけが失敗する操作。 */
+  const failing = async (run: () => Promise<boolean>): Promise<void> => {
+    failNextWrite();
+    await act(async () => {
+      expect(await run()).toBe(false);
+    });
+  };
+  const storing = async (run: () => Promise<boolean>): Promise<void> => {
+    await act(async () => {
+      expect(await run()).toBe(true);
+    });
+  };
+  const PAIR = { teamId: player.teamId, a: player.id, b: seed.players[4].id, affinity: 'NEUTRAL' as const, pastTogetherCount: 0 };
+  const pairIn = (rows: { pairs: AppStore['pairs'] }) => rows.pairs.filter((pair) => [pair.a, pair.b].includes(PAIR.a) && [pair.a, pair.b].includes(PAIR.b));
+
+  it.each([
+    ['名前', { name: '新しい名前' }, { name: player.name }],
+    ['累計', { seasonAppearances: 5 }, { seasonAppearances: player.seasonAppearances }],
+  ])('別の項目の失敗が残る間に保存した%sを、元の値に戻す保存に失敗しても、再試行で戻る', async (_label, changed, original) => {
+    const a = await openTab();
+    await failing(() => a().savePlayer({ ...playerIn(a()), note: 'メモ' }));
+    await storing(() => a().savePlayer({ ...playerIn(a()), ...changed }));
+    await failing(() => a().savePlayer({ ...playerIn(a()), ...original }));
+    expect(a().unsaved).toHaveLength(1);
+    await storing(() => a().unsaved[0].retry());
+    expect(a().unsaved).toEqual([]);
+    for (const rows of [a(), await stored()]) expect(playerIn(rows)).toMatchObject({ ...original, note: 'メモ' });
+  });
+
+  it('新しいペアの禁止を保存できないまま回数だけ保存しても、禁止は未保存で残り、再試行で同じ行に入る', async () => {
+    const a = await openTab();
+    await failing(() => a().savePair({ ...PAIR, id: 'pr_1', affinity: 'FORBIDDEN' }));
+    await storing(() => a().savePair({ ...PAIR, id: 'pr_2', pastTogetherCount: 1 }));
+    expect(a().unsaved).toHaveLength(1);
+    expect(pairIn(await stored())).toMatchObject([{ affinity: 'NEUTRAL', pastTogetherCount: 1 }]);
+    await storing(() => a().unsaved[0].retry());
+    for (const rows of [a(), await stored()]) expect(pairIn(rows)).toMatchObject([{ id: 'pr_2', affinity: 'FORBIDDEN', pastTogetherCount: 1 }]);
+    expect(a().unsaved).toEqual([]);
+  });
+
+  it('禁止が未保存のまま行が消えても (回数を 0 に戻す)、禁止だけを再試行で保存できる', async () => {
+    const a = await openTab();
+    await storing(() => a().savePair({ ...PAIR, id: 'pr_1', pastTogetherCount: 1 }));
+    await failing(() => a().savePair({ ...pairIn(a())[0], affinity: 'FORBIDDEN' }));
+    await storing(() => a().savePair({ ...pairIn(a())[0], pastTogetherCount: 0 }));
+    expect(pairIn(await stored())).toEqual([]);
+    expect(a().unsaved).toHaveLength(1);
+    await storing(() => a().unsaved[0].retry());
+    expect(pairIn(await stored())).toMatchObject([{ affinity: 'FORBIDDEN', pastTogetherCount: 0 }]);
+  });
+
+  it('押した後に別のタブの禁止を読み直していても、保存できなかった相性の再試行は、禁止を上書きせずに断る', async () => {
+    const a = await openTab();
+    await storing(() => a().savePair({ ...PAIR, id: 'pr_1', pastTogetherCount: 1 }));
+    const row = pairIn(a())[0];
+    let fail: () => void = () => undefined;
+    const spy = vi.spyOn(Repository.prototype, 'savePair').mockImplementationOnce(() => new Promise((_, reject) => (fail = () => reject(new DOMException('quota', 'QuotaExceededError')))));
+    let saving: Promise<boolean> | undefined;
+    await act(async () => void (saving = a().savePair({ ...row, affinity: 'GOOD' })));
+    const other = new Repository(await openBackend());
+    await other.loadAll();
+    await other.savePair({ ...row, affinity: 'FORBIDDEN' }, row);
+    await refusedDeletion(a);
+    await act(async () => {
+      fail();
+      expect(await saving).toBe(false);
+    });
+    spy.mockRestore();
+    await act(async () => {
+      expect(await a().unsaved[0].retry()).toBe(false);
+    });
+    expect(pairIn(await stored())).toMatchObject([{ affinity: 'FORBIDDEN' }]);
+    expect(a().unsaved).toHaveLength(1);
+  });
+
+  it.each([
+    ['保存', false],
+    ['再試行', true],
+  ])('設定の%sは、変えた下位の項目だけを保存し、別のタブが変えた項目を古い値に戻さない', async (_label, retried) => {
+    const a = await openTab();
+    const b = await openTab();
+    const beam = () => a().updateSettings({ optimizer: { ...a().settings.optimizer, beamWidth: 51 } });
+    if (retried) await failing(beam);
+    await storing(() => b().updateSettings({ optimizer: { ...b().settings.optimizer, timeLimitMs: 1600 }, customWeights: { ...b().settings.customWeights, strength: 0.9 } }));
+    await storing(retried ? () => a().unsaved[0].retry() : beam);
+    for (const settings of [a().settings, (await stored()).settings]) {
+      expect(settings).toMatchObject({ optimizer: { beamWidth: 51, timeLimitMs: 1600 }, customWeights: { strength: 0.9 } });
+    }
+    await storing(() => a().updateSettings({ n01: { ...a().settings.n01!, historyDepth: 1 } }));
+    await storing(() => b().updateSettings({ n01: { ...b().settings.n01!, showPredictions: false } }));
+    expect((await stored()).settings.n01).toMatchObject({ historyDepth: 1, showPredictions: false });
+  });
+
+  /** 別のタブが反映したオーダーを削除して断られる (= 画面が読み直す)。 */
+  async function refusedDeletion(tab: () => AppStore): Promise<void> {
+    const other = new Repository(await openBackend());
+    const { orders } = await other.loadAll();
+    await other.commitSeason('ord_a', orders.find((order) => order.id === 'ord_a')!.versions[0], 1);
+    await act(async () => {
+      expect((await tab().deleteOrder('ord_a')).reason).toBe('seasonCommitted');
+    });
+  }
+
+  it('断られた後の読み直しの最後の確認の間に保存できた変更を、画面で巻き戻さない', async () => {
+    const a = await openTab();
+    const check = Repository.prototype.isCurrent;
+    let saving: Promise<boolean> | null = null;
+    const spy = vi.spyOn(Repository.prototype, 'isCurrent').mockImplementation(async function (this: Repository) {
+      saving ??= a().savePlayer({ ...playerIn(a()), name: '間に保存' });
+      expect(await saving).toBe(true);
+      return check.call(this);
+    });
+    await refusedDeletion(a);
+    spy.mockRestore();
+    expect(playerIn(await stored()).name).toBe('間に保存');
+    expect(playerIn(a()).name).toBe('間に保存');
+    expect(playerIn(a()).seasonAppearances).toBe(2);
+  });
+
+  const OTHER = { id: 'team_other', name: '別のチーム', createdAt: 9 };
+
+  it('保存できなかったチームの切り替えは、断られた後の読み直しでも正本の写しに混ざらない (取り消すと元のチーム)', async () => {
+    const a = await openTab();
+    await storing(() => a().saveTeam(OTHER, null));
+    await failing(() => a().setActiveTeam(OTHER.id));
+    await refusedDeletion(a);
+    expect(a().activeTeamId).toBe(OTHER.id);
+    await act(async () => a().unsaved[0].discard());
+    expect(a().activeTeamId).toBe(seed.teams[0].id);
+    expect((await stored()).settings.activeTeamId).toBe(seed.teams[0].id);
+  });
+
+  it('保存できなかった切り替え先のチームを消したら、切り替えも消える (ほかの設定の変更は残る)', async () => {
+    const a = await openTab();
+    await storing(() => a().saveTeam(OTHER, null));
+    await failing(() => a().setActiveTeam(OTHER.id));
+    await failing(() => a().updateSettings({ lastPreset: 'WIN_FIRST' }));
+    await act(async () => a().deleteTeam(OTHER.id));
+    await storing(() => a().unsaved[0].retry());
+    expect((await stored()).settings).toMatchObject({ activeTeamId: seed.teams[0].id, lastPreset: 'WIN_FIRST' });
+  });
+
+  it('別のタブが消したチームへの切り替えは、断って保存しない', async () => {
+    const a = await openTab();
+    await storing(() => a().saveTeam(OTHER, null));
+    const other = new Repository(await openBackend());
+    await other.loadAll();
+    await other.deleteTeam(OTHER.id);
+    await act(async () => {
+      expect(await a().setActiveTeam(OTHER.id)).toBe(false);
+    });
+    expect((await stored()).settings.activeTeamId).toBe(seed.teams[0].id);
+    expect([a().activeTeamId, a().outdated]).toEqual([seed.teams[0].id, false]);
   });
 });

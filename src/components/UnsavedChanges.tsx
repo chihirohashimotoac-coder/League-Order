@@ -1,14 +1,14 @@
 import { useState } from 'react';
-import { useAppStore } from '../state/appStore';
+import { useAppStore, type UnsavedChange } from '../state/appStore';
 import { useToast } from './ui';
 
-/** 保存できなかった変更の一覧 (docs/UNSAVED_CHANGES.md §3.4)。どの画面でも上部に出す。 */
-export function UnsavedChanges(): React.JSX.Element | null {
+/** 保存できなかった変更の一覧 (docs/UNSAVED_CHANGES.md §3.4)。どの画面でも上部に出す。取り消す前の確認は、呼び出し側が決める。 */
+export function UnsavedChanges({ onDiscard }: { onDiscard: (change: UnsavedChange) => void }): React.JSX.Element | null {
   const { unsaved } = useAppStore();
   const toast = useToast();
   const [busy, setBusy] = useState(false);
   if (unsaved.length === 0) return null;
-  const retry = async (change: (typeof unsaved)[number]): Promise<void> => {
+  const retry = async (change: UnsavedChange): Promise<void> => {
     setBusy(true);
     try {
       // 失敗と拒否の理由は、ストアが知らせる。
@@ -33,7 +33,7 @@ export function UnsavedChanges(): React.JSX.Element | null {
               <button type="button" className="btn small" disabled={busy} aria-label={`${change.label}を再試行`} onClick={() => void retry(change)}>
                 再試行
               </button>
-              <button type="button" className="btn small ghost" disabled={busy} aria-label={`${change.label}を取り消す`} onClick={change.discard}>
+              <button type="button" className="btn small ghost" disabled={busy} aria-label={`${change.label}を取り消す`} onClick={() => onDiscard(change)}>
                 取り消す
               </button>
             </span>
