@@ -5,6 +5,7 @@ import { seasonBases } from './divisionBase';
 import { computeMoneyball } from './eloEngine';
 import { validateMatch } from './normalize';
 import type { MoneyballLeagueResult, MoneyballMatchInput, PlayerBaseStats } from './types';
+import { sameValue } from '../../utils/merge';
 import { deviceTicket, ticketValid } from '../../storage/deviceTicket';
 
 /**
@@ -141,7 +142,8 @@ const keysOf = (id: string): IDBKeyRange => IDBKeyRange.bound(`${id}|`, `${id}|\
 /**
  * そのシーズンの試合と結果を置き換える (n01 で削除された試合を残さない)。全試合そろったときだけ呼ぶ。
  * 次の場合は置き換えない: 保存のほうが新しく取得した / 保存で数えたゲームが、欠けのある (`partial`)
- * 一覧に使えない形で残る / `settled` でないカードから消える。`replaced`: 再試合に置き換えられた行 (消えたとは数えない)。
+ * 一覧に使えない形で残る / `settled` でないカードから消える・未終了に戻る / 欠けのない保存と数えるゲームが同じなのに
+ * 欠けがある。`replaced`: 有効な再試合に置き換えられた行 (消えたとは数えない)。戻り値は、保存したか。
  * shortcut: 公式結果と行が合わないカード (未入力・不戦・手入力) のゲームを n01 が削除すると、
  * 合うまで保存は更新されない (削除と欠けを区別できない)。
  */
@@ -171,8 +173,14 @@ export async function saveSnapshot(snapshot: Omit<MoneyballSnapshot, 'key'>, mat
             const listed = new Set(matches.map((match) => match.matchId));
             const counted = new Set(matches.filter((match) => !validateMatch(match)).map((match) => match.matchId));
             const settled = new Set<string | null>(snapshot.settled);
-            const lost = (match: MoneyballMatchInput): boolean => !validateMatch(match) && !counted.has(match.matchId) && !replaced.has(match.matchId) && (listed.has(match.matchId) ? !!snapshot.partial : !settled.has(match.card));
-            if (!(before.result as MoneyballMatchInput[]).some(lost)) write();
+            const lost = (match: MoneyballMatchInput): boolean => !validateMatch(match) && !counted.has(match.matchId) && !replaced.has(match.matchId) && ((listed.has(match.matchId) && !!snapshot.partial) || !settled.has(match.card));
+            const saved = before.result as MoneyballMatchInput[];
+            if (saved.some(lost)) return;
+            // 旧版の保存 (`replaysDropped` なし) は、同じゲームでも作り直す。
+            const complete = !kept.partial && !!kept.replaysDropped;
+            const byId = (rows: readonly MoneyballMatchInput[]): Record<string, MoneyballMatchInput> => Object.fromEntries(rows.filter((match) => !validateMatch(match)).map((match) => [match.matchId, match]));
+            if (complete && snapshot.partial && sameValue(byId(saved), byId(matches))) return;
+            write();
           };
         };
         tx.oncomplete = () => resolve(written);
@@ -254,8 +262,11 @@ export async function pruneLeagues(keep: string, signal?: AbortSignal): Promise<
   });
 }
 
-/** 取得して整えたシーズンの入力の形が変わったら上げる (古い保存は読まない)。 */
-export const SEASON_RECORD_VERSION = 3;
+/**
+ * 取得して整えたシーズンの入力の形や、行の選び方が変わったら上げる (古い保存は読まず、取り直す)。
+ * 4: 使えない新しい行 (未終了・片側空) が有効な行を隠したまま、確定した保存がありうる。
+ */
+export const SEASON_RECORD_VERSION = 4;
 
 /** 通算の元になる、1 シーズン分の入力。 */
 export interface SeasonRecord extends CumulativeSeasonInput {

@@ -36,15 +36,20 @@ export function toMatchInputs(season: SeasonDocument, games: readonly GameRow[])
 }
 
 /**
- * 指標に使う行 (`latestRows`)。終了したのに集計できない行は、有効な行の置き換えとはみなさない (応答の欠けかもしれない)。
- * `passed`: そのために飛ばした、選んだ行より新しい行。
+ * 指標に使う行: 枠ごとに (`slotKey`)、その集計で使える行の中の最新。使える行がない枠は、ただの最新。
+ * 使えない行 (未終了・片側空など) は、有効な行の置き換えとはみなさない (応答の欠けかもしれない)。
+ * `isUsable`: その集計だけの条件 (通算は全員の `oid` も要る)。終了・人数・勝敗 (`validateMatch`) は共通。
+ * `passed`: 使えないので飛ばした、選んだ行より新しい行。`replaced`: 使える行に置き換えられた行。
  */
-export function countableRows(season: SeasonDocument, games: readonly GameRow[]): { rows: GameRow[]; passed: GameRow[] } {
-  const unusable = new Set(games.filter((game) => game.finished && validateMatch(toMatchInputs(season, [game])[0]) !== null));
-  const rows = latestRows(season, games, (game) => unusable.has(game));
+export function countableRows(season: SeasonDocument, games: readonly GameRow[], isUsable: (match: MoneyballMatchInput) => boolean = () => true): { rows: GameRow[]; passed: GameRow[]; replaced: GameRow[] } {
+  const usable = new Set(games.filter((game) => toMatchInputs(season, [game]).every((match) => validateMatch(match) === null && isUsable(match))));
+  const rows = latestRows(season, games, (game) => !usable.has(game));
   const kept = new Set(rows);
-  const chosen = new Map(rows.map((game) => [slotKey(season, game), game.startTime ?? 0]));
-  return { rows, passed: [...unusable].filter((game) => !kept.has(game) && (game.startTime ?? 0) >= (chosen.get(slotKey(season, game)) ?? 0)) };
+  const chosen = new Map(rows.map((game) => [slotKey(season, game), game]));
+  // 選ばれなかった行には、必ず同じ枠の選ばれた行がある。使える行がない枠では、何も置き換わっていない。
+  const others = games.filter((game) => !kept.has(game) && usable.has(chosen.get(slotKey(season, game))!));
+  const newer = (game: GameRow): boolean => !usable.has(game) && (game.startTime ?? 0) >= (chosen.get(slotKey(season, game))!.startTime ?? 0);
+  return { rows, passed: others.filter(newer), replaced: others.filter((game) => !newer(game)) };
 }
 
 /** 基準値はスタッツ画面の 3DA (主催者が手入力した平均も含む)。`opid` は「助っ人」などの仮の値を別人が共有するので、識別に使わない。 */

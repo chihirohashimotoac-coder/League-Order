@@ -38,8 +38,10 @@ interface Live {
   result: MoneyballLeagueResult;
   /** 3DA を読めなかった: 保存済みがあればそちらを優先する。 */
   withoutStats: string | null;
-  /** 集計できない新しい行を飛ばし、同じ枠の古い行を使った。 */
-  passed: boolean;
+  /** 一覧に欠けがありうる (集計できない新しい行を飛ばして同じ枠の古い行を使った、など)。 */
+  gapped: boolean;
+  /** 保存を試みたときの取得時刻 (`null`: まだ・保存しない)。 */
+  triedAt: number | null;
 }
 
 /** 枠ごとに最新の行だけを数える前の版の保存。オンラインで読めれば置き換わる。 */
@@ -64,7 +66,7 @@ export function useMoneyball({
   api: MatchesApi;
 }): MoneyballView {
   const key = `${leagueId}|${tournamentId}`;
-  const [cached, setCached] = useState<{ key: string; snapshot: MoneyballSnapshot | null }>({ key: '', snapshot: null });
+  const [cached, setCached] = useState<{ key: string; saves: number; snapshot: MoneyballSnapshot | null }>({ key: '', saves: 0, snapshot: null });
   const [live, setLive] = useState<Live | null>(null);
   // 保存のたびに読み直す: 同じ画面での更新に失敗しても、いま保存した結果が残る。
   const [saves, setSaves] = useState(0);
@@ -74,7 +76,7 @@ export function useMoneyball({
   useEffect(() => {
     if (!enabled || !leagueId) return;
     let alive = true;
-    void loadSnapshot(leagueId, tournamentId).then((snapshot) => alive && setCached({ key, snapshot }));
+    void loadSnapshot(leagueId, tournamentId).then((snapshot) => alive && setCached({ key, saves, snapshot }));
     return () => {
       alive = false;
     };
@@ -86,13 +88,11 @@ export function useMoneyball({
     if (!enabled || !leagueId || !tournamentId || !season || gap) return;
     let alive = true;
     const controller = new AbortController();
-    const { rows, passed: skipped } = countableRows(season.season, season.games);
+    const { rows, passed, replaced } = countableRows(season.season, season.games);
     const matches = toMatchInputs(season.season, rows);
-    const listed = new Set([...rows, ...skipped]);
-    const replaced = new Set(season.games.filter((game) => !listed.has(game)).map((game) => game.mid));
-    const passed = skipped.length > 0;
     // 集計できない終了行があるカードは、行の数が公式結果と合っていても、消えたゲームを「n01 で削除された」とは言えない。
-    const unclear = new Set([...matches.filter((match) => match.finished && validateMatch(match)).map((match) => match.card), ...skipped.map((game) => cardKey(game.tmid, tournamentId))]);
+    const unclear = new Set([...matches.filter((match) => match.finished && validateMatch(match)).map((match) => match.card), ...passed.map((game) => cardKey(game.tmid, tournamentId))]);
+    const gappedIn = (result: MoneyballLeagueResult): boolean => incomplete(season) || passed.some((game) => game.finished) || Object.keys(result.skipped).some((reason) => reason !== 'unfinished');
     const teams = [...season.season.teams.entries()];
     const divisions = season.season.divisions.map((d) => d.title);
     const bases = seasonBases(leagueId, divisions);
@@ -101,23 +101,30 @@ export function useMoneyball({
         if (!alive) return;
         const players = toBaseStats(stats);
         const result = computeMoneyball(matches, players, bases);
+        // 読めない行、終了ゲームの項目欠けがある結果は、欠けがありうる。
+        const gapped = gappedIn(result);
         // 成功の応答でも 3DA が 1 件もなければ、取得の失敗と同じ扱い (保存済みを優先し、保存しない)。
         if (result.players.length > 0 && !players.some((p) => p.compositeStatsValue !== null)) {
-          setLive({ key, result, withoutStats: '応答に 3DA がありません', passed });
+          setLive({ key, result, withoutStats: '応答に 3DA がありません', gapped, triedAt: null });
           return;
         }
-        setLive({ key, result, withoutStats: null, passed });
+        const shown: Live = { key, result, withoutStats: null, gapped, triedAt: null };
+        setLive(shown);
         // 組み合わせた応答のうち最も古い取得時刻。時刻の分からない一覧は、いちばん古い扱い。
         const savedAt = Math.min(season.gamesReadAt ?? 0, api.documentsReadAt(tournamentId));
-        // 読めない行、ゲームのない一覧、終了ゲームの項目欠けがある結果は、欠けがありうる。
-        const partial = incomplete(season) || passed || matches.length === 0 || Object.keys(result.skipped).some((reason) => reason !== 'unfinished');
+        const partial = gapped || matches.length === 0;
         // 見送られた (別のタブのほうが新しい) ときも読み直す。
-        void saveSnapshot({ leagueId, tournamentId, savedAt, title: season.season.title, teams, divisions, players, result, partial, settled: checkCards(season).settled.filter((card) => !unclear.has(card)), replaysDropped: true }, matches, replaced).then(() => {
+        void saveSnapshot({ leagueId, tournamentId, savedAt, title: season.season.title, teams, divisions, players, result, partial, settled: checkCards(season).settled.filter((card) => !unclear.has(card)), replaysDropped: true }, matches, new Set(replaced.map((game) => game.mid))).then(() => {
           setSaves((n) => n + 1);
+          if (alive) setLive({ ...shown, triedAt: savedAt });
           return pruneLeagues(leagueId, controller.signal);
         });
       },
-      (error: unknown) => alive && setLive({ key, result: computeMoneyball(matches, [], bases), withoutStats: describeMatchError(error), passed }),
+      (error: unknown) => {
+        if (!alive) return;
+        const result = computeMoneyball(matches, [], bases);
+        setLive({ key, result, withoutStats: describeMatchError(error), gapped: gappedIn(result), triedAt: null });
+      },
     );
     return () => {
       alive = false;
@@ -130,9 +137,12 @@ export function useMoneyball({
   const problem = failure ?? (season && !season.pending ? gap : null) ?? current?.withoutStats ?? null;
 
   if (current && !(current.withoutStats && snapshot)) {
+    // 保存を試みた後に読み直した内容で言う: この取得に欠けがあるか、見送られて、欠けのない保存が残っている。
+    const held = current.triedAt !== null && cached.saves === saves && !!snapshot && !snapshot.partial && (current.gapped || snapshot.savedAt < current.triedAt);
     const notices = [
       current.withoutStats ? `3DA を取得できないため、勝負強さは表示できません (${current.withoutStats})。` : null,
-      current.passed || (season && incomplete(season)) ? `${PARTIAL}欠けのない保存済みの結果は上書きしません。` : null,
+      current.gapped || held ? PARTIAL : null,
+      held ? '欠けのない保存済みの結果は上書きしていません。' : null,
     ].filter(Boolean);
     return { result: current.result, teams: season?.season.teams ?? NO_TEAMS, divisions: season?.season.divisions.map((d) => d.title) ?? [], isStale: false, savedAt: null, title: null, loading: false, notice: notices.join(' ') || null };
   }

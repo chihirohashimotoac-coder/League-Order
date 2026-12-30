@@ -120,7 +120,7 @@ describe('moneyball cache', () => {
   });
 
   it('旧版の通算は、保存したシーズンの入力 (同じ版のまま) から作り直す。入力が欠ければ返さない', async () => {
-    const record = (tournamentId: string, division: number) => ({ key: seasonKey('lg_l3hI_3397', tournamentId), leagueId: 'lg_l3hI_3397', tournamentId, title: tournamentId, league: true, complete: true, final: true, savedAt: 1, version: 3, teams: [], divisions: ['Aディビジョン', 'Bディビジョン', 'Cディビジョン'], matches: [play(['a'], ['b'], 2, 0, { division })], players: [], members: [] });
+    const record = (tournamentId: string, division: number) => ({ key: seasonKey('lg_l3hI_3397', tournamentId), leagueId: 'lg_l3hI_3397', tournamentId, title: tournamentId, league: true, complete: true, final: true, savedAt: 1, version: SEASON_RECORD_VERSION, teams: [], divisions: ['Aディビジョン', 'Bディビジョン', 'Cディビジョン'], matches: [play(['a'], ['b'], 2, 0, { division })], players: [], members: [] });
     const records = [record('s1', 1), record('s2', 0)];
     for (const r of records) await saveSeasonRecord(r);
     const old = { leagueId: 'lg_l3hI_3397', tournamentId: 's2', seasonIds: ['s1', 's2'], savedAt: 1, result: { ...computeCumulative(records), players: [], algoVersion: '1.1.0/1.0.1' } };

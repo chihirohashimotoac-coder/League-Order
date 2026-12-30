@@ -314,4 +314,50 @@ describe('集計できない新しい再試合の行', () => {
     await show([...c001Rows().filter((row) => (row as Row).schid !== 'sg01'), broken()], official);
     expect(await games()).toEqual(before);
   });
+
+  /** sg01 の、旧行より新しく broken より古い、未終了の行。 */
+  const unfinished = (): Row => ({ ...slot('sg01'), mid: 'm_live', startTime: slot('sg01').startTime + 5000, endMatch: 0 });
+  const emptied = (row: Row): Row => ({ ...row, statsData: row.statsData.map((entry, index) => (index ? entry : { ...entry, order: [] })) });
+  const others = () => c001Rows().filter((row) => (row as Row).schid !== 'sg01');
+  const saved = () => loadSnapshot('lg', TDID);
+
+  it.each([
+    ['有効な旧行・新しい未終了行・最も新しい片側空の終了行', () => [...c001Rows(), unfinished(), broken()]],
+    ['旧行・新行とも片側空の終了行', () => [...others(), emptied(slot('sg01')), broken()]],
+    ['旧行・新行とも未終了行', () => [...others(), { ...slot('sg01'), endMatch: 0 }, unfinished()]],
+    ['有効な旧行と、より新しい片側空の終了行', () => [...c001Rows(), broken()]],
+  ])('%s: 完全な保存結果は、内容・欠けフラグ・保存時刻とも変えない', async (_name, rows) => {
+    await show(c001Rows());
+    const before = await saved();
+    expect([before!.result.matchCount, before!.partial]).toEqual([5, false]);
+    const view = await show(rows());
+    expect(await saved()).toEqual(before);
+    // 画面の案内は、保存先に実際に残っているものと一致する。
+    if (view.notice) expect(view.notice).toContain('欠けのない保存済みの結果は上書きしていません');
+  });
+
+  it('欠けのある一覧でも、新しいゲームが増えていれば保存する。そのときは「上書きしていない」と表示しない', async () => {
+    await show(others());
+    expect((await saved())!.result.matchCount).toBe(4);
+    const extra = { ...slot('sg01'), mid: 'm_sg02_broken', schid: 'sg02', startTime: slot('sg02').startTime + 9999, statsData: broken().statsData };
+    const view = await show([...c001Rows(), extra]);
+    expect(await saved()).toMatchObject({ partial: true, result: { matchCount: 5 } });
+    expect(view.notice).toContain('欠け');
+    expect(view.notice).not.toContain('上書きして');
+  });
+
+  it('保存がまだないときも、欠けのある結果だけを保存したことと食い違う案内を出さない', async () => {
+    const view = await show([...c001Rows(), broken()]);
+    expect((await saved())!.partial).toBe(true);
+    expect(view.notice).not.toContain('上書きし');
+  });
+
+  it('有効な新しい終了行があれば、間に使えない行があっても 1 件として置き換える', async () => {
+    await show(c001Rows());
+    const again = { ...slot('sg01'), mid: 'm_again', startTime: slot('sg01').startTime + 8000, statsData: [...slot('sg01').statsData].map((entry, index) => ({ ...entry, winLegs: index ? 2 : 0 })) };
+    const view = await show([...c001Rows(), unfinished(), again]);
+    expect([view.result!.matchCount, view.notice]).toEqual([5, null]);
+    expect(await saved()).toMatchObject({ partial: false, result: { matchCount: 5 } });
+    expect((await saved())!.result.players.find((p) => p.playerId === 'b1')!.wins).toBe(1);
+  });
 });

@@ -51,7 +51,7 @@ export interface LoadedSeason {
  */
 export function buildRecord(leagueId: string, input: SeasonGames & { listComplete: boolean }, rows: readonly PlayerStatsRow[] | null, roster: readonly N01RosterPlayer[] | null, savedAt: number): LoadedSeason {
   const { season } = input;
-  const { rows: counted, passed } = countableRows(season, input.games);
+  const { rows: counted, passed } = countableRows(season, input.games, isIdentified);
   const matches = toMatchInputs(season, counted);
   const finished = season.status === N01_STATUS.FINISHED;
   const cards = checkCards(input);
@@ -105,7 +105,8 @@ export function buildRecord(leagueId: string, input: SeasonGames & { listComplet
       matches,
       players: rows ? toBaseStats(rows) : [],
       members,
-      cardGaps: cards.missing,
+      // 実際に数えた行で調べる (飛ばした未終了の行を、行の不足と数えない)。
+      cardGaps: checkCards({ ...input, games: counted }).missing,
     },
   };
 }
