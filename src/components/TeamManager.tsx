@@ -16,15 +16,19 @@ import { N01TeamWizard, type N01WizardMode } from './n01/N01TeamWizard';
  *
  * 未保存のオーダーがあるときの切替は、どの入口からでも同じ確認を通る
  * (使用中のチームを変えると作業中のオーダーは破棄されるため)。確認でキャンセルすれば
- * チームも作業内容も変わらない。確認と、保存できてからの切替は App (`requestSwitch`) が、切替後の
+ * チームも作業内容も変わらない。n01 からの新規作成も、作ったチームが使用中になるので同じ確認を通る。
+ * 確認 (`mayLeaveWork`) と、保存できてからの切替 (`requestSwitch`) は App が、切替後の
  * 作業状態の分離 (生成中の結果の破棄を含む) は App が使用中チームの変化を見て行う。
  */
 export function TeamManager({
   onSwitch,
+  mayLeaveWork,
   onClose,
 }: {
   /** チームを切り替える (作業を失うなら確かめる)。結果が決まったら、呼び出し側がシートを閉じる。 */
   onSwitch: (teamId: string) => void;
+  /** 作って使用中にするチームに移ってよいか (作業を失うなら確かめる)。 */
+  mayLeaveWork: (to: Team) => Promise<boolean>;
   onClose: () => void;
 }): React.JSX.Element {
   const store = useAppStore();
@@ -127,6 +131,7 @@ export function TeamManager({
       {wizard ? (
         <N01TeamWizard
           mode={wizard}
+          mayLeaveWork={mayLeaveWork}
           onClose={() => setWizard(null)}
           onDone={() => {
             setWizard(null);

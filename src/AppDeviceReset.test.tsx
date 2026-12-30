@@ -83,7 +83,7 @@ describe('全データ削除', () => {
   it('運営データ・閲覧の設定・端末の設定・キャッシュを消し、別のアプリのデータは残す', async () => {
     const cache = new AnalyticsCache();
     await cache.put('season', { a: 1 }, 1000);
-    expect(await saveSnapshot(emptyResult, [])).toBe(true);
+    expect(await saveSnapshot(emptyResult, [])).toBe('stored');
     const user = await openReset();
     window.history.replaceState(null, '', `/#watch=${LEAGUE}`);
 
@@ -234,7 +234,10 @@ describe('JSON の復元', () => {
     expect((await stored()).teams).toHaveLength(2);
   });
 
-  it('反映済みの版の後に、ゲームのない確定版があるファイルは、理由を示して断り、累計・台帳・履歴を残す', async () => {
+  it.each([
+    ['反映済みの版の後に', true],
+    ['台帳が空で、正常な版の後に', false],
+  ])('%s、ゲームのない確定版があるファイルは、理由を示して断り、累計・台帳・履歴を残す', async (_name, applied) => {
     await seed();
     const repository = new Repository(await openBackend());
     const now = await repository.loadAll();
@@ -245,11 +248,15 @@ describe('JSON の復元', () => {
     const before = await stored();
     const file = JSON.parse(serialiseBackup(before));
     file.data.orders[0].versions.push({ ...file.data.orders[0].versions[0], version: 2, games: [], assignments: [], appearances: [] });
+    if (!applied) {
+      file.data.orders[0].seasonApplied = false;
+      file.data.seasonCommits = [];
+    }
     const chosen = new File([JSON.stringify(file)], 'a.json');
     chosen.text = () => Promise.resolve(JSON.stringify(file));
     resetBackendCache();
     await choose(chosen);
-    expect(await screen.findByText(/台帳/)).toBeInTheDocument();
+    expect(await screen.findByText(/確定版 v2.*ゲームがありません/)).toBeInTheDocument();
     expect(screen.queryByRole('dialog', { name: 'JSON をインポート' })).toBeNull();
     const after = await stored();
     expect(after).toEqual(before);

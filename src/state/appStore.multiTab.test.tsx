@@ -941,6 +941,91 @@ describe('未保存の変更と、その間に保存できた変更', () => {
     expect([a().activeTeamId, a().unsaved]).toEqual([seed.teams[0].id, []]);
   });
 
+  it.each([
+    ['知らせが届いていなくても', false],
+    ['知らせが届いた後でも', true],
+  ])('別のタブの復元の後に届いた、復元前の切り替えの成功応答は画面に入れない (%s)', async (_name, told) => {
+    const a = await openTab();
+    await storing(() => a().saveTeam(OTHER, null));
+    const late = lateSwitch();
+    let switching: Promise<boolean> | null = null;
+    await act(async () => {
+      switching = a().setActiveTeam(OTHER.id);
+      await late.written;
+    });
+    const other = new Repository(await openBackend());
+    await other.loadAll();
+    await other.replaceAll({ ...seed, teams: [...seed.teams, OTHER] });
+    if (told) {
+      const channel = new BroadcastChannel('darts-league-order:replaced');
+      channel.postMessage('replaced');
+      await waitFor(() => expect(a().outdated).toBe(true));
+      channel.close();
+    }
+    await act(async () => {
+      late.answer();
+      expect(await switching).toBe(false);
+    });
+    expect([a().activeTeamId, a().outdated, a().unsaved, a().switching]).toEqual([seed.teams[0].id, true, [], null]);
+    expect((await stored()).settings.activeTeamId).toBe(seed.teams[0].id);
+  });
+
+  it('復元を知った時点で、反映しないと決まった切り替えを待つ表示 (画面の操作止め) をやめる', async () => {
+    const a = await openTab();
+    await storing(() => a().saveTeam(OTHER, null));
+    const late = lateSwitch();
+    let switching: Promise<boolean> | null = null;
+    await act(async () => {
+      switching = a().setActiveTeam(OTHER.id);
+      await late.written;
+    });
+    await new Repository(await openBackend()).replaceAll(seed);
+    const channel = new BroadcastChannel('darts-league-order:replaced');
+    channel.postMessage('replaced');
+    await waitFor(() => expect(a().outdated).toBe(true));
+    channel.close();
+    expect(a().switching).toBeNull();
+    await act(async () => {
+      late.answer();
+      await switching;
+    });
+  });
+
+  it('使用中のチームを変えるほかの操作 (n01 からの作成・チーム作成・削除) も、復元の後に届いた成功応答を画面に入れず、成功と答えない', async () => {
+    const created = { id: 'team_new', name: '新しいチーム', createdAt: 20 };
+    const operations: [keyof Repository, (store: AppStore) => Promise<unknown>][] = [
+      ['applyN01Sync', (store) => store.applyN01Sync({ team: created, players: [], format: null, cache: [], base: null }, { activate: true })],
+      ['saveTeamSetup', (store) => store.createTeamSetup(created, [], { ...seed.formats[0], id: 'fmt_new', teamId: created.id })],
+      ['deleteTeam', (store) => store.deleteTeam(seed.teams[0].id)],
+    ];
+    for (const [method, run] of operations) {
+      cleanup();
+      await new Repository(await openBackend()).replaceAll({ ...seed, teams: [...seed.teams, OTHER] });
+      const a = await openTab();
+      const write = Repository.prototype[method] as (...args: unknown[]) => Promise<unknown>;
+      let answer = (): void => undefined;
+      let wrote = (): void => undefined;
+      const written = new Promise<void>((resolve) => (wrote = resolve));
+      vi.spyOn(Repository.prototype, method as 'deleteTeam').mockImplementationOnce(async function (this: Repository, ...args: unknown[]) {
+        const result = await write.apply(this, args);
+        wrote();
+        await new Promise<void>((resolve) => (answer = resolve));
+        return result as never;
+      });
+      let outcome = '';
+      await act(async () => {
+        void run(a()).then(() => (outcome = 'ok'), () => (outcome = 'refused'));
+        await written;
+      });
+      const other = new Repository(await openBackend());
+      await other.loadAll();
+      await other.replaceAll({ ...seed, teams: [...seed.teams, OTHER] });
+      await act(async () => answer());
+      await waitFor(() => expect(outcome).not.toBe(''));
+      expect([method, outcome, a().activeTeamId, a().outdated]).toEqual([method, 'refused', seed.teams[0].id, true]);
+    }
+  });
+
   it('同じデータを読み直しただけなら、その後に届いた保存の結果も画面に入れる', async () => {
     const a = await openTab();
     const write = Repository.prototype.savePlayer;

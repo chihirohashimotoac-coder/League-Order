@@ -254,27 +254,37 @@ function hasLineup(games: unknown, assignments: unknown, complete: boolean): boo
   );
 }
 
-/** True when a saved order carries the nested arrays the app and the upgrade read. */
+/** True when a saved order carries the nested arrays the app and the upgrade read. 確定した版は `versionProblem` が見る。 */
 function isUsableOrder(row: Record<string, unknown>): boolean {
   if (!isId(row.id) || !isId(row.teamId) || !hasLineup(row.input, row.solution, false) || !optional(row.match, isMatch) || typeof row.title !== 'string') return false;
-  if (!isReopenable(row.input as Record<string, unknown>, row.solution as Record<string, unknown>)) return false;
-  if (row.versions === undefined) return true;
-  if (!Array.isArray(row.versions)) return false;
-  const numbers = row.versions.map((version: unknown) => (isRecord(version) ? version.version : null));
-  return (
+  return isReopenable(row.input as Record<string, unknown>, row.solution as Record<string, unknown>);
+}
+
+/**
+ * 確定した版の一覧の、最初の問題 (なければ null)。版が壊れたオーダーは、下書きと違って除かずに断る: 除いて全置換すると、
+ * 同じオーダーの正常な版 (確定した履歴) まで消える。
+ */
+function versionProblem(versions: unknown): string | null {
+  if (versions === undefined) return null;
+  if (!Array.isArray(versions)) return '確定版の一覧が壊れています';
+  for (const [index, version] of (versions as unknown[]).entries()) {
+    if (!isRecord(version) || !isCount(version.version)) return `${index + 1} 番目の確定版が壊れています`;
+    const problem = (reason: string): string => `確定版 v${String(version.version)} ${reason}`;
     // 版は 1 から増える番号。最新版は配列の最後を読むので、順番も確かめる。
-    numbers.every((number, index) => isCount(number) && number > ((numbers[index - 1] as number | undefined) ?? 0)) &&
-    row.versions.every(
-      (version) =>
-        hasLineup(version, version, true) &&
-        hasStrings(version, ['fingerprint', 'label']) &&
-        isMatch((version as Record<string, unknown>).match) &&
-        hasArrays(version, ['appearances', 'tallies']) &&
-        allRecords((version as Record<string, unknown>).tallies, 'playerId') &&
-        isAppearances((version as Record<string, unknown>).appearances) &&
-        countsAssignments(version.games, version.assignments, version.appearances, 'byKind'),
-    )
-  );
+    if (version.version <= (index > 0 ? (versions[index - 1] as Record<string, number>).version : 0)) return problem('の番号の順番が正しくありません');
+    if (!Array.isArray(version.games) || version.games.length === 0) return problem('にゲームがありません');
+    if (version.games.some((game) => !isRecord(game) || !isCount(game.playerCount) || game.playerCount === 0)) return problem('の必要人数が正しくありません');
+    const readable =
+      hasLineup(version, version, true) &&
+      hasStrings(version, ['fingerprint', 'label']) &&
+      isMatch(version.match) &&
+      hasArrays(version, ['appearances', 'tallies']) &&
+      allRecords(version.tallies, 'playerId') &&
+      isAppearances(version.appearances) &&
+      countsAssignments(version.games, version.assignments as Record<string, unknown>[], version.appearances, 'byKind');
+    if (!readable) return problem('の割り当て・選手・出場記録などが欠けているか、食い違っています');
+  }
+  return null;
 }
 
 function parseN01Settings(value: unknown): NonNullable<AppSettings['n01']> {
@@ -503,12 +513,18 @@ function parseFile(raw: string): ImportResult {
   const orderRows = rowsOf('orders');
   // An order whose snapshot lacks the arrays every screen reads cannot be opened, and
   // upgrading it would throw: it is skipped with a warning instead of failing the import.
+  // 確定した版が壊れていれば、ファイルごと断る (台帳に載っているかどうかは問わない)。
+  for (const row of orderRows) {
+    const problem = isRecord(row) ? versionProblem(row.versions) : null;
+    if (problem) errors.push(`オーダー「${asString(row.title) || asString(row.id, '名前なし')}」の${problem}。置き換えると確定した履歴が失われるため、読み込めません。`);
+  }
   const usableOrders = orderRows.filter((row) => isRecord(row) && isUsableOrder(row));
   if (usableOrders.length < orderRows.length) {
     const titles = orderRows.flatMap((row) => (isRecord(row) && !isUsableOrder(row) ? [asString(row.title) || asString(row.id, '名前なし')] : []));
     warnings.push(`構造が壊れているオーダー ${orderRows.length - usableOrders.length} 件を読み込みません${titles.length > 0 ? ` (${titles.slice(0, 5).join('、')})` : ''}。`);
   }
   const orders: SavedOrder[] = usableOrders
+    .filter((row) => !versionProblem(row.versions))
     .map((row) =>
       normaliseSavedOrder({
         ...(row as unknown as SavedOrder),

@@ -268,6 +268,39 @@ describe('チームの切り替えの結果を待つ間', () => {
     expect((await stored()).settings.activeTeamId).toBe(TEAM_B);
   }, 60_000);
 
+  it('別のタブの復元を知って読み直しを取りやめた後に、復元前の切り替えの成功応答が届いても、A の作業が残る', async () => {
+    const user = userEvent.setup();
+    await workInA(user);
+    // 保存先には書けたが、その応答だけを待たせる。
+    const write = Repository.prototype.updateSettings;
+    let answer = (): void => undefined;
+    let wrote = false;
+    vi.spyOn(Repository.prototype, 'updateSettings').mockImplementationOnce(async function (this: Repository, ...args) {
+      const result = await write.apply(this, args);
+      wrote = true;
+      await new Promise<void>((resolve) => (answer = resolve));
+      return result;
+    });
+    await pickTeam(user, /^チームB/);
+    await approve(user);
+    await waitFor(() => expect(wrote).toBe(true));
+
+    const other = await repository();
+    const now = await other.loadAll();
+    await other.replaceAll({ ...now, settings: { ...now.settings, activeTeamId: TEAM_A } });
+    const channel = new BroadcastChannel('darts-league-order:replaced');
+    channel.postMessage('replaced');
+    const notice = await screen.findByRole('dialog', { name: 'データが置き換えられました' });
+    channel.close();
+    await user.click(within(notice).getByRole('button', { name: 'キャンセル' }));
+    await act(async () => answer());
+    await act(async () => new Promise((resolve) => setTimeout(resolve, 50)));
+    expect(headerEl()).toHaveTextContent('チームA');
+    expectWorkKept();
+    expect(screen.queryByText(/に切り替えました/)).toBeNull();
+    expect((await stored()).settings.activeTeamId).toBe(TEAM_A);
+  }, 30_000);
+
   it('保存できなかったほかの設定を取り消すときは、使用中のチームが変わらないので確かめない', async () => {
     const user = userEvent.setup();
     vi.spyOn(Repository.prototype, 'updateSettings').mockRejectedValue(full);

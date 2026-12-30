@@ -118,7 +118,7 @@ describe('ゲームのない確定版・必要人数が正しくない確定版'
     ['必要人数が負数', (data: Record<string, Json[]>) => void ((v2(data).games as Json[])[0].playerCount = -1)],
     ['必要人数が小数', (data: Record<string, Json[]>) => void ((v2(data).games as Json[])[0].playerCount = 1.5)],
   ])('%s: 反映済みの累計を減らしうるので、置き換える前に理由を示して断る', (_label, change) => {
-    expect(errorsOf(edited(change as never, twoVersions()))).toContain('台帳');
+    expect(errorsOf(edited(change as never, twoVersions()))).toContain('確定版 v2');
   });
 
   it('版のない正規の下書き (割り当て前を含む) は、そのまま読む', () => {
@@ -128,13 +128,25 @@ describe('ゲームのない確定版・必要人数が正しくない確定版'
     expect(result.ok && result.snapshot.orders).toHaveLength(1);
   });
 
-  it('台帳のない、ゲームのない確定版だけのオーダーは、既存の決まりどおり除いて件数を知らせる', () => {
-    const file = JSON.parse(serialiseBackup(twoVersions())) as { data: Record<string, Json[]> };
-    Object.assign(v2(file.data), { games: [], assignments: [], appearances: [] });
-    file.data.orders[0].seasonApplied = false;
-    file.data.seasonCommits = [];
-    const result = parseBackup(JSON.stringify(file));
-    expect(result.ok && [result.snapshot.orders.length, result.warnings.join()]).toEqual([0, expect.stringContaining('オーダー')]);
+  it.each([
+    ['ゲーム・割り当て・出場記録がすべて空', (data: Record<string, Json[]>) => void Object.assign(v2(data), { games: [], assignments: [], appearances: [] }), 'ゲームがありません'],
+    ['必要人数が 0', (data: Record<string, Json[]>) => {
+      for (const game of v2(data).games as Json[]) game.playerCount = 0;
+      for (const entry of v2(data).assignments as Json[]) entry.playerIds = [];
+      v2(data).appearances = [];
+    }, '必要人数'],
+    ['必要人数が小数', (data: Record<string, Json[]>) => void ((v2(data).games as Json[])[0].playerCount = 1.5), '必要人数'],
+    ['版が null', (data: Record<string, Json[]>) => void (data.orders[0].versions = [(data.orders[0].versions as Json[])[0], null]), '確定版'],
+    ['版の一覧が配列でない', (data: Record<string, Json[]>) => void (data.orders[0].versions = {}), '確定版'],
+  ])('台帳が空 (未反映) でも、%sなら、正常な v1 ごとオーダーを落とさず、理由を示して断る', (_label, change, reason) => {
+    const errors = errorsOf(edited((data) => {
+      (change as (rows: Record<string, Json[]>) => void)(data);
+      data.orders[0].seasonApplied = false;
+      data.seasonCommits = [];
+    }, twoVersions()));
+    expect(errors).toContain('確定版');
+    expect(errors).toContain(reason);
+    expect(errors).toContain(twoVersions().orders[0].title);
   });
 });
 
@@ -241,13 +253,8 @@ describe('設定は、許可した項目を型と範囲を確かめて戻す', (
     ['勝率の予測の中身', (data: Record<string, Json[]>) => void (solution(data).prediction = {})],
     ['タイトル', (data: Record<string, Json[]>) => void (data.orders[0].title = {})],
     ['ゲームの名前', (data: Record<string, Json[]>) => void ((input(data).games as Json[])[0].name = {})],
-    ['版の対戦情報の中身', (data: Record<string, Json[]>) => void ((data.orders[0].versions as Json[])[0].match = {})],
-    ['版の出場回数 (割り当てと合わない)', (data: Record<string, Json[]>) => void (((data.orders[0].versions as Json[])[0].appearances as Json[])[0].count = 9999)],
-    ['版の種目別の回数 (割り当てと合わない)', (data: Record<string, Json[]>) => void (((data.orders[0].versions as Json[])[0].appearances as Json[])[0].byKind = { SINGLES: 9999 })],
-    ['版の出場者 (割り当てにいない)', (data: Record<string, Json[]>) => void (((data.orders[0].versions as Json[])[0].appearances as Json[]) .push({ playerId: 'x', count: 1, byKind: {} }))],
     ['集計の回数 (割り当てと合わない)', (data: Record<string, Json[]>) => void (solution(data).tallies = [{ playerId: data.players[0].id, count: 9999, countByKind: {} }])],
     ['集計の、割り当てにいない選手の種目別の回数', (data: Record<string, Json[]>) => void (solution(data).tallies as Json[]).push({ playerId: data.players[3].id, count: 0, countByKind: { SINGLES: 999 }, seasonBefore: 0, seasonTotal: 0, maxConsecutive: 0 })],
-    ['版の 0 回の出場', (data: Record<string, Json[]>) => void ((data.orders[0].versions as Json[])[0].appearances as Json[]).push({ playerId: data.players[3].id, count: 0, byKind: { SINGLES: 999 } })],
     ['選手の適性 (skills)', (data: Record<string, Json[]>) => void delete (input(data).players as Json[])[0].skills],
     ['選手の累計', (data: Record<string, Json[]>) => void delete (input(data).players as Json[])[0].seasonAppearancesByKind],
     ['相手の情報の中身', (data: Record<string, Json[]>) => void (input(data).opponent = {})],
@@ -255,6 +262,22 @@ describe('設定は、許可した項目を型と範囲を確かめて戻す', (
     ['相手の情報の選手の中の null', (data: Record<string, Json[]>) => void (input(data).opponent = { ...OPPONENT, players: { x: null } })],
     ['戦力の根拠の中身', (data: Record<string, Json[]>) => void (input(data).strengthBasis = {})],
     ['役割ごとの実績の中身', (data: Record<string, Json[]>) => void (input(data).roleStrength = {})],
+    ['結果の割り当て (存在しないゲーム)', (data: Record<string, Json[]>) => void (solution(data).assignments = [{ gameId: 'none', playerIds: [data.players[0].id] }])],
+  ])('オーダーに「%s」の欠けや誤りがあれば、開けないものとして除き、件数を知らせる', (_label, change) => {
+    const intact = parseBackup(serialiseBackup(uncommitted()));
+    expect(intact.ok && intact.snapshot.orders).toHaveLength(1);
+    const result = parseBackup(edited(change as never, uncommitted()));
+    if (!result.ok) throw new Error(result.errors.join());
+    expect(result.snapshot.orders).toEqual([]);
+    expect(result.warnings.join()).toContain('オーダー 1 件を読み込みません');
+  });
+
+  it.each([
+    ['版の対戦情報の中身', (data: Record<string, Json[]>) => void ((data.orders[0].versions as Json[])[0].match = {})],
+    ['版の出場回数 (割り当てと合わない)', (data: Record<string, Json[]>) => void (((data.orders[0].versions as Json[])[0].appearances as Json[])[0].count = 9999)],
+    ['版の種目別の回数 (割り当てと合わない)', (data: Record<string, Json[]>) => void (((data.orders[0].versions as Json[])[0].appearances as Json[])[0].byKind = { SINGLES: 9999 })],
+    ['版の出場者 (割り当てにいない)', (data: Record<string, Json[]>) => void (((data.orders[0].versions as Json[])[0].appearances as Json[]) .push({ playerId: 'x', count: 1, byKind: {} }))],
+    ['版の 0 回の出場', (data: Record<string, Json[]>) => void ((data.orders[0].versions as Json[])[0].appearances as Json[]).push({ playerId: data.players[3].id, count: 0, byKind: { SINGLES: 999 } })],
     ['版の対戦情報 (match)', (data: Record<string, Json[]>) => void delete ((data.orders[0].versions as Json[])[0]).match],
     ['版のゲーム (割り当てだけが残る)', (data: Record<string, Json[]>) => {
       const [version] = data.orders[0].versions as Json[];
@@ -282,15 +305,9 @@ describe('設定は、許可した項目を型と範囲を確かめて戻す', (
       const [fielded] = (version.assignments as Json[])[0].playerIds as unknown[];
       version.players = (version.players as Json[]).filter((row) => row.id !== fielded);
     }],
-    ['結果の割り当て (存在しないゲーム)', (data: Record<string, Json[]>) => void (solution(data).assignments = [{ gameId: 'none', playerIds: [data.players[0].id] }])],
     ['版の集計 (tallies)', (data: Record<string, Json[]>) => void delete ((data.orders[0].versions as Json[])[0]).tallies],
-  ])('オーダーに「%s」の欠けや誤りがあれば、開けないものとして除き、件数を知らせる', (_label, change) => {
-    const intact = parseBackup(serialiseBackup(uncommitted()));
-    expect(intact.ok && intact.snapshot.orders).toHaveLength(1);
-    const result = parseBackup(edited(change as never, uncommitted()));
-    if (!result.ok) throw new Error(result.errors.join());
-    expect(result.snapshot.orders).toEqual([]);
-    expect(result.warnings.join()).toContain('オーダー 1 件を読み込みません');
+  ])('「%s」の欠けや誤りがあれば、確定した履歴を落とさないように、置き換える前に断る', (_label, change) => {
+    expect(errorsOf(edited(change as never, uncommitted()))).toContain('確定版 v1');
   });
 
   it.each(FORMAT_TEMPLATES.map((template) => [template.name, template] as const))('アプリが作って確定したオーダーは、そのまま戻る (%s)', (_name, template) => {

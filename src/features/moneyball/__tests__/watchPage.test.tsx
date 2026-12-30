@@ -278,7 +278,8 @@ describe('Elo+ (スタッツの切替)', () => {
     stubN01(ATDO, () => null, {}, () => c001Rows().map((row, i) => (i === 0 ? { ...(row as object), statsData: [] } : row)));
     open(ATDO);
     await openElo();
-    await vi.waitFor(() => expect(screen.getByTestId('moneyball-stats').textContent).toContain('4試合を集計'));
+    await vi.waitFor(() => expect(screen.getByTestId('moneyball-stats').textContent).toContain('今回は一部の試合を取得できなかった'));
+    expect(screen.getByTestId('moneyball-stats').textContent).toContain('5試合を集計');
     await new Promise((resolve) => setTimeout(resolve, 100));
     expect((await loadSnapshot(ATDO, TDID))?.result.matchCount).toBe(5);
   });
@@ -287,8 +288,8 @@ describe('Elo+ (スタッツの切替)', () => {
     ['a finished game without its order', () => stubN01(ATDO, () => null, {}, () => c001Rows().map((row, i) => {
       const game = row as { statsData: Record<string, unknown>[] };
       return i === 0 ? { ...game, statsData: [{ ...game.statsData[0], order: [] }, game.statsData[1]] } : row;
-    })), '4試合を集計'],
-  ])('%s does not replace the complete saved result', async (_name, stubAgain, shown) => {
+    }))],
+  ])('%s does not replace the complete saved result', async (_name, stubAgain) => {
     stubN01(ATDO);
     open(ATDO, TDID);
     await openElo();
@@ -298,7 +299,8 @@ describe('Elo+ (スタッツの切替)', () => {
     stubAgain();
     open(ATDO, TDID);
     await openElo();
-    await vi.waitFor(() => expect(screen.getByTestId('moneyball-stats').textContent).toContain(shown));
+    await vi.waitFor(() => expect(screen.getByTestId('moneyball-stats').textContent).toContain('今回は一部の試合を取得できなかった'));
+    expect(screen.getByTestId('moneyball-stats').textContent).toContain('5試合を集計');
     await new Promise((resolve) => setTimeout(resolve, 100));
     expect((await loadSnapshot(ATDO, TDID))?.result.matchCount).toBe(5);
   });
@@ -334,8 +336,8 @@ describe('Elo+ (スタッツの切替)', () => {
     stubN01(ATDO, () => null, extra, lostEnd(closed));
     open(ATDO, TDID);
     await openElo();
-    await vi.waitFor(() => expect(screen.getByTestId('moneyball-stats').textContent).toContain('4試合を集計'));
-    expect(screen.getByTestId('moneyball-stats').textContent).toContain('欠けがある可能性があります');
+    await vi.waitFor(() => expect(screen.getByTestId('moneyball-stats').textContent).toContain('今回は一部の試合を取得できなかった'));
+    expect(screen.getByTestId('moneyball-stats').textContent).toContain('5試合を集計');
     await new Promise((resolve) => setTimeout(resolve, 100));
     expect((await loadSnapshot(ATDO, TDID))?.result.matchCount).toBe(5);
   });
@@ -350,7 +352,8 @@ describe('Elo+ (スタッツの切替)', () => {
     stubN01(ATDO, () => null, { lg_result: result }, () => c001Rows().filter((_row, i) => i !== 1));
     open(ATDO, TDID);
     await openElo();
-    await vi.waitFor(() => expect(screen.getByTestId('moneyball-stats').textContent).toContain('4試合を集計'));
+    await vi.waitFor(() => expect(screen.getByTestId('moneyball-stats').textContent).toContain('今回は一部の試合を取得できなかった'));
+    expect(screen.getByTestId('moneyball-stats').textContent).toContain('5試合を集計');
     await new Promise((resolve) => setTimeout(resolve, 100));
     expect((await loadSnapshot(ATDO, TDID))?.result.matchCount).toBe(5);
   });
@@ -366,7 +369,8 @@ describe('Elo+ (スタッツの切替)', () => {
     stubN01(ATDO, () => null, {}, () => ended().filter((_row, i) => i !== 1));
     open(ATDO, TDID);
     await openElo();
-    await vi.waitFor(() => expect(screen.getByTestId('moneyball-stats').textContent).toContain('4試合を集計'));
+    await vi.waitFor(() => expect(screen.getByTestId('moneyball-stats').textContent).toContain('今回は一部の試合を取得できなかった'));
+    expect(screen.getByTestId('moneyball-stats').textContent).toContain('5試合を集計');
     await new Promise((resolve) => setTimeout(resolve, 100));
     expect((await loadSnapshot(ATDO, TDID))?.result.matchCount).toBe(5);
   });

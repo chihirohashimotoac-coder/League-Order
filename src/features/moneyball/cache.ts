@@ -24,7 +24,7 @@ export interface MoneyballSnapshot {
   key: string;
   leagueId: string;
   tournamentId: string;
-  /** この結果の元データを n01 から取得した時刻。 */
+  /** この結果の元データを n01 から取得した時刻 (保存した時刻ではない)。新旧の比較と画面の表示に使う。 */
   savedAt: number;
   /** 読めない行や使えないゲームがある一覧から作った: 保存で数えたゲームを失う置き換えはしない。 */
   partial?: boolean;
@@ -140,20 +140,27 @@ export async function clearMoneyballDatabase(): Promise<void> {
 const keysOf = (id: string): IDBKeyRange => IDBKeyRange.bound(`${id}|`, `${id}|\uffff`);
 
 /**
+ * `stored`: 保存した。`incomplete`: 今回の取得の欠けで先の保存を減らさないように見送った。`newer`: 先の保存のほうが新しく
+ * 取得したので見送った。`failed`: 書けなかった。
+ */
+export type SaveOutcome = 'stored' | 'incomplete' | 'newer' | 'failed';
+
+/**
  * そのシーズンの試合と結果を置き換える (n01 で削除された試合を残さない)。全試合そろったときだけ呼ぶ。
- * 次の場合は置き換えない: 保存のほうが新しく取得した / 保存で数えたゲームが、欠けのある (`partial`)
- * 一覧に使えない形で残る / `settled` でないカードから消える・未終了に戻る / 欠けのない保存と数えるゲームが同じなのに
- * 欠けがある。`replaced`: 有効な再試合に置き換えられた行 (消えたとは数えない)。戻り値は、保存したか。
+ * 次の場合は置き換えない: 保存のほうが新しく取得した / 保存で数えたゲームが、使えない形で一覧に残る (公式結果の
+ * 件数が合っていても、削除ではない) / `settled` でないカードから消える / 欠けのない保存と数えるゲームが同じなのに
+ * 欠けがある。`replaced`: 有効な再試合に置き換えられた行 (消えたとは数えない)。`listed`: 一覧にあったすべての行
+ * (`matches` は、枠ごとに選んだ後の行)。
  * shortcut: 公式結果と行が合わないカード (未入力・不戦・手入力) のゲームを n01 が削除すると、
  * 合うまで保存は更新されない (削除と欠けを区別できない)。
  */
-export async function saveSnapshot(snapshot: Omit<MoneyballSnapshot, 'key'>, matches: readonly MoneyballMatchInput[], replaced: ReadonlySet<string> = new Set()): Promise<boolean> {
-  const saved = await writeDb(
+export async function saveSnapshot(snapshot: Omit<MoneyballSnapshot, 'key'>, matches: readonly MoneyballMatchInput[], replaced: ReadonlySet<string> = new Set(), listed: ReadonlySet<string> = new Set(matches.map((match) => match.matchId))): Promise<SaveOutcome> {
+  const outcome = await writeDb(
     (db) =>
-      new Promise<boolean>((resolve, reject) => {
+      new Promise<SaveOutcome>((resolve, reject) => {
         const tx = db.transaction([MATCHES, SNAPSHOTS], 'readwrite');
         const key = `${snapshot.leagueId}|${snapshot.tournamentId}`;
-        let written = false;
+        let answer: SaveOutcome = 'incomplete';
         // 確認と書き込みは同じトランザクション: 別のタブの保存が間に入らない。
         const held = tx.objectStore(SNAPSHOTS).get(key);
         const store = tx.objectStore(MATCHES);
@@ -162,32 +169,34 @@ export async function saveSnapshot(snapshot: Omit<MoneyballSnapshot, 'key'>, mat
           store.delete(keysOf(snapshot.tournamentId));
           for (const [id, match] of finished) store.put(match, id);
           tx.objectStore(SNAPSHOTS).put({ ...snapshot, key });
-          written = true;
+          answer = 'stored';
         };
         held.onsuccess = () => {
           const kept = held.result as MoneyballSnapshot | undefined;
           if (!kept) return write();
-          if (kept.savedAt > snapshot.savedAt) return;
           const before = store.getAll(keysOf(snapshot.tournamentId));
           before.onsuccess = () => {
-            const listed = new Set(matches.map((match) => match.matchId));
             const counted = new Set(matches.filter((match) => !validateMatch(match)).map((match) => match.matchId));
             const settled = new Set<string | null>(snapshot.settled);
-            const lost = (match: MoneyballMatchInput): boolean => !validateMatch(match) && !counted.has(match.matchId) && !replaced.has(match.matchId) && ((listed.has(match.matchId) && !!snapshot.partial) || !settled.has(match.card));
+            const lost = (match: MoneyballMatchInput): boolean => !validateMatch(match) && !counted.has(match.matchId) && !replaced.has(match.matchId) && (listed.has(match.matchId) || !settled.has(match.card));
             const saved = before.result as MoneyballMatchInput[];
             if (saved.some(lost)) return;
             // 旧版の保存 (`replaysDropped` なし) は、同じゲームでも作り直す。
             const complete = !kept.partial && !!kept.replaysDropped;
             const byId = (rows: readonly MoneyballMatchInput[]): Record<string, MoneyballMatchInput> => Object.fromEntries(rows.filter((match) => !validateMatch(match)).map((match) => [match.matchId, match]));
             if (complete && snapshot.partial && sameValue(byId(saved), byId(matches))) return;
+            if (kept.savedAt > snapshot.savedAt) {
+              answer = 'newer';
+              return;
+            }
             write();
           };
         };
-        tx.oncomplete = () => resolve(written);
+        tx.oncomplete = () => resolve(answer);
         tx.onabort = () => reject(tx.error);
       }),
   );
-  return saved === true;
+  return outcome ?? 'failed';
 }
 
 /**
@@ -230,7 +239,7 @@ export async function savedScopes(leagueId: string, tournamentId: string | null)
 }
 
 /**
- * 保存を `CACHED_LEAGUES` リーグまでにする: 最後の保存 (`savedAt`) がいちばん古いリーグから、そのリーグの保存をすべて消す。
+ * 保存を `CACHED_LEAGUES` リーグまでにする: 最後に取得した時刻 (`savedAt`) がいちばん古いリーグから、そのリーグの保存をすべて消す。
  * 表示のたびに保存し直すので、最後に見た順とほぼ同じ (オフラインで見ただけでは新しくならない)。`keep`: いま見ているリーグ。
  * `signal`: その画面を離れたら、消さずにやめる (移った先のリーグを消さない)。
  */

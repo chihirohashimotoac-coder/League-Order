@@ -697,6 +697,7 @@ export function AppStoreProvider({ children }: { children: ReactNode }): React.J
           'activeTeam',
           async (from) => {
             await from.updateSettings((latest) => ({ ...latest, activeTeamId: teamId }));
+            await from.requireCurrent();
             return () => {
               adopt((current) => ({ ...current, settings: { ...current.settings, activeTeamId: teamId } }));
               activated();
@@ -743,6 +744,17 @@ export function AppStoreProvider({ children }: { children: ReactNode }): React.J
         throw error;
       }
     };
+
+    /**
+     * `confirmed` のうち、使用中のチームを変えうるもの: 成功すると作業中のオーダーが切り離されるので、応答を画面に入れる
+     * 直前に、データの世代をもう一度確かめる。
+     */
+    const confirmedSwitch = <T,>(persist: (from: Repository) => Promise<T>): Promise<T> =>
+      confirmed(async (from) => {
+        const result = await persist(from);
+        await from.requireCurrent();
+        return result;
+      });
 
     /** 消したレコードへの未保存の変更は、もう保存できないので一緒に消す。 */
     const forget = (gone: (row: { id: string; teamId?: string | null; a?: string; b?: string }) => boolean): void =>
@@ -805,7 +817,8 @@ export function AppStoreProvider({ children }: { children: ReactNode }): React.J
         setConnection('released');
       },
       saving: saving > 0,
-      switching: switches.find((entry) => repository && entry.from?.sharesDataWith(repository))?.label ?? null,
+      // データ全体が置き換えられたら、待っている結果はもう反映しない: 作業中の内容を見られるように、操作止めを解く。
+      switching: switches.find((entry) => repository && entry.from?.sharesDataWith(repository) && !repository.isReplaced)?.label ?? null,
       settledPairs: async (teamId) => {
         await Promise.all([...lastSave.current].filter(([key]) => key.startsWith('pairs:')).map(([, pending]) => pending));
         return savedRef.current.pairs.filter((pair) => pair.teamId === teamId);
@@ -852,7 +865,7 @@ export function AppStoreProvider({ children }: { children: ReactNode }): React.J
       deleteTeam: (teamId) =>
         inTurn(`「${labelOf(teamId)}」を削除しています…`, async () => {
           const seen = new Set([...data.players, ...data.orders].filter((row) => row.teamId === teamId).map((row) => row.id));
-          await confirmed((from) => from.deleteTeam(teamId, seen));
+          await confirmedSwitch((from) => from.deleteTeam(teamId, seen));
           if (!isShown()) return;
           forget((row) => row.id === teamId || row.teamId === teamId);
           setUnsaved((current) => ({ ...current, switchTo: current.switchTo === teamId ? null : current.switchTo }));
@@ -1003,7 +1016,7 @@ export function AppStoreProvider({ children }: { children: ReactNode }): React.J
 
       createTeamSetup: (team, players, format) =>
         inTurn(`「${teamLabel(team.name)}」を作成しています…`, async () => {
-          await confirmed((from) => from.saveTeamSetup({ team, players, format }));
+          await confirmedSwitch((from) => from.saveTeamSetup({ team, players, format }));
           if (!isShown()) return;
           adopt((current) => ({
             ...current,
@@ -1017,7 +1030,7 @@ export function AppStoreProvider({ children }: { children: ReactNode }): React.J
 
       applyN01Sync: (change, options = {}) => {
         const apply = async (): Promise<void> => {
-          const stored = await confirmed((from) => from.applyN01Sync({ ...change, activate: options.activate }));
+          const stored = await (options.activate ? confirmedSwitch : confirmed)((from) => from.applyN01Sync({ ...change, activate: options.activate }));
           if (!isShown()) return;
           const { team, players } = stored ?? change;
           adopt((current) => ({

@@ -1,5 +1,5 @@
 import { Suspense, lazy, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
-import type { Diagnostic, MatchInfo, OrderInput, PairSetting, SavedOrder } from './domain/types';
+import type { Diagnostic, MatchInfo, OrderInput, PairSetting, SavedOrder, Team } from './domain/types';
 import { createMatchInfo } from './domain/types';
 import {
   createVersion,
@@ -156,7 +156,7 @@ function AppShell(): React.JSX.Element {
   /** What to do once the captain agrees to discard unsaved work (null = no dialog). */
   const [confirmDiscard, setConfirmDiscard] = useState<(() => void) | null>(null);
   /** 切り替えると、作業中の未保存のオーダーを失うチーム (null = 確認なし)。 */
-  const [confirmSwitch, setConfirmSwitch] = useState<{ name: string; go: () => void } | null>(null);
+  const [confirmSwitch, setConfirmSwitch] = useState<{ name: string; answer: (discard: boolean) => void } | null>(null);
   /** 再読み込みで失う内容があるときに、確かめた後で行うこと (null = 確認なし)。 */
   const [confirmLeave, setConfirmLeave] = useState<(() => void) | null>(null);
   const [menuOpen, setMenuOpen] = useState(false);
@@ -473,23 +473,37 @@ function AppShell(): React.JSX.Element {
         </button>
       </div>
     ) : null;
+  const workAtRisk = useRef({ from: store.activeTeamId, hasWork: false });
+  useLayoutEffect(() => {
+    workAtRisk.current = { from: store.activeTeamId, hasWork: unsaved || generating };
+  });
+  /**
+   * 使用中のチームを `to` に変えてよいか: 失う作業 (生成中のものも) があれば確かめる。呼ばれた時点の作業を見るので、
+   * 取得などで待った後に呼んでも、その間に始めた作業を見落とさない。答えたら、間を置かずに切り替えること。
+   */
+  const mayLeaveWork = useCallback((to: Pick<Team, 'id' | 'name'>): Promise<boolean> => {
+    const { from, hasWork } = workAtRisk.current;
+    if (!switchDiscardsWork(from, to.id, hasWork)) return Promise.resolve(true);
+    return new Promise((answer) =>
+      setConfirmSwitch((asking) => {
+        // 先の確認が開いたままなら、そちらは取りやめたものとする。
+        asking?.answer(false);
+        return { name: to.name, answer };
+      }),
+    );
+  }, []);
   /**
    * チームの切り替えは、どの入口からもここを通る。失う作業 (生成中のものも) があれば先に確かめ、保存できたときだけ
    * 切り替えて `then` を行う。失敗・拒否の理由はストアが知らせ、画面は元のチームのまま残る。
    */
-  const requestSwitch = (teamId: string, then?: () => void): void => {
+  const requestSwitch = async (teamId: string, then?: () => void): Promise<void> => {
     const target = store.teams.find((team) => team.id === teamId);
-    if (!target || store.switching) return;
-    const go = (): void => {
-      void store.setActiveTeam(teamId).then((switched) => {
-        setTeamManagerOpen(false);
-        if (!switched) return;
-        toast.show(`${teamLabel(target.name)} に切り替えました`, 'ok');
-        then?.();
-      });
-    };
-    if (switchDiscardsWork(store.activeTeamId, teamId, unsaved || generating)) setConfirmSwitch({ name: target.name, go });
-    else go();
+    if (!target || store.switching || !(await mayLeaveWork(target))) return;
+    const switched = await store.setActiveTeam(teamId);
+    setTeamManagerOpen(false);
+    if (!switched) return;
+    toast.show(`${teamLabel(target.name)} に切り替えました`, 'ok');
+    then?.();
   };
   const notices = (
     <>
@@ -1123,7 +1137,7 @@ function AppShell(): React.JSX.Element {
 
       {showChangelog ? <ChangelogSheet onClose={() => setShowChangelog(false)} /> : null}
 
-      {teamManagerOpen ? <TeamManager onSwitch={requestSwitch} onClose={() => setTeamManagerOpen(false)} /> : null}
+      {teamManagerOpen ? <TeamManager onSwitch={requestSwitch} mayLeaveWork={mayLeaveWork} onClose={() => setTeamManagerOpen(false)} /> : null}
 
       {/* ほかのダイアログ (どの画面のシートも) が開いている間は出さず、閉じてから案内する。 */}
       {otherDialogOpen ? null : whatsNewSheet}
@@ -1149,10 +1163,13 @@ function AppShell(): React.JSX.Element {
           message={`作業中のオーダーに保存されていない変更があります。${teamLabel(confirmSwitch.name)} に切り替えると破棄されます。残す場合は結果画面で保存または確定してください。`}
           confirmLabel="破棄して切り替える"
           destructive
-          onCancel={() => setConfirmSwitch(null)}
+          onCancel={() => {
+            setConfirmSwitch(null);
+            confirmSwitch.answer(false);
+          }}
           onConfirm={() => {
             setConfirmSwitch(null);
-            confirmSwitch.go();
+            confirmSwitch.answer(true);
           }}
         />
       ) : null}

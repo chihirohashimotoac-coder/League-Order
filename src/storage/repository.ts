@@ -122,6 +122,8 @@ export interface Snapshot {
 export class Repository {
   /** 読んだデータの世代。まだ読んでいなければ undefined (照合しない)。 */
   private epoch: string | null | undefined;
+  /** 置き換えられたと分かった世代。世代は戻らないので、一度分かれば確定。 */
+  private replacedEpoch: string | null | undefined;
 
   constructor(private readonly backend: StorageBackend) {}
 
@@ -155,7 +157,24 @@ export class Repository {
 
   /** 保存先のデータが、このインスタンスが読んだ世代のままか。 */
   async isCurrent(): Promise<boolean> {
-    return this.epoch === undefined || (await this.backend.get<EpochRecord>('settings', EPOCH_ID))?.value === (this.epoch ?? undefined);
+    const epoch = this.epoch;
+    if (epoch === undefined) return true;
+    if ((await this.backend.get<EpochRecord>('settings', EPOCH_ID))?.value !== (epoch ?? undefined)) this.replacedEpoch = epoch;
+    return !this.isReplaced;
+  }
+
+  /** データ全体が置き換えられたと、もう分かっているか (保存先は読まない)。 */
+  get isReplaced(): boolean {
+    return this.epoch !== undefined && this.epoch === this.replacedEpoch;
+  }
+
+  /**
+   * 書き込みの応答を画面に入れる直前の照合: 書けた後、応答が届くまでにデータ全体が置き換えられていれば断る。
+   * 読めないだけなら、書き込みのときの照合と、すでに分かっていることに従う。
+   */
+  async requireCurrent(): Promise<void> {
+    await this.isCurrent().catch(() => undefined);
+    if (this.isReplaced) throw new StorageRefusal('stale', STALE_MESSAGE);
   }
 
   /** 世代のないデータ (旧版のアプリが書いたもの) に世代を付ける。以後の旧版による全置換も分かるようになる。 */
@@ -178,7 +197,10 @@ export class Repository {
         const result = run(tx);
         // 世代が違うときは、`run` の失敗ではなく、置き換えられたことを理由にする。
         result.catch(() => undefined);
-        if (stored && ((await stored)?.value ?? null) !== this.epoch) throw new StorageRefusal('stale', STALE_MESSAGE);
+        if (stored && ((await stored)?.value ?? null) !== this.epoch) {
+          this.replacedEpoch = this.epoch;
+          throw new StorageRefusal('stale', STALE_MESSAGE);
+        }
         return result;
       },
       options,

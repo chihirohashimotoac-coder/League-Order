@@ -76,8 +76,8 @@ describe('保存するリーグの上限', () => {
 describe('moneyball cache', () => {
   it('gives back what was saved, and the latest of the league when the season is unknown', async () => {
     expect(await loadSnapshot('lg', 't1')).toBeNull();
-    expect(await saveSnapshot(snapshot('t1', 1), matches)).toBe(true);
-    expect(await saveSnapshot(snapshot('t2', 2), matches)).toBe(true);
+    expect(await saveSnapshot(snapshot('t1', 1), matches)).toBe('stored');
+    expect(await saveSnapshot(snapshot('t2', 2), matches)).toBe('stored');
     expect((await loadSnapshot('lg', 't1'))?.result).toEqual(computeMoneyball(matches, []));
     expect((await loadSnapshot('lg', null))?.tournamentId).toBe('t2');
     expect(await loadSnapshot('other', null)).toBeNull();
@@ -237,7 +237,7 @@ describe('moneyball cache', () => {
 
   it('never throws without IndexedDB', async () => {
     vi.stubGlobal('indexedDB', undefined);
-    expect(await saveSnapshot(snapshot('t1', 1), matches)).toBe(false);
+    expect(await saveSnapshot(snapshot('t1', 1), matches)).toBe('failed');
     expect(await loadSnapshot('lg', 't1')).toBeNull();
     expect(await savedScopes('lg', 't1')).toEqual({ season: false, cumulative: false });
     await expect(pruneLeagues('lg')).resolves.toBeUndefined();

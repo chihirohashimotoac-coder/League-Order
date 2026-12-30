@@ -261,7 +261,7 @@ export default function WatchPage({ initialTab, onOrder }: { initialTab: WatchTa
     failure,
     api,
   });
-  // Elo+ で保存した結果を出せている間は、取得エラー (赤) を重ねない: 保存日時の案内 1 本にする (再取得は上の更新ボタン)。
+  // Elo+ で保存した結果を出せている間は、取得エラー (赤) を重ねない: 取得時刻の案内 1 本にする (再取得は上の更新ボタン)。
   const restored = tab === 'stats' && elo && (cumulative ? cumulativeView : moneyballView).isStale;
   // アドレスのチーム (`e`、選手ページでないとき): 次戦の相手などをリンクで開いたチーム。
   const linkedTeam = league && link?.team && !link.player && !link.mid ? link.team : null;
