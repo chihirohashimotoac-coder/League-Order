@@ -507,6 +507,12 @@ describe('the read adapter', () => {
         expect(await api(tied(true, tie).transport).seasonGames(TDID)).toMatchObject({ truncated: false, unsure: true });
       });
 
+      it('読み直しの途中で通信回数の上限に達したら、読めた試合を残して、その理由を返す', async () => {
+        const result = await api(tied(false).transport, 2).seasonGames(TDID);
+        expect(result).toMatchObject({ unsure: true, failedAfter: new MatchBudgetError(2).message, games: { length: 150 } });
+        expect(result.budget).toBeInstanceOf(MatchBudgetError);
+      });
+
       it('読んでいる間に古い試合が 1 件増えて 1 行ずれたら (同時刻の入れ替わりではない)、全試合とは言わない', async () => {
         const plain = rows.map((row, i) => ({ ...row, startTime: 1_800_000_000 + i }));
         const { transport } = fake((_, params) => {

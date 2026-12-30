@@ -2,6 +2,7 @@ import { useEffect, useMemo, useState } from 'react';
 import { MAX_FOLLOWED } from '../watchSettings';
 import type { FollowedPlayer, PlayerRef } from '../../../domain/types';
 import { useAppStore } from '../../../state/appStore';
+import { useToast } from '../../../components/ui';
 import { describeMatchError } from '../api';
 import type { MatchesApi } from '../api';
 import type { Fixture, GameRow, SeasonDocument } from '../parse';
@@ -361,6 +362,7 @@ export interface Followed {
 
 export function useFollowed(): Followed {
   const store = useAppStore();
+  const toast = useToast();
   const stored = store.settings.followed;
   const list = useMemo(() => stored ?? [], [stored]);
   const names = useMemo(() => new Set(list.map((entry) => entry.name)), [list]);
@@ -376,11 +378,17 @@ export function useFollowed(): Followed {
       if (!key) return;
       // 画面に出ている状態の反対にする (同じ操作の中のほかの変更や、別のタブの登録は残す)。
       const remove = names.has(key);
-      void store.updateSettings(({ followed = [] }) => {
-        const others = followed.filter((entry) => entry.name !== key);
-        if (remove) return { followed: others };
-        return others.length < followed.length || others.length >= MAX_FOLLOWED ? {} : { followed: [...others, { name: key, team, ...(ref ? { ref } : {}) }] };
-      });
+      let full = false;
+      void store
+        .updateSettings(({ followed = [] }) => {
+          const others = followed.filter((entry) => entry.name !== key);
+          if (remove) return { followed: others };
+          const known = others.length < followed.length;
+          full = !known && others.length >= MAX_FOLLOWED;
+          return known || full ? {} : { followed: [...others, { name: key, team, ...(ref ? { ref } : {}) }] };
+        })
+        // 画面では空きがあっても、別のタブの登録で埋まっていることがある。
+        .then(() => full && toast.show(`注目選手は ${MAX_FOLLOWED} 人までです。${key} は登録していません。`, 'error'));
     },
   };
 }

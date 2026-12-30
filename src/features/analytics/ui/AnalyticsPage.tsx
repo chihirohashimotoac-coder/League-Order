@@ -264,11 +264,12 @@ function AnalyticsBody({
                     savedAt: now,
                   };
                   // 同じリーグ・同じチームの条件だけを置き換える (別のチームの保存は残す)。
-                  void store.updateSettings(({ analyticsCompare = [] }) => {
-                    const others = analyticsCompare.filter((held) => !(held.leagueId === binding.leagueId && (held.teamId ?? '') === binding.lastTeamId));
-                    return { analyticsCompare: [entry, ...others].slice(0, MAX_SAVED_COMPARES) };
-                  });
-                  setSavedAt(now);
+                  void store
+                    .updateSettings(({ analyticsCompare = [] }) => {
+                      const others = analyticsCompare.filter((held) => !(held.leagueId === binding.leagueId && (held.teamId ?? '') === binding.lastTeamId));
+                      return { analyticsCompare: [entry, ...others].slice(0, MAX_SAVED_COMPARES) };
+                    })
+                    .then((saved) => saved && setSavedAt(now));
                 }}
               >
                 比較条件を保存

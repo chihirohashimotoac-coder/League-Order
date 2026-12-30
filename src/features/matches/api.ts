@@ -306,12 +306,17 @@ export class MatchesApi {
       const query = params(skip, count, at);
       return this.read('match/list', options.live ? this.fresh('match/list', query) : this.memoised('match/list', query), parseGameRows);
     };
+    /** 読み直しの途中で通信回数の上限に達したときの理由。 */
+    let overBudget: unknown;
     /**
      * 開始時刻が `at` の試合すべて。`known`: 境目の前後のページにあった、その時刻の行 (重複を含む)。
      * 並びの入れ替わりなら、行の数は読み直した試合の数と同じ。違えば (一覧に試合が増えてずれたなど) `null`。
      */
     const sameStart = async (at: number, known: readonly GameRow[]): Promise<GameRow[] | null> => {
-      const tie = await readPage(0, MATCH_ROWS_PAGE, at).catch(() => null);
+      const tie = await readPage(0, MATCH_ROWS_PAGE, at).catch((error: unknown) => {
+        if (error instanceof MatchBudgetError) overBudget = error;
+        return null;
+      });
       if (!tie) return null;
       const mids = new Set(tie.games.map((game) => game.mid));
       if (tie.rows < MATCH_ROWS_PAGE && mids.size === tie.rows && tie.rows === known.length && tie.games.every((game) => game.startTime === at) && known.every((game) => mids.has(game.mid))) return tie.games;
@@ -353,6 +358,7 @@ export class MatchesApi {
         seen.add(game.mid);
       }
       unreadable += result.unreadable;
+      if (overBudget) return stopped(overBudget);
       if (result.rows < MATCH_ROWS_PAGE) return { games, unreadable, truncated: false, unsure, readAt };
     }
     // すべてのページが満杯: 上限の先に 1 件もなければ全試合。
