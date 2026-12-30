@@ -42,7 +42,6 @@ export function N01TeamWizard({
   onManual,
   mayLeaveWork,
 }: {
-  mode: N01WizardMode;
   onClose: () => void;
   onDone: (team: Team) => void;
   /**
@@ -50,9 +49,11 @@ export function N01TeamWizard({
    * that is not on n01 League, no search result, a failed request, an unsupported URL.
    */
   onManual?: () => void;
-  /** 作ったチームに移ってよいか (create mode)。作業中のオーダーがありうる画面から開くときに渡す。 */
-  mayLeaveWork?: (to: Team) => Promise<boolean>;
-}): React.JSX.Element {
+} & (
+  | { mode: Extract<N01WizardMode, { kind: 'link' }>; mayLeaveWork?: undefined }
+  /** 作ったチームに移ってよいか。作成中に画面を閉じて別の作業を始められるので、作成では必ず渡す。 */
+  | { mode: N01WizardMode; mayLeaveWork: (to: Team) => Promise<boolean> }
+)): React.JSX.Element {
   const sync = useN01Sync();
   const store = useAppStore();
   const toast = useToast();

@@ -141,9 +141,11 @@ export function useMoneyball({
 
   // 欠けのある応答で保存を見送ったら、保存先に残っている結果を出す。見送るかどうかが決まるまでは、欠けた (保存を
   // まだ読めず、減ったかどうか分からない) 結果を見せない。
-  const doubtful = !!current && (current.gapped || cached.key !== key || (!!snapshot && current.result.matchCount < snapshot.result.matchCount));
+  const shrunk = !!snapshot && !!current && current.result.matchCount < snapshot.result.matchCount;
+  const doubtful = !!current && (current.gapped || cached.key !== key || shrunk);
   const pending = doubtful && (current.save === 'pending' || (current.save === 'incomplete' && cached.saves !== saves));
-  const held = !!snapshot && (current?.save === 'incomplete' || (!!current?.gapped && (current.save === 'newer' || (current.save === 'failed' && !snapshot.partial))));
+  // 書けなかったときは、保存先との突き合わせも済んでいない: 試合が減っただけの結果も、欠けがありうるものとして扱う。
+  const held = !!snapshot && (current?.save === 'incomplete' || (!!current?.gapped && current.save === 'newer') || (current?.save === 'failed' && !snapshot.partial && (current.gapped || shrunk)));
   const showSaved = held || (pending && (!!snapshot || cached.key !== key)) || (!!snapshot && !!current?.withoutStats);
   if (current && !showSaved) {
     const notices = [current.withoutStats ? `3DA を取得できないため、勝負強さは表示できません (${current.withoutStats})。` : null, current.gapped ? PARTIAL : null].filter(Boolean);

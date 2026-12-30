@@ -927,6 +927,7 @@ function AppShell(): React.JSX.Element {
         {notices}
         <WelcomePage
           onTyping={setTypingTeam}
+          mayLeaveWork={mayLeaveWork}
           onWatchBack={store.settings.watch || store.settings.me ? () => setRegistering(false) : undefined}
           onCreated={(next) => {
             if (next.kind === 'editFormat') {

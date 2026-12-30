@@ -14,6 +14,7 @@ import { resetBackendCache } from '../../storage/db';
 import { Repository } from '../../storage/repository';
 import { allFixtureDatasets, createFixtureTransport, FAIL, fixtureResponse } from '../../test/n01/transport';
 import { FIXTURE_NOW } from '../../test/n01/leagues';
+import { answerRuleQuestions } from '../../test/ruleQuestions';
 
 vi.mock('../../pwa', () => ({ onUpdateAvailable: () => () => undefined, initServiceWorker: () => undefined }));
 
@@ -203,6 +204,55 @@ describe('n01 team creation', () => {
     expect(appHeader()).toHaveTextContent('チームA');
     expect(screen.getByRole('button', { name: '下書きを保存' })).toBeInTheDocument();
     expect((await storedNow()).teams).toHaveLength(2);
+  }, 60_000);
+
+  it.each([
+    ['取りやめれば、手入力のチームと作業が残る', false],
+    ['同意したときだけ、n01 のチームに移る', true],
+  ])('チームのない初回画面で n01 の取得を待つ間に、手入力のチームで始めた作業も、同意なしには失わない: %s', async (_name, agree) => {
+    const user = userEvent.setup();
+    renderApp();
+    await user.click(await screen.findByRole('button', { name: 'n01から作成' }));
+    const wizard = await screen.findByRole('dialog', { name: 'n01から作成' });
+    await user.click(within(wizard).getByRole('button', { name: /ATDO/ }));
+    await user.click(await within(wizard).findByRole('button', { name: /kalavinka/ }));
+    await within(wizard).findByTestId('n01-preview');
+    const release = holdN01();
+    await user.click(create(wizard));
+    await user.keyboard('{Escape}');
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+
+    await user.click(screen.getByRole('button', { name: '自分のチームを作る' }));
+    await user.type(screen.getByLabelText('チーム名'), '手入力チーム');
+    await user.click(screen.getByRole('radio', { name: /ソフトダーツ/ }));
+    await user.click(screen.getByRole('button', { name: '次へ' }));
+    for (let i = 1; i <= 5; i += 1) {
+      if (i > 1) await user.click(screen.getByRole('button', { name: 'メンバーを追加' }));
+      await user.type(screen.getByLabelText(`メンバー ${i} の名前`), `選手${i}`);
+    }
+    await user.click(screen.getByRole('button', { name: '次へ' }));
+    await user.click(screen.getByRole('button', { name: 'チームを作成' }));
+    await screen.findByRole('heading', { name: '手入力チーム', level: 1 });
+    await user.click(screen.getByRole('button', { name: 'オーダーを作る' }));
+    const generate = await screen.findByRole('button', { name: /オーダーを生成/ });
+    await waitFor(() => expect(generate).toBeEnabled());
+    await user.click(generate);
+    await answerRuleQuestions(user);
+    await screen.findByRole('button', { name: '下書きを保存' }, { timeout: 15_000 });
+    const before = await storedNow();
+
+    release();
+    await user.click(within(await confirmation()).getByRole('button', { name: agree ? '破棄して切り替える' : 'キャンセル' }));
+    if (agree) {
+      await waitFor(() => expect(appHeader()).toHaveTextContent('kalavinka'));
+      expect((await storedNow()).teams).toHaveLength(2);
+      return;
+    }
+    await flush();
+    expect(appHeader()).toHaveTextContent('手入力チーム');
+    expect(screen.getByRole('button', { name: '下書きを保存' })).toBeInTheDocument();
+    expect(before.teams).toHaveLength(1);
+    expect(await storedNow()).toEqual(before);
   }, 60_000);
 
   it('失う作業がなければ、確かめずに作成する', async () => {

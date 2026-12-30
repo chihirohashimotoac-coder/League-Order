@@ -31,11 +31,14 @@ export function WelcomePage({
   onCreated,
   onWatchBack,
   onTyping,
+  mayLeaveWork,
 }: {
   onCreated?: (next: FirstRunNext) => void;
   onWatchBack?: () => void;
   /** 手入力の内容があるか (アプリの更新で、黙って失わないように)。 */
   onTyping?: (typed: boolean) => void;
+  /** n01 のチームに移ってよいか (作成を待つ間に、手入力のチームで作業を始めていることがある)。 */
+  mayLeaveWork: (to: Team) => Promise<boolean>;
 }): React.JSX.Element {
   const store = useAppStore();
   const toast = useToast();
@@ -167,6 +170,7 @@ export function WelcomePage({
       {n01Open ? (
         <N01TeamWizard
           mode={{ kind: 'create' }}
+          mayLeaveWork={mayLeaveWork}
           onClose={() => setN01Open(false)}
           onDone={() => setN01Open(false)}
           onManual={() => {

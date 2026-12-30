@@ -535,7 +535,7 @@ export function AppStoreProvider({ children }: { children: ReactNode }): React.J
       key: string,
       persist: (from: Repository) => Promise<() => void>,
       onFailure: () => void,
-      { preview, quiet = false, follows = false }: { preview?: (current: AppData) => AppData; quiet?: boolean; follows?: boolean } = {},
+      { preview, quiet = false, follows = false, onRefusal }: { preview?: (current: AppData) => AppData; quiet?: boolean; follows?: boolean; onRefusal?: (refusal: StorageRefusal) => void } = {},
     ): Promise<SaveResult> => {
       if (!repository) return 'refused';
       setSaving((count) => count + 1);
@@ -551,10 +551,14 @@ export function AppStoreProvider({ children }: { children: ReactNode }): React.J
           try {
             settle = await persist(repository);
             result = 'stored';
-          } catch (error) {
+          } catch (cause) {
+            // 失敗の応答が届くまでにデータ全体が置き換えられていれば、未保存の変更に積まずに断る。
+            const error: unknown = cause instanceof StorageRefusal ? cause : await repository.requireCurrent().then(() => cause, (stale: unknown) => stale);
             result = error instanceof StorageRefusal ? 'refused' : 'failed';
-            if (error instanceof StorageRefusal) await handleRefusal(repository, error, !quiet);
-            else if (!quiet) toast.show(WRITE_FAILED, 'error');
+            if (error instanceof StorageRefusal) {
+              onRefusal?.(error);
+              await handleRefusal(repository, error, !quiet);
+            } else if (!quiet) toast.show(WRITE_FAILED, 'error');
           }
         }
         // 結果と、先に見せた変更の取り下げと、保存中の終わりは、同じ描画で行う。
@@ -612,17 +616,12 @@ export function AppStoreProvider({ children }: { children: ReactNode }): React.J
       const result = await save(
         keyOf(kind, next),
         async (from) => {
-          try {
-            const written = await putRow(from, kind, known, next);
-            row = written.row as AppData[K][number];
-            return written.settle;
-          } catch (error) {
-            if (error instanceof StorageRefusal) message = error.message;
-            throw error;
-          }
+          const written = await putRow(from, kind, known, next);
+          row = written.row as AppData[K][number];
+          return written.settle;
         },
         () => setUnsaved((current) => ({ ...current, rows: withFailed(current.rows, kind, known, next, savedRef.current.pairs) })),
-        { preview: showPair(kind, next), quiet, follows: kind === 'pairs' },
+        { preview: showPair(kind, next), quiet, follows: kind === 'pairs', onRefusal: (refusal) => (message = refusal.message) },
       );
       return { result, row, message };
     };

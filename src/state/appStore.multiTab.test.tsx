@@ -928,7 +928,7 @@ describe('未保存の変更と、その間に保存できた変更', () => {
     const a = await openTab();
     await storing(() => a().saveTeam(OTHER, null));
     let fail = (_error: Error): void => undefined;
-    vi.spyOn(Repository.prototype, 'updateSettings').mockImplementationOnce(() => new Promise((_resolve, reject) => (fail = reject)));
+    vi.spyOn(Repository.prototype, 'updateSettings').mockImplementationOnce(() => new Promise<never>((_resolve, reject) => (fail = reject)));
     let switching: Promise<boolean> | null = null;
     await act(async () => {
       switching = a().setActiveTeam(OTHER.id);
@@ -968,6 +968,63 @@ describe('未保存の変更と、その間に保存できた変更', () => {
     });
     expect([a().activeTeamId, a().outdated, a().unsaved, a().switching]).toEqual([seed.teams[0].id, true, [], null]);
     expect((await stored()).settings.activeTeamId).toBe(seed.teams[0].id);
+  });
+
+  describe.each([
+    ['知らせが届いた後', true],
+    ['知らせが届いていない', false],
+  ])('別のタブの復元の後に届いた、復元前の保存の失敗 (%s)', (_name, told) => {
+    const THIRD = { id: 'team_third', name: 'チームC', createdAt: 10 };
+    /** `method` の書き込みを始め、別のタブが復元してから、容量不足で失敗させる。 */
+    async function lateFailure<T>(a: () => AppStore, method: 'updateSettings' | 'saveOrder' | 'savePlayer', run: () => Promise<T>): Promise<T> {
+      let fail = (): void => undefined;
+      vi.spyOn(Repository.prototype, method).mockImplementationOnce(() => new Promise<never>((_resolve, reject) => (fail = () => reject(new DOMException('quota', 'QuotaExceededError')))));
+      let running: Promise<T>;
+      await act(async () => {
+        running = run();
+      });
+      await new Repository(await openBackend()).replaceAll({ ...seed, teams: [...seed.teams, OTHER, THIRD] });
+      if (told) {
+        const channel = new BroadcastChannel('darts-league-order:replaced');
+        channel.postMessage('replaced');
+        await waitFor(() => expect(a().outdated).toBe(true));
+        channel.close();
+      }
+      let result: T;
+      await act(async () => {
+        fail();
+        result = await running;
+      });
+      return result!;
+    }
+
+    it('チームの切り替え: 先にあった別の切り替えを置き換えない', async () => {
+      const a = await openTab();
+      await storing(() => a().saveTeam(OTHER, null));
+      await storing(() => a().saveTeam(THIRD, null));
+      await failing(() => a().setActiveTeam(THIRD.id));
+      expect(unsavedOf(a())).toEqual(['チーム「チームC」への切り替え']);
+      expect(await lateFailure(a, 'updateSettings', () => a().setActiveTeam(OTHER.id))).toBe(false);
+      expect([unsavedOf(a()), a().activeTeamId, a().outdated, a().switching]).toEqual([['チーム「チームC」への切り替え'], seed.teams[0].id, true, null]);
+    });
+
+    it('設定・選手: 未保存の変更に積まず、画面の値も変えない', async () => {
+      const a = await openTab();
+      expect(await lateFailure(a, 'updateSettings', () => a().updateSettings({ lastPreset: 'WIN_FIRST' }))).toBe(false);
+      expect([a().unsaved, a().settings.lastPreset, a().outdated]).toEqual([[], 'BALANCED', true]);
+      cleanup();
+      const b = await openTab();
+      expect(await lateFailure(b, 'savePlayer', () => b().savePlayer({ ...playerIn(b()), name: '変更' }))).toBe(false);
+      expect([b().unsaved, playerIn(b()).name, b().outdated]).toEqual([[], player.name, true]);
+    });
+
+    it('オーダー: 断った理由を呼び出し側に返す', async () => {
+      const a = await openTab();
+      const order = orderOf(a(), 'ord_a');
+      const result = await lateFailure(a, 'saveOrder', () => a().saveOrder({ ...order, title: '変更' }, order));
+      expect(result).toMatchObject({ status: 'refused', message: expect.stringContaining('データ全体が置き換えられました') });
+      expect([a().unsaved, a().outdated]).toEqual([[], true]);
+    });
   });
 
   it('復元を知った時点で、反映しないと決まった切り替えを待つ表示 (画面の操作止め) をやめる', async () => {

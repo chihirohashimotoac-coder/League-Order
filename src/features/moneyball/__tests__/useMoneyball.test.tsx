@@ -391,6 +391,27 @@ describe('集計できない新しい再試合の行', () => {
     }
   });
 
+  it('保存先に書けず、欠けと判定できないまま試合が減ったときは、保存済みの結果と案内を出す', async () => {
+    await show(c001Rows());
+    const before = await saved();
+    const transaction = IDBDatabase.prototype.transaction;
+    IDBDatabase.prototype.transaction = function (this: IDBDatabase, ...args: Parameters<IDBDatabase['transaction']>) {
+      if (args[1] === 'readwrite') throw new DOMException('quota', 'QuotaExceededError');
+      return transaction.apply(this, args);
+    };
+    try {
+      const view = await show(others());
+      expect(await saved()).toEqual(before);
+      expect([view.result!.matchCount, view.isStale, view.savedAt]).toEqual([5, true, before!.savedAt]);
+      expect(view.notice).toContain('今回は一部の試合を取得できなかった');
+      render(<><MoneyballStats view={view} /><MoneyballSection view={view} oid="a1" /></>);
+      expect(screen.getByTestId('moneyball-stats').textContent).toContain('5試合を集計');
+      expect(screen.getByTestId('moneyball-card').textContent).toContain(before!.result.players.find((p) => p.playerId === 'a1')!.elo.toFixed(0));
+    } finally {
+      IDBDatabase.prototype.transaction = transaction;
+    }
+  });
+
   it('完全な新しい結果を取得できれば、画面も保存も新しくなる', async () => {
     await show(others());
     const view = await show(c001Rows());

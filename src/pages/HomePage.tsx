@@ -78,7 +78,7 @@ export function HomePage({
 }): React.JSX.Element {
   const store = useAppStore();
   const [confirmLeaveDemo, setConfirmLeaveDemo] = useState(false);
-  const [wizard, setWizard] = useState<N01WizardMode | null>(null);
+  const [wizard, setWizard] = useState<Extract<N01WizardMode, { kind: 'link' }> | null>(null);
   const [syncing, setSyncing] = useState<Team | null>(null);
   const [showChangelog, setShowChangelog] = useState(false);
   const [showStrength, setShowStrength] = useState(false);
