@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { describeN01Error } from '../../../integrations/n01/client';
+import { describeMatchError } from '../api';
 import type { MatchesApi } from '../api';
 import type { MatchesApiFactory } from '../environment';
 import type { GameRow, LiveState } from '../parse';
@@ -87,7 +87,7 @@ function useFollowedMatch(mid: string, factory: MatchesApiFactory): Followed {
         if (found) setRow(found);
         else setRowError('この試合は見つかりませんでした (非公開・削除済みの可能性があります)。');
       })
-      .catch((reason) => alive && setRowError(describeN01Error(reason)));
+      .catch((reason) => alive && setRowError(describeMatchError(reason)));
     return () => {
       alive = false;
     };
@@ -141,7 +141,7 @@ function useFollowedMatch(mid: string, factory: MatchesApiFactory): Followed {
         })
         .catch((reason) => {
           // A failed read keeps the rows of the last one that worked.
-          if (!controller.signal.aborted) set((held) => ({ rows: held.rows, error: describeN01Error(reason), loading: false }));
+          if (!controller.signal.aborted) set((held) => ({ rows: held.rows, error: describeMatchError(reason), loading: false }));
         })
         .finally(() => {
           if (reads.current[source] === controller) reads.current[source] = null;

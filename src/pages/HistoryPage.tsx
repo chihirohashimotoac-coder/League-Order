@@ -238,8 +238,8 @@ export function HistoryPage({
             confirmLabel="削除する"
             destructive
             onCancel={() => setConfirmDelete(null)}
-            onConfirm={() => {
-              const result = store.deleteOrder(confirmDelete.id);
+            onConfirm={async () => {
+              const result = await store.deleteOrder(confirmDelete.id);
               toast.show(result.message, result.ok ? 'ok' : 'error');
               setConfirmDelete(null);
               if (result.ok) setPreview(null);

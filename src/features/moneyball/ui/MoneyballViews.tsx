@@ -73,7 +73,7 @@ function Status({ view }: { view: MoneyballView }): React.JSX.Element {
       ) : null}
       {view.isStale ? (
         <p className="small-text notice info" role="status" data-testid="moneyball-stale">
-          {view.title ? `「${view.title}」の` : ''}{formatClock(view.savedAt)} に保存した結果を表示しています{view.loading ? ` (${view.progress ?? '最新を取得中…'})` : ' (最新とは限りません)'}。
+          {view.title ? `「${view.title}」の` : ''}{view.savedAt ? `${formatClock(view.savedAt)} に取得した` : '取得時刻の分からない'}結果を表示しています{view.loading ? ` (${view.progress ?? '最新を取得中…'})` : ' (最新とは限りません)'}。
         </p>
       ) : null}
     </>

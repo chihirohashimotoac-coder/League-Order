@@ -2,9 +2,9 @@ import { useEffect, useMemo, useState } from 'react';
 import { Card } from '../../../components/ui';
 import { Icon } from '../../../components/icons';
 import { useAppStore } from '../../../state/appStore';
-import { describeN01Error } from '../../../integrations/n01/client';
 import { normalizeName } from '../../../domain/n01/names';
 import type { PlayerRef } from '../../../domain/types';
+import { describeMatchError } from '../api';
 import type { GameList, MatchesApi } from '../api';
 import { pooledRate } from '../insights';
 import { playerGames } from '../playerCard';
@@ -164,7 +164,7 @@ export function PlayerPage({
     api
       .teamGamesNewest(tdid, team)
       .then((list) => alive && setNewestRead({ tdid, team, result: list, error: null }))
-      .catch((error) => alive && setNewestRead({ tdid, team, result: 'failed', error: describeN01Error(error) }));
+      .catch((error) => alive && setNewestRead({ tdid, team, result: 'failed', error: describeMatchError(error) }));
     return () => {
       alive = false;
     };
@@ -446,7 +446,7 @@ function PlayerActions({ name, teamName, ref_, leagueTitle, seasonTitle, shareUr
   const me = store.settings.me;
   const isMe = !!me && me.season === ref_.season && me.oid === ref_.oid;
   const follow = followStateOf(followed.list, name, ref_, teamName);
-  const saveMe = (): void => store.updateSettings({ me: { ...ref_, name, teamName, leagueTitle, seasonTitle } });
+  const saveMe = (): void => void store.updateSettings({ me: { ...ref_, name, teamName, leagueTitle, seasonTitle } });
   return (
     <div className="player-actions" data-testid="player-actions">
       <div className="row wrap" style={{ gap: 8 }}>

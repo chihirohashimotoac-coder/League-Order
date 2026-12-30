@@ -56,6 +56,12 @@ export function validateHardConstraints(
   const configById = new Map(input.participants.map((config) => [config.playerId, config]));
   const pairs = buildPairLookup(input.pairs);
 
+  // 取り込んだ下書きは、生成の事前検査 (`precheck`) を通っていない: ゲームのない版を確定すると、反映済みの累計を消してしまう。
+  if (games.length === 0) violations.push({ code: 'MISSING_GAME', message: 'ゲームが登録されていません。' });
+  for (const game of games) {
+    if (!Number.isInteger(game.playerCount) || game.playerCount < 1) violations.push({ code: 'PLAYER_COUNT_MISMATCH', gameId: game.id, message: `${game.name}: 必要人数が正しくありません。` });
+  }
+
   const seenGames = new Set<GameId>();
   const counts = new Map<PlayerId, number>();
 

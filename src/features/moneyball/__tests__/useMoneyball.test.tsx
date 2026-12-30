@@ -4,7 +4,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { cleanup, fireEvent, render, renderHook, screen, waitFor } from '@testing-library/react';
 import { MatchesApi } from '../../matches/api';
 import type { SeasonData } from '../../matches/ui/useMatchContext';
-import { useSeasonData } from '../../matches/ui/useMatchContext';
+import { formatClock, useSeasonData } from '../../matches/ui/useMatchContext';
 import { c001Rows, fixtures, gameRow, list, side, tournamentDoc, TDID } from '../../matches/testFixtures';
 import { toMatchInputs } from '../adapter';
 import { loadSnapshot, saveSnapshot } from '../cache';
@@ -140,7 +140,7 @@ describe('保存の時刻は試合一覧を取得した時刻', () => {
 
   it('a season that could not be read shows the saved result without repeating the error the screen already shows', async () => {
     const games = [play(['a'], ['b'], 2, 0)];
-    await saveSnapshot({ leagueId: 'lg', tournamentId: TDID, savedAt: 1, teams: [], players: [], result: computeMoneyball(games, []) }, games);
+    await saveSnapshot({ leagueId: 'lg', tournamentId: TDID, savedAt: 1, teams: [], players: [], result: computeMoneyball(games, []), replaysDropped: true }, games);
     const hook = renderHook((p: Props) => useMoneyball(p), { initialProps: { enabled: true, leagueId: 'lg', tournamentId: TDID, data: null, failure: '接続できません', api: new MatchesApi() } });
     await waitFor(() => expect(hook.result.current.isStale).toBe(true));
     // 一覧は上の再試行欄があるので省き、選手カード (その欄が隠れる) には残す。
@@ -276,5 +276,199 @@ describe('MoneyballStats のディビジョン', () => {
     show(['A']);
     expect(screen.queryByRole('combobox', { name: 'ディビジョン' })).toBeNull();
     expect(screen.getByTestId('moneyball-stats').textContent).not.toContain('A Division');
+  });
+});
+
+describe('集計できない新しい再試合の行', () => {
+  type Row = Record<string, unknown> & { schid: string; startTime: number; statsData: Record<string, unknown>[] };
+  const slot = (id: string): Row => (c001Rows() as Row[]).find((row) => row.schid === id)!;
+  /** sg01 の、開始時刻が新しく、片側の出場順がない終了行。 */
+  const broken = (): Row => ({ ...slot('sg01'), mid: 'm_broken', startTime: slot('sg01').startTime + 9999, statsData: slot('sg01').statsData.map((entry, index) => (index ? entry : { ...entry, order: [] })) });
+  const show = async (rows: unknown[], results: Parameters<typeof tournamentDoc>[0] = {}, unreadableGames = 0, onView: (view: ReturnType<typeof useMoneyball>) => void = () => undefined) => {
+    const base = globalThis.fetch;
+    vi.stubGlobal('fetch', async (input: string) => (input.includes('match/list') ? new Response(JSON.stringify(list(rows))) : input.includes('tournament/get') ? new Response(JSON.stringify(tournamentDoc(results))) : base(input)));
+    const api = new MatchesApi();
+    const at = Date.now();
+    const hook = renderHook((p: Props) => {
+      const view = useMoneyball(p);
+      onView(view);
+      return view;
+    }, { initialProps: { enabled: true, leagueId: 'lg', tournamentId: TDID, data: { ...(await seasonData(api)), gamesReadAt: at, unreadableGames }, failure: null, api } });
+    await waitFor(() => expect(hook.result.current.result).not.toBeNull());
+    await settle();
+    return hook.result.current;
+  };
+  const games = async () => (await loadSnapshot('lg', TDID))!.result;
+
+  it('有効な古い行を置き換えず、完全な保存結果も減らさない', async () => {
+    await show(c001Rows());
+    const before = await games();
+    expect(before.matchCount).toBe(5);
+    const view = await show([...c001Rows(), broken()]);
+    expect(view.result!.matchCount).toBe(5);
+    expect(await games()).toEqual(before);
+    expect(view.notice).toContain('取得できなかった');
+  });
+
+  it('有効な行が一覧になければ、公式結果と数が合っていても、完全な保存結果を残す', async () => {
+    // c001 は AAAA が 3-2 で勝った: 行の数は公式結果と合う。
+    const official = { '0_c001': { AAAA: { BBBB: { r: 3 } }, BBBB: { AAAA: { r: 2 } } } };
+    await show(c001Rows(), official);
+    const before = await games();
+    await show([...c001Rows().filter((row) => (row as Row).schid !== 'sg01'), broken()], official);
+    expect(await games()).toEqual(before);
+  });
+
+  /** sg01 の、旧行より新しく broken より古い、未終了の行。 */
+  const unfinished = (): Row => ({ ...slot('sg01'), mid: 'm_live', startTime: slot('sg01').startTime + 5000, endMatch: 0 });
+  const emptied = (row: Row): Row => ({ ...row, statsData: row.statsData.map((entry, index) => (index ? entry : { ...entry, order: [] })) });
+  const others = () => c001Rows().filter((row) => (row as Row).schid !== 'sg01');
+  const saved = () => loadSnapshot('lg', TDID);
+
+  it.each([
+    ['有効な旧行・新しい未終了行・最も新しい片側空の終了行', () => [...c001Rows(), unfinished(), broken()]],
+    ['旧行・新行とも片側空の終了行', () => [...others(), emptied(slot('sg01')), broken()]],
+    ['旧行・新行とも未終了行', () => [...others(), { ...slot('sg01'), endMatch: 0 }, unfinished()]],
+    ['有効な旧行と、より新しい片側空の終了行', () => [...c001Rows(), broken()]],
+  ])('%s: 完全な保存結果は、内容・欠けフラグ・保存時刻とも変えない', async (_name, rows) => {
+    await show(c001Rows());
+    const before = await saved();
+    expect([before!.result.matchCount, before!.partial]).toEqual([5, false]);
+    const view = await show(rows());
+    expect(await saved()).toEqual(before);
+    // 画面 (ランキングと選手カードは同じ `view`) は、保存先に実際に残っているものを、その取得時刻とともに出す。
+    expect([view.result, view.isStale, view.savedAt]).toEqual([before!.result, true, before!.savedAt]);
+    expect(view.notice).toContain('今回は一部の試合を取得できなかった可能性があるため、保存済みの結果を表示しています');
+    render(<><MoneyballStats view={view} /><MoneyballSection view={view} oid="a1" /></>);
+    const a1 = before!.result.players.find((p) => p.playerId === 'a1')!;
+    expect(screen.getByTestId('moneyball-card').textContent).toContain(a1.elo.toFixed(0));
+    expect(screen.getAllByTestId('moneyball-stale')[0].textContent).toContain(`${formatClock(before!.savedAt)} に取得した結果`);
+  });
+
+  it.each([
+    ['旧行・新行とも未終了行', () => [...others(), { ...slot('sg01'), endMatch: 0 }, unfinished()]],
+    ['旧行・新行とも片側空の終了行', () => [...others(), emptied(slot('sg01')), broken()]],
+    ['旧行だけが未終了に戻った行', () => [...others(), { ...slot('sg01'), endMatch: 0 }]],
+  ])('公式結果の件数が減っても、旧行が一覧に残っていれば削除とみなさない (%s)', async (_name, rows) => {
+    const official = (r: number) => ({ '0_c001': { AAAA: { BBBB: { r } }, BBBB: { AAAA: { r: 2 } } } });
+    await show(c001Rows(), official(3));
+    const before = await saved();
+    expect([before!.result.matchCount, before!.partial]).toEqual([5, false]);
+    const view = await show(rows(), official(2));
+    expect(await saved()).toEqual(before);
+    expect(view.result).toEqual(before!.result);
+  });
+
+  it('公式結果の件数が減り、旧行が一覧から消えていれば、正式な削除として保存も画面も更新する', async () => {
+    const official = (r: number) => ({ '0_c001': { AAAA: { BBBB: { r } }, BBBB: { AAAA: { r: 2 } } } });
+    await show(c001Rows(), official(3));
+    // sg01 は AAAA が取った枠 (3-2 → 2-2)。
+    const view = await show(others(), official(2));
+    expect([view.result!.matchCount, view.isStale, view.notice]).toEqual([4, false, null]);
+    expect(await saved()).toMatchObject({ partial: false, result: { matchCount: 4 } });
+  });
+
+  it('旧行が読めない形で残っているかもしれない間は、公式結果の件数だけで削除とみなさない', async () => {
+    const official = (r: number) => ({ '0_c001': { AAAA: { BBBB: { r } }, BBBB: { AAAA: { r: 2 } } } });
+    await show(c001Rows(), official(3));
+    const before = await saved();
+    await show(others(), official(2), 1);
+    expect(await saved()).toEqual(before);
+  });
+
+  it('保存先に書けないときは、完全な新しい結果を画面に出す (古い保存に戻さない)', async () => {
+    await show(others());
+    expect((await saved())!.result.matchCount).toBe(4);
+    const put = IDBObjectStore.prototype.put;
+    IDBObjectStore.prototype.put = () => {
+      throw new DOMException('quota', 'QuotaExceededError');
+    };
+    try {
+      const view = await show(c001Rows());
+      expect([view.result!.matchCount, view.isStale]).toEqual([5, false]);
+    } finally {
+      IDBObjectStore.prototype.put = put;
+    }
+  });
+
+  it('保存先に書けず、欠けと判定できないまま試合が減ったときは、保存済みの結果と案内を出す', async () => {
+    await show(c001Rows());
+    const before = await saved();
+    const transaction = IDBDatabase.prototype.transaction;
+    IDBDatabase.prototype.transaction = function (this: IDBDatabase, ...args: Parameters<IDBDatabase['transaction']>) {
+      if (args[1] === 'readwrite') throw new DOMException('quota', 'QuotaExceededError');
+      return transaction.apply(this, args);
+    };
+    try {
+      const view = await show(others());
+      expect(await saved()).toEqual(before);
+      expect([view.result!.matchCount, view.isStale, view.savedAt]).toEqual([5, true, before!.savedAt]);
+      expect(view.notice).toContain('今回は一部の試合を取得できなかった');
+      render(<><MoneyballStats view={view} /><MoneyballSection view={view} oid="a1" /></>);
+      expect(screen.getByTestId('moneyball-stats').textContent).toContain('5試合を集計');
+      expect(screen.getByTestId('moneyball-card').textContent).toContain(before!.result.players.find((p) => p.playerId === 'a1')!.elo.toFixed(0));
+    } finally {
+      IDBDatabase.prototype.transaction = transaction;
+    }
+  });
+
+  it('完全な新しい結果を取得できれば、画面も保存も新しくなる', async () => {
+    await show(others());
+    const view = await show(c001Rows());
+    expect([view.result!.matchCount, view.isStale, view.notice, (await saved())!.result.matchCount]).toEqual([5, false, null, 5]);
+  });
+
+  it.each([
+    ['欠けのある応答', () => [...others(), emptied(slot('sg01')), broken()]],
+    ['行が消えただけの応答', () => others()],
+  ])('保存を見送るまでの間も、減った集計を一瞬も見せない (%s)', async (_name, rows) => {
+    await show(c001Rows());
+    const seen: number[] = [];
+    await show(rows(), {}, 0, (view) => view.result && seen.push(view.result.matchCount));
+    expect(new Set(seen)).toEqual(new Set([5]));
+  });
+
+  it('欠けのある一覧でも、新しいゲームが増えていれば保存する。そのときは「上書きしていない」と表示しない', async () => {
+    await show(others());
+    expect((await saved())!.result.matchCount).toBe(4);
+    const extra = { ...slot('sg01'), mid: 'm_sg02_broken', schid: 'sg02', startTime: slot('sg02').startTime + 9999, statsData: broken().statsData };
+    const view = await show([...c001Rows(), extra]);
+    expect(await saved()).toMatchObject({ partial: true, result: { matchCount: 5 } });
+    expect(view.notice).toContain('欠け');
+    expect(view.notice).not.toContain('上書きして');
+  });
+
+  it('保存がまだないときも、欠けのある結果だけを保存したことと食い違う案内を出さない', async () => {
+    const view = await show([...c001Rows(), broken()]);
+    expect((await saved())!.partial).toBe(true);
+    expect(view.notice).not.toContain('上書きし');
+  });
+
+  it('有効な新しい終了行があれば、間に使えない行があっても 1 件として置き換える', async () => {
+    await show(c001Rows());
+    const again = { ...slot('sg01'), mid: 'm_again', startTime: slot('sg01').startTime + 8000, statsData: [...slot('sg01').statsData].map((entry, index) => ({ ...entry, winLegs: index ? 2 : 0 })) };
+    const view = await show([...c001Rows(), unfinished(), again]);
+    expect([view.result!.matchCount, view.notice]).toEqual([5, null]);
+    expect(await saved()).toMatchObject({ partial: false, result: { matchCount: 5 } });
+    expect((await saved())!.result.players.find((p) => p.playerId === 'b1')!.wins).toBe(1);
+  });
+});
+
+describe('保存した結果の時刻の表示', () => {
+  const view = (savedAt: number | null): Parameters<typeof MoneyballStats>[0]['view'] => ({ result: computeMoneyball([play(['a'], ['b'], 2, 0)], []), teams: new Map(), divisions: [], isStale: true, savedAt, title: null, loading: false, notice: null });
+
+  it('取得から時間がたって保存しても、取得した時刻を、取得した時刻として示す', async () => {
+    const fetchedAt = new Date(2026, 0, 2, 3, 4).getTime();
+    vi.spyOn(Date, 'now').mockReturnValue(new Date(2026, 0, 2, 9, 30).getTime());
+    await otherTab(fetchedAt);
+    vi.restoreAllMocks();
+    render(<MoneyballStats view={view((await loadSnapshot('lg', TDID))!.savedAt)} />);
+    expect(screen.getByTestId('moneyball-stale').textContent).toContain('1/2 03:04 に取得した結果');
+    expect(screen.getByTestId('moneyball-stale').textContent).not.toMatch(/に保存した|09:30/);
+  });
+
+  it('取得時刻が分からない結果は、1970 年の時刻を出さずに、分からないと示す', () => {
+    render(<MoneyballStats view={view(0)} />);
+    expect(screen.getByTestId('moneyball-stale').textContent).toContain('取得時刻の分からない結果');
   });
 });

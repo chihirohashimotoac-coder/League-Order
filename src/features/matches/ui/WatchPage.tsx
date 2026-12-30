@@ -4,7 +4,6 @@ import { Icon } from '../../../components/icons';
 import { SPLIT_QUERY, useMediaQuery } from '../../../components/useMediaQuery';
 import { useAppStore } from '../../../state/appStore';
 import type { WatchSettings } from '../../../domain/types';
-import type { Page } from '../../../navigation';
 import { KNOWN_LEAGUES } from '../../../integrations/n01/leagueRegistry';
 import { defaultSeasonId, isBeforeStart, previousSeasons, seasonNote, seasonStatusLabel } from '../../../integrations/n01/seasonResolver';
 import type { N01TournamentSummary } from '../../../integrations/n01/types';
@@ -89,7 +88,8 @@ export interface StatsView {
 // Every player n01 lists is shown by default; the minimum legs is a filter the viewer turns on.
 const STATS_VIEW: StatsView = { query: '', sort: 'avg', reverse: false, division: 'all', qualified: false, allColumns: false };
 
-export default function WatchPage({ initialTab, onNavigate }: { initialTab: WatchTab; onNavigate?: (page: Page) => void }): React.JSX.Element {
+/** `onOrder`: そのチームの次戦オーダーの設定へ (使用中のチームでなければ、切り替えてから)。 */
+export default function WatchPage({ initialTab, onOrder }: { initialTab: WatchTab; onOrder?: (teamId: string) => void }): React.JSX.Element {
   const store = useAppStore();
   const factory = useMatchesApiFactory();
   const link = useWatchLink();
@@ -112,6 +112,8 @@ export default function WatchPage({ initialTab, onNavigate }: { initialTab: Watc
   const shownText = shownName ? watchNameText(shownName) : '';
   const [refresh, setRefresh] = useState(0);
   const api = useMemo(() => factory(), [factory, refresh]);
+  // 別の対象に移ったら、前の対象で使った通信回数を引き継がない (読み取りの effect より先に数え直す)。
+  useEffect(() => api.renewBudget(), [api, target?.id]);
   const seasons = useSeasons(league ? api : null, league?.id ?? null);
   const [tournamentId, setTournamentId] = useState<string | null>(link?.season ?? null);
   // Another league: its own current season — unless a link names the season.
@@ -135,6 +137,7 @@ export default function WatchPage({ initialTab, onNavigate }: { initialTab: Watc
   // 開催中、なければ最新の終了 (準備中・受付中・作成中は開催中と扱わない)。選んだ・リンクで指定したシーズンはそのまま。
   const current = seasons.kind === 'ready' ? defaultSeasonId(seasons.value) : null;
   const tdid = league ? (tournamentId ?? current) : null;
+  useEffect(() => api.renewBudget(), [api, tdid]);
   const listed = seasons.kind === 'ready' ? seasons.value.find((entry) => entry.tournamentId === tdid) : undefined;
   // 開催前 (準備中・受付中・リーグ表作成中) は、日程・試合・順位を読まない (確定していないものを出さない)。
   const data = useSeasonData(tdid ? api : null, tdid, listed ? isBeforeStart(listed.status) : false);
@@ -258,7 +261,7 @@ export default function WatchPage({ initialTab, onNavigate }: { initialTab: Watc
     failure,
     api,
   });
-  // Elo+ で保存した結果を出せている間は、取得エラー (赤) を重ねない: 保存日時の案内 1 本にする (再取得は上の更新ボタン)。
+  // Elo+ で保存した結果を出せている間は、取得エラー (赤) を重ねない: 取得時刻の案内 1 本にする (再取得は上の更新ボタン)。
   const restored = tab === 'stats' && elo && (cumulative ? cumulativeView : moneyballView).isStale;
   // アドレスのチーム (`e`、選手ページでないとき): 次戦の相手などをリンクで開いたチーム。
   const linkedTeam = league && link?.team && !link.player && !link.mid ? link.team : null;
@@ -715,7 +718,7 @@ export default function WatchPage({ initialTab, onNavigate }: { initialTab: Watc
               </p>
             ) : null}
             {/* 途中のページで止まった一覧は上限の案内ではなく、取得エラー (再試行) として出す。 */}
-            <ListCoverage state={{ truncated: data.value.truncated && !data.value.gamesError, unreadable: data.value.unreadableGames, unsure: data.value.unsureGames }} kind="season" />
+            <ListCoverage state={{ truncated: data.value.truncated && !data.value.gamesError, unreadable: data.value.unreadableGames, unsure: data.value.unsureGames, unsureReason: data.value.unsureReason }} kind="season" />
             {/* 日程・試合一覧はスタッツ以外のタブが使う: 読み込み中・取得エラーはそこにだけ出す (スタッツ・選手検索は止めない)。 */}
             {tab !== 'stats' && data.value.pending ? (
               <p className="muted small-text" role="status">
@@ -753,12 +756,10 @@ export default function WatchPage({ initialTab, onNavigate }: { initialTab: Watc
                 teamId={player.teamId}
                 data={data.value}
                 api={api}
-                orderTeamName={player.teamId && teamMap.has(player.teamId) && onNavigate ? (data.value.season.teams.get(player.teamId) ?? null) : null}
+                orderTeamName={player.teamId && teamMap.has(player.teamId) && onOrder ? (data.value.season.teams.get(player.teamId) ?? null) : null}
                 onOrder={() => {
                   const own = player.teamId ? teamMap.get(player.teamId) : undefined;
-                  if (!own || !onNavigate) return;
-                  if (store.activeTeamId !== own) store.setActiveTeam(own);
-                  onNavigate('setup');
+                  if (own) onOrder?.(own);
                 }}
                 onTeam={(id) => {
                   setPlayer(null);

@@ -1,9 +1,9 @@
 import { afterEach, describe, expect, it } from 'vitest';
-import { HARIMARU_STORAGE_KEY, readHarimaruEnabled, resetHarimaruPreferenceForTests, saveHarimaruEnabled } from './preference';
+import { HARIMARU_STORAGE_KEY, readHarimaruEnabled, resetHarimaruPreference, saveHarimaruEnabled } from './preference';
 
 afterEach(() => {
   window.localStorage.clear();
-  resetHarimaruPreferenceForTests();
+  resetHarimaruPreference();
 });
 
 describe('ハリマルの表示設定', () => {

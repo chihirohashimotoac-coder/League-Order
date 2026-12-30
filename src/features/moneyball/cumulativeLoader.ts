@@ -1,14 +1,15 @@
 import { rosterCoverage } from '../../domain/n01/identity';
 import type { N01RosterPlayer } from '../../integrations/n01/types';
 import type { PlayerStatsRow } from '../analytics/types';
+import { MatchBudgetError } from '../matches/api';
 import type { MatchesApi } from '../matches/api';
 import { N01_STATUS } from '../../integrations/n01/types';
 import type { N01TournamentSummary } from '../../integrations/n01/types';
-import { cardKey, toBaseStats, toMatchInputs } from './adapter';
+import { cardKey, countableRows, toBaseStats, toMatchInputs } from './adapter';
 import { badLegs, validateMatch } from './normalize';
 import { SEASON_RECORD_VERSION, seasonKey } from './cache';
 import type { SeasonRecord } from './cache';
-import { checkCards, hasTeamGame, latestRows } from './completeness';
+import { checkCards, hasTeamGame } from './completeness';
 import { isIdentified } from './cumulative';
 import type { SeasonMember } from './cumulative';
 import type { SeasonGames } from './completeness';
@@ -17,6 +18,12 @@ import type { SeasonGames } from './completeness';
 export const PAST_SEASON_WAIT_MS = 300;
 /** 通算に入れるシーズンを探すときに調べる、過去シーズンの最大数 (年間王者決定戦など、通算に入れないものがあるため)。 */
 export const PAST_SEASON_SCAN = 12;
+
+/** 読めなければ `null`。通信回数の上限は欠けとして進めず、そこで止める (再試行で続きから読める)。 */
+export const orNull = (error: unknown): null => {
+  if (error instanceof MatchBudgetError) throw error;
+  return null;
+};
 
 export type LoaderApi = Pick<MatchesApi, 'season' | 'seasonGames' | 'playerStats' | 'roster'>;
 export interface LoaderStore {
@@ -44,7 +51,8 @@ export interface LoadedSeason {
  */
 export function buildRecord(leagueId: string, input: SeasonGames & { listComplete: boolean }, rows: readonly PlayerStatsRow[] | null, roster: readonly N01RosterPlayer[] | null, savedAt: number): LoadedSeason {
   const { season } = input;
-  const matches = toMatchInputs(season, latestRows(season, input.games));
+  const { rows: counted, passed } = countableRows(season, input.games, isIdentified);
+  const matches = toMatchInputs(season, counted);
   const finished = season.status === N01_STATUS.FINISHED;
   const cards = checkCards(input);
   const listed = input.listComplete && !input.unsureGames && input.unreadableGames === 0;
@@ -59,7 +67,8 @@ export function buildRecord(leagueId: string, input: SeasonGames & { listComplet
   // 終了したゲームに欠け (開始時刻・参加者・勝敗、部門表にない部門) があれば、応答の欠けとして扱う。
   const broken = finished ? ['invalid_time', 'unidentified_player'] : ['invalid_time', 'unidentified_player', 'empty_team', 'no_result'];
   // どのカードか分からない終了ゲームも同じ (部門が決まらず、再試合の行とも区別できない)。
-  const damaged = unknownCards.length > 0 || matches.some(
+  // 有効な古い行があるので飛ばした行 (`passed`) も、欠けは欠けとして調べる。
+  const damaged = unknownCards.length > 0 || [...matches, ...toMatchInputs(season, passed)].some(
     (match) =>
       (match.division !== null && match.division >= season.divisions.length) ||
       // 勝ちレッグ数の欠けや不正は別に調べる: 人数の不一致もあると、`validateMatch` はそちらを先に返す。
@@ -96,7 +105,8 @@ export function buildRecord(leagueId: string, input: SeasonGames & { listComplet
       matches,
       players: rows ? toBaseStats(rows) : [],
       members,
-      cardGaps: cards.missing,
+      // 実際に数えた行で調べる (飛ばした未終了の行を、行の不足と数えない)。
+      cardGaps: checkCards({ ...input, games: counted }).missing,
     },
   };
 }
@@ -138,10 +148,11 @@ export async function loadPastSeasons(o: {
     // リーグ戦でないと確かめるため、ディビジョンがなくてもゲームの有無を読む (確かめたら二度と読まない)。
     const list = await o.api.seasonGames(candidate.tournamentId, { signal: o.signal });
     if (o.signal.aborted) return null;
+    if (list.budget) throw list.budget;
     if (season.divisions.length > 0) {
-      rows = await o.api.playerStats(candidate.tournamentId).catch(() => null);
+      rows = await o.api.playerStats(candidate.tournamentId).catch(orNull);
       if (o.signal.aborted) return null;
-      roster = await o.api.roster(candidate.tournamentId).catch(() => null);
+      roster = await o.api.roster(candidate.tournamentId).catch(orNull);
     }
     if (o.signal.aborted) return null;
     const loaded = buildRecord(o.leagueId, { season, games: list.games, unreadableGames: list.unreadable, unsureGames: list.unsure, listComplete: !list.truncated }, rows, roster, o.now());

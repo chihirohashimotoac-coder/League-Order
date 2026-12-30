@@ -44,6 +44,11 @@ export function saveArrangeReviewEnabled(enabled: boolean): boolean {
   return saved;
 }
 
+/** タブ内だけの選択を消す。 */
+export function resetArrangeReviewPreference(): void {
+  override = null;
+}
+
 function subscribe(listener: () => void): () => void {
   listeners.add(listener);
   const onStorage = (event: StorageEvent): void => {

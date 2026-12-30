@@ -11,6 +11,8 @@
  *    {@link AnalyticsCache.mode}, but analytics and order generation keep working.
  */
 
+import { deviceTicket, ticketValid } from '../../../storage/deviceTicket';
+
 export const ANALYTICS_DB_NAME = 'league-order-analytics';
 export const ANALYTICS_DB_VERSION = 1;
 const STORE = 'entries';
@@ -77,6 +79,9 @@ function request<T>(req: IDBRequest<T>): Promise<T> {
   });
 }
 
+/** 別のタブの要求の後ろに並ぶと `onblocked` は来ない: 答えがなければ、待たされているとみなす。 */
+const OPEN_WAIT_MS = 5000;
+
 class IdbStore implements RawStore {
   private constructor(private readonly db: IDBDatabase) {}
 
@@ -86,10 +91,26 @@ class IdbStore implements RawStore {
       open.onupgradeneeded = () => {
         if (!open.result.objectStoreNames.contains(STORE)) open.result.createObjectStore(STORE, { keyPath: 'key' });
       };
-      open.onsuccess = () => resolve(open.result);
-      open.onerror = () => reject(open.error ?? new Error('IndexedDB open failed'));
-      open.onblocked = () => reject(new Error('IndexedDB open blocked'));
+      let refused = false;
+      const refuse = (): void => {
+        refused = true;
+        reject(new Error('IndexedDB open blocked'));
+      };
+      const timer = setTimeout(refuse, OPEN_WAIT_MS);
+      open.onsuccess = () => {
+        clearTimeout(timer);
+        // 待つのをやめた後に開けた接続は、残さず閉じる。
+        if (refused) open.result.close();
+        else resolve(open.result);
+      };
+      open.onerror = () => {
+        clearTimeout(timer);
+        reject(open.error ?? new Error('IndexedDB open failed'));
+      };
+      open.onblocked = refuse;
     });
+    // 別のタブの版の更新や削除を待たせない。閉じた後の読み書きは失敗し、キャッシュなしで続く。
+    db.onversionchange = () => db.close();
     return new IdbStore(db);
   }
 
@@ -121,7 +142,25 @@ class IdbStore implements RawStore {
     });
   }
   async clear() {
-    await request(this.store('readwrite').clear());
+    await new Promise<void>((resolve, reject) => {
+      const tx = this.db.transaction(STORE, 'readwrite');
+      tx.objectStore(STORE).clear();
+      tx.oncomplete = () => resolve();
+      tx.onabort = () => reject(tx.error ?? new Error('IndexedDB clear failed'));
+    });
+  }
+  close() {
+    this.db.close();
+  }
+}
+
+/** 全データ削除: 保存した応答をすべて消す。キャッシュの通常の操作と違い、消せなければ例外を投げる。 */
+export async function clearAnalyticsDatabase(): Promise<void> {
+  const store = await IdbStore.open();
+  try {
+    if ((await store.all()).length > 0) await store.clear();
+  } finally {
+    store.close();
   }
 }
 
@@ -141,6 +180,8 @@ export class AnalyticsCache {
   private currentMode: CacheMode = 'memory';
   private readonly limits: CacheLimits;
   private readonly now: () => number;
+  /** 作ったときの端末の印。全データ削除の後は、このキャッシュを使い続けている処理から書き込まない。 */
+  readonly ticket = deviceTicket();
 
   constructor(private readonly options: AnalyticsCacheOptions = {}) {
     this.limits = options.limits ?? DEFAULT_CACHE_LIMITS;
@@ -154,14 +195,14 @@ export class AnalyticsCache {
   private async backend(): Promise<RawStore> {
     if (this.store) return this.store;
     this.opening ??= (async () => {
-      if (!this.options.memoryOnly && typeof indexedDB !== 'undefined') {
-        try {
+      try {
+        if (!this.options.memoryOnly && typeof indexedDB !== 'undefined') {
           const store = await IdbStore.open();
           this.currentMode = 'indexeddb';
           return store;
-        } catch {
-          // fall through to memory: analytics must work without durable storage
         }
+      } catch {
+        // fall through to memory: analytics must work without durable storage
       }
       this.currentMode = 'memory';
       return new MemoryStore();
@@ -177,7 +218,7 @@ export class AnalyticsCache {
       const entry = await store.get(key);
       if (!entry || entry.schema !== ANALYTICS_CACHE_SCHEMA) return null;
       // Touching the entry is best effort; a failed touch must not turn a hit into a miss.
-      store.put({ ...entry, lastAccess: this.now() }).catch(() => undefined);
+      if (ticketValid(this.ticket)) store.put({ ...entry, lastAccess: this.now() }).catch(() => undefined);
       return entry as CacheEntry<T>;
     } catch {
       return null;
@@ -202,6 +243,7 @@ export class AnalyticsCache {
     try {
       const store = await this.backend();
       await this.makeRoom(store, key, bytes);
+      if (!ticketValid(this.ticket)) return false;
       await store.put(entry);
       return true;
     } catch {
@@ -209,6 +251,7 @@ export class AnalyticsCache {
       try {
         const store = await this.backend();
         await this.evictOldest(store, 0.5);
+        if (!ticketValid(this.ticket)) return false;
         await store.put(entry);
         return true;
       } catch {

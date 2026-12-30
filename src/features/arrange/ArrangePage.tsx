@@ -8,6 +8,26 @@ export const SLOW_LOAD_MS = 12_000;
 /** 01 Arrangement Support's dark background, until its own page is read (or when it cannot be). */
 const DEFAULT_COLORS = { background: '#15181b', color: '#e7e9ec' };
 
+/** 同じオリジンでは中の DOM を読める。独立オリジンでは読めないので、01AS からの通知だけで判断する。 */
+const SAME_ORIGIN = ARRANGE_ORIGIN === window.location.origin;
+
+/** 独立オリジンの 01AS 本体との取り決め (docs/ARRANGE_ISOLATION.md §3)。評価エンジンのものとは別。 */
+const APP_PROTOCOL = 'oas-app';
+const APP_PROTOCOL_VERSION = 1;
+const HEX_COLOR = /^#[0-9a-f]{6}$/iu;
+
+/** 起動・テーマの通知の色。形式が合わなければ `null` (何も変えない)。 */
+function readNotice(data: unknown): { started: boolean; theme: { background: string; color: string } } | null {
+  if (typeof data !== 'object' || data === null) return null;
+  const { protocol, version, type, theme } = data as Record<string, unknown>;
+  if (protocol !== APP_PROTOCOL || version !== APP_PROTOCOL_VERSION || (type !== 'ready' && type !== 'theme')) return null;
+  if (typeof theme !== 'object' || theme === null) return null;
+  const { background, color } = theme as Record<string, unknown>;
+  return typeof background === 'string' && HEX_COLOR.test(background) && typeof color === 'string' && HEX_COLOR.test(color)
+    ? { started: type === 'ready', theme: { background, color } }
+    : null;
+}
+
 /**
  * アレンジ練習: 01 Arrangement Support's published app, over the whole screen as it is when used
  * on its own (CHECKOUT / SETUP / TRAINING / SIMULATION, its settings, menu and history). League
@@ -29,6 +49,7 @@ export default function ArrangePage({ hidden = false, onLeave }: { hidden?: bool
   const [offline, setOffline] = useState(() => typeof navigator !== 'undefined' && navigator.onLine === false);
   const [colors, setColors] = useState(DEFAULT_COLORS);
   const themeWatch = useRef<MutationObserver | null>(null);
+  const frameRef = useRef<HTMLIFrameElement>(null);
 
   useEffect(() => {
     setLoaded(false);
@@ -53,14 +74,43 @@ export default function ArrangePage({ hidden = false, onLeave }: { hidden?: bool
     };
   }, [hidden, colors.background]);
 
+  // 独立オリジン: 自分が作った iframe から、そのオリジンのまま届いた通知だけを読む。
+  useEffect(() => {
+    if (SAME_ORIGIN) return;
+    const onMessage = (event: MessageEvent): void => {
+      if (event.origin !== ARRANGE_ORIGIN || !event.source || event.source !== frameRef.current?.contentWindow) return;
+      const notice = readNotice(event.data);
+      if (!notice) return;
+      setColors(notice.theme);
+      // 配色の通知だけでは、起動したことにしない。
+      if (!notice.started) return;
+      window.clearTimeout(startWatch.current);
+      setLoaded(true);
+      setBroken(false);
+    };
+    window.addEventListener('message', onMessage);
+    return () => window.removeEventListener('message', onMessage);
+  }, []);
+
   /**
    * The frame loaded: in production both apps are on the same origin, so League Order waits for
    * 01 Arrangement Support's root to fill (the app started). No root, an unreadable page (the
    * browser's own error page) or a root still empty after `SLOW_LOAD_MS` is a failure. Another
-   * origin (a custom build setting) cannot be looked into and is taken as loaded.
+   * origin cannot be looked into: it is asked, and counts as started only when it says so.
    */
   const onFrameLoad = (frame: HTMLIFrameElement): void => {
     window.clearInterval(startWatch.current);
+    if (!SAME_ORIGIN) {
+      // 起動の通知を先に出し終えていたら、もう一度出してもらう。
+      frame.contentWindow?.postMessage({ protocol: APP_PROTOCOL, version: APP_PROTOCOL_VERSION, type: 'ping' }, ARRANGE_ORIGIN);
+      if (!loaded) {
+        startWatch.current = window.setTimeout(() => {
+          setLoaded(true);
+          setBroken(true);
+        }, SLOW_LOAD_MS);
+      }
+      return;
+    }
     let doc: Document | null = null;
     try {
       doc = frame.contentDocument;
@@ -71,11 +121,7 @@ export default function ArrangePage({ hidden = false, onLeave }: { hidden?: bool
       setLoaded(true);
       setBroken(true);
     };
-    if (doc === null) {
-      if (ARRANGE_ORIGIN === window.location.origin) fail();
-      else setLoaded(true);
-      return;
-    }
+    if (doc === null) return fail();
     const root = doc.getElementById('root');
     if (root === null) return fail();
     // The back button's strip follows the app's theme (dark / light), switched inside it too.
@@ -158,6 +204,7 @@ export default function ArrangePage({ hidden = false, onLeave }: { hidden?: bool
         ) : null}
         <iframe
           key={attempt}
+          ref={frameRef}
           className="arrange-frame"
           title="01 Arrangement Support"
           src={ARRANGE_APP_URL}

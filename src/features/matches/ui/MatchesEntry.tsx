@@ -1,7 +1,6 @@
 import { Component } from 'react';
 import type { ReactNode } from 'react';
 import { EmptyState } from '../../../components/ui';
-import type { Page } from '../../../navigation';
 import WatchPage, { lastWatchTab } from './WatchPage';
 
 /**
@@ -29,11 +28,11 @@ class Boundary extends Component<{ children: ReactNode }, { failed: boolean }> {
  * `live` and `matches` open their own tab (links from HOME and the menu); the 観戦 tab of the
  * bottom bar (`watch`) returns to the tab last used in this session.
  */
-export default function MatchesEntry({ page, onNavigate }: { page: 'matches' | 'live' | 'watch'; onNavigate?: (page: Page) => void }): React.JSX.Element {
+export default function MatchesEntry({ page, onOrder }: { page: 'matches' | 'live' | 'watch'; onOrder?: (teamId: string) => void }): React.JSX.Element {
   const initialTab = page === 'live' ? 'live' : page === 'matches' ? 'results' : lastWatchTab();
   return (
     <Boundary>
-      <WatchPage initialTab={initialTab} onNavigate={onNavigate} />
+      <WatchPage initialTab={initialTab} onOrder={onOrder} />
     </Boundary>
   );
 }

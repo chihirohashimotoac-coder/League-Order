@@ -1,7 +1,7 @@
 import 'fake-indexeddb/auto';
 import { IDBFactory } from 'fake-indexeddb';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { SEASON_RECORD_VERSION, loadCumulative, loadSeasonRecord, loadSnapshot, pruneLeagues, saveCumulative, saveSeasonRecord, saveSnapshot, savedScopes, seasonKey } from '../cache';
+import { MONEYBALL_DB_NAME, SEASON_RECORD_VERSION, clearMoneyballDatabase, loadCumulative, loadSeasonRecord, loadSnapshot, pruneLeagues, saveCumulative, saveSeasonRecord, saveSnapshot, savedScopes, seasonKey } from '../cache';
 import { ALGO_VERSION, CACHED_LEAGUES } from '../config';
 import { CUMULATIVE_RESULT_VERSION, computeCumulative } from '../cumulative';
 import { computeMoneyball } from '../eloEngine';
@@ -76,8 +76,8 @@ describe('保存するリーグの上限', () => {
 describe('moneyball cache', () => {
   it('gives back what was saved, and the latest of the league when the season is unknown', async () => {
     expect(await loadSnapshot('lg', 't1')).toBeNull();
-    expect(await saveSnapshot(snapshot('t1', 1), matches)).toBe(true);
-    expect(await saveSnapshot(snapshot('t2', 2), matches)).toBe(true);
+    expect(await saveSnapshot(snapshot('t1', 1), matches)).toBe('stored');
+    expect(await saveSnapshot(snapshot('t2', 2), matches)).toBe('stored');
     expect((await loadSnapshot('lg', 't1'))?.result).toEqual(computeMoneyball(matches, []));
     expect((await loadSnapshot('lg', null))?.tournamentId).toBe('t2');
     expect(await loadSnapshot('other', null)).toBeNull();
@@ -120,7 +120,7 @@ describe('moneyball cache', () => {
   });
 
   it('旧版の通算は、保存したシーズンの入力 (同じ版のまま) から作り直す。入力が欠ければ返さない', async () => {
-    const record = (tournamentId: string, division: number) => ({ key: seasonKey('lg_l3hI_3397', tournamentId), leagueId: 'lg_l3hI_3397', tournamentId, title: tournamentId, league: true, complete: true, final: true, savedAt: 1, version: 3, teams: [], divisions: ['Aディビジョン', 'Bディビジョン', 'Cディビジョン'], matches: [play(['a'], ['b'], 2, 0, { division })], players: [], members: [] });
+    const record = (tournamentId: string, division: number) => ({ key: seasonKey('lg_l3hI_3397', tournamentId), leagueId: 'lg_l3hI_3397', tournamentId, title: tournamentId, league: true, complete: true, final: true, savedAt: 1, version: SEASON_RECORD_VERSION, teams: [], divisions: ['Aディビジョン', 'Bディビジョン', 'Cディビジョン'], matches: [play(['a'], ['b'], 2, 0, { division })], players: [], members: [] });
     const records = [record('s1', 1), record('s2', 0)];
     for (const r of records) await saveSeasonRecord(r);
     const old = { leagueId: 'lg_l3hI_3397', tournamentId: 's2', seasonIds: ['s1', 's2'], savedAt: 1, result: { ...computeCumulative(records), players: [], algoVersion: '1.1.0/1.0.1' } };
@@ -237,9 +237,71 @@ describe('moneyball cache', () => {
 
   it('never throws without IndexedDB', async () => {
     vi.stubGlobal('indexedDB', undefined);
-    expect(await saveSnapshot(snapshot('t1', 1), matches)).toBe(false);
+    expect(await saveSnapshot(snapshot('t1', 1), matches)).toBe('failed');
     expect(await loadSnapshot('lg', 't1')).toBeNull();
     expect(await savedScopes('lg', 't1')).toEqual({ season: false, cumulative: false });
     await expect(pruneLeagues('lg')).resolves.toBeUndefined();
+  });
+
+  it('別のタブの古い接続で版を上げられないとき、全データ削除は待ち続けずに失敗を返し、閉じた後は消せる', async () => {
+    globalThis.indexedDB = new IDBFactory();
+    const old = await new Promise<IDBDatabase>((resolve) => {
+      const request = indexedDB.open(MONEYBALL_DB_NAME, 1);
+      request.onsuccess = () => resolve(request.result);
+    });
+    await expect(clearMoneyballDatabase()).rejects.toThrow();
+    old.close();
+    // 待たされていた要求が片付くまでは断られる。
+    await vi.waitFor(() => clearMoneyballDatabase());
+    // 遅れて開いた接続が残って、次の更新や削除を待たせない。
+    await new Promise<void>((resolve, reject) => {
+      const request = indexedDB.deleteDatabase(MONEYBALL_DB_NAME);
+      request.onsuccess = () => resolve();
+      request.onblocked = () => reject(new Error('blocked'));
+    });
+  });
+
+  it('待たされている間の 2 回目以降の読み書きも、待ち続けずに「なし」を返す', async () => {
+    globalThis.indexedDB = new IDBFactory();
+    const old = await new Promise<IDBDatabase>((resolve) => {
+      const request = indexedDB.open(MONEYBALL_DB_NAME, 1);
+      request.onsuccess = () => resolve(request.result);
+    });
+    expect(await Promise.all([savedScopes('lg', 't1'), savedScopes('lg', 't1')])).toHaveLength(2);
+    await expect(clearMoneyballDatabase()).rejects.toThrow();
+    old.close();
+    await vi.waitFor(() => clearMoneyballDatabase());
+  });
+
+  it('別のタブの更新が待たされていて知らせが来ないときも、待ち続けずに「なし」を返し、解けた後は使える', async () => {
+    globalThis.indexedDB = new IDBFactory();
+    const old = await new Promise<IDBDatabase>((resolve) => {
+      const request = indexedDB.open(MONEYBALL_DB_NAME, 1);
+      request.onsuccess = () => resolve(request.result);
+    });
+    // 別のタブの、版を上げる要求。この後に並ぶ要求には onblocked が来ない。
+    const other = new Promise<void>((resolve) => {
+      const request = indexedDB.open(MONEYBALL_DB_NAME, 2);
+      request.onupgradeneeded = () => {
+        const { result } = request;
+        result.createObjectStore('match_cache');
+        for (const name of ['snapshot_cache', 'season_cache', 'cumulative_cache']) result.createObjectStore(name, { keyPath: 'key' });
+      };
+      request.onsuccess = () => {
+        request.result.close();
+        resolve();
+      };
+    });
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+    try {
+      const answers = Promise.allSettled([savedScopes('lg', 't1'), clearMoneyballDatabase()]);
+      await vi.advanceTimersByTimeAsync(10_000);
+      expect((await answers).map((answer) => answer.status)).toEqual(['fulfilled', 'rejected']);
+    } finally {
+      vi.useRealTimers();
+    }
+    old.close();
+    await other;
+    await vi.waitFor(() => clearMoneyballDatabase());
   });
 });

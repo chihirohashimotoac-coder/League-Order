@@ -2,7 +2,8 @@ import { useEffect, useMemo, useState } from 'react';
 import { MAX_FOLLOWED } from '../watchSettings';
 import type { FollowedPlayer, PlayerRef } from '../../../domain/types';
 import { useAppStore } from '../../../state/appStore';
-import { MatchBudgetError } from '../api';
+import { useToast } from '../../../components/ui';
+import { describeMatchError } from '../api';
 import type { MatchesApi } from '../api';
 import type { Fixture, GameRow, SeasonDocument } from '../parse';
 import type { PlayerStatsRow } from '../../analytics/types';
@@ -10,7 +11,6 @@ import type { MatchCard } from '../cards';
 import { buildCards } from '../cards';
 import type { N01TournamentSummary } from '../../../integrations/n01/types';
 import { isBeforeStart, newestFirst } from '../../../integrations/n01/seasonResolver';
-import { describeN01Error } from '../../../integrations/n01/client';
 import type { OfficialStandingGroup } from '../../analytics/types';
 
 /**
@@ -53,7 +53,7 @@ export function useSeasons(api: MatchesApi | null, leagueId: string | null): Loa
         const sorted = newestFirst(result.tournaments);
         setState({ leagueId, load: { kind: 'ready', value: sorted, fetchedAt: Date.now() } });
       })
-      .catch((error) => live && setState({ leagueId, load: { kind: 'error', message: describeN01Error(error) } }));
+      .catch((error) => live && setState({ leagueId, load: { kind: 'error', message: describeMatchError(error) } }));
     return () => {
       live = false;
     };
@@ -72,6 +72,7 @@ export interface SeasonData {
   truncated: boolean;
   /** A page boundary of the game list fell on equal start times (`GameList.unsure`). */
   unsureGames?: boolean;
+  unsureReason?: string;
   /** `games` を n01 へ取りに行った時刻 (`GameList.readAt`)。 */
   gamesReadAt?: number;
   /** 日程・試合一覧・順位をまだ読んでいる (シーズン本体だけ読めた)。 */
@@ -113,7 +114,7 @@ export function useSeasonData(api: MatchesApi | null, tournamentId: string | nul
     // 日程・試合一覧 (古い順)・順位は、遅れても失敗しても本体の表示を止めず、使う箇所でその状態を出す。
     const fetchedAt = Date.now();
     // 通信回数の上限は接続エラーと言わない (再試行・更新で取り直せる)。
-    const caught = <T,>(promise: Promise<T>): Promise<{ ok: T } | { error: string }> => promise.then((ok) => ({ ok }), (error: unknown) => ({ error: error instanceof MatchBudgetError ? error.message : describeN01Error(error) }));
+    const caught = <T,>(promise: Promise<T>): Promise<{ ok: T } | { error: string }> => promise.then((ok) => ({ ok }), (error: unknown) => ({ error: describeMatchError(error) }));
     const details = beforeStart ? null : ([caught(api.fixtures(tournamentId)), caught(api.seasonGames(tournamentId, { signal: controller.signal })), caught(api.standings(tournamentId))] as const);
     api
       .season(tournamentId)
@@ -140,6 +141,7 @@ export function useSeasonData(api: MatchesApi | null, tournamentId: string | nul
             unreadableGames: 'ok' in games ? games.ok.unreadable : 0,
             truncated: 'ok' in games ? games.ok.truncated : false,
             unsureGames: 'ok' in games ? games.ok.unsure : false,
+            unsureReason: 'ok' in games ? games.ok.unsureReason : undefined,
             gamesReadAt: 'ok' in games ? games.ok.readAt : undefined,
             pending: false,
             // 途中のページで止まった一覧: 読めた試合は個々に見せ、理由は取得失敗として出す (集計・予測はしない)。
@@ -148,7 +150,7 @@ export function useSeasonData(api: MatchesApi | null, tournamentId: string | nul
           },
         } });
       })
-      .catch((error) => live && setState({ id: tournamentId, load: { kind: 'error', message: describeN01Error(error) } }));
+      .catch((error) => live && setState({ id: tournamentId, load: { kind: 'error', message: describeMatchError(error) } }));
     return () => {
       live = false;
       controller.abort();
@@ -246,7 +248,7 @@ export function useTodayBoard(api: MatchesApi | null, tournamentId: string | nul
       } catch (error) {
         if (!alive) return;
         delay = 20_000;
-        setState((current) => ({ ...current, error: describeN01Error(error) }));
+        setState((current) => ({ ...current, error: describeMatchError(error) }));
       }
       // ±20 % so phones on one Wi-Fi do not poll in step.
       if (alive) timer = setTimeout(() => {
@@ -338,7 +340,7 @@ export function usePlayerStats(api: MatchesApi | null, tournamentId: string | nu
         }));
     load
       .then((result) => alive && setState({ kind: 'ready', fetchedAt: Date.now(), value: result.rows, unit: result.unit }))
-      .catch((error) => alive && setState({ kind: 'error', message: describeN01Error(error) }));
+      .catch((error) => alive && setState({ kind: 'error', message: describeMatchError(error) }));
     return () => {
       alive = false;
     };
@@ -362,6 +364,7 @@ export interface Followed {
 
 export function useFollowed(): Followed {
   const store = useAppStore();
+  const toast = useToast();
   const stored = store.settings.followed;
   const list = useMemo(() => stored ?? [], [stored]);
   const names = useMemo(() => new Set(list.map((entry) => entry.name)), [list]);
@@ -375,8 +378,21 @@ export function useFollowed(): Followed {
     toggle: (name, team, ref) => {
       const key = name.trim();
       if (!key) return;
-      const next = names.has(key) ? list.filter((entry) => entry.name !== key) : list.length >= MAX_FOLLOWED ? list : [...list, { name: key, team, ...(ref ? { ref } : {}) }];
-      store.updateSettings({ followed: next });
+      // 画面に出ている状態の反対にする (同じ操作の中のほかの変更や、別のタブの登録は残す)。
+      const remove = names.has(key);
+      let full = false;
+      void store
+        .updateSettings(({ followed = [] }) => {
+          const others = followed.filter((entry) => entry.name !== key);
+          if (remove) return { followed: others };
+          const known = others.length < followed.length;
+          // 画面に先に見せるときにも呼ばれる: 保存先で埋まっていたことは消さない。
+          const none = !known && others.length >= MAX_FOLLOWED;
+          full ||= none;
+          return known || none ? {} : { followed: [...others, { name: key, team, ...(ref ? { ref } : {}) }] };
+        })
+        // 画面では空きがあっても、別のタブの登録で埋まっていることがある。
+        .then(() => full && toast.show(`注目選手は ${MAX_FOLLOWED} 人までです。${key} は登録していません。`, 'error'));
     },
   };
 }

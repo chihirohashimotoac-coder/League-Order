@@ -1,4 +1,4 @@
-import { N01Error, N01_ERROR_MESSAGES, teamMatchFilter } from '../../integrations/n01/client';
+import { N01Error, N01_ERROR_MESSAGES, describeN01Error, teamMatchFilter } from '../../integrations/n01/client';
 import { N01_API_BASE_URL, isAllowedN01Url } from '../../integrations/n01/endpoints';
 import { parseLeagueTournaments } from '../../integrations/n01/validation';
 import type { N01LeagueTournaments } from '../../integrations/n01/types';
@@ -29,7 +29,8 @@ import { LEAGUE_LIST_PARAMS, LIGHT_LEAGUE_LIST_PARAMS, ONLINE_LIST_PARAMS, TOURN
  *
  * Two different limits, never mixed up:
  * - **budget** (`maxRequests`): a cumulative cap on the one-off reads of a visit (season
- *   documents, finished games' throws …). It stops a runaway loop and does not recover.
+ *   documents, finished games' throws …). It stops a runaway loop; only the viewer's own action
+ *   (another target, a retry) starts a new count (`renewBudget`).
  * - **polling rate** (`pollPerMinute`): the reads a screen repeats while it stays open (today's
  *   board, the live list, `since` reads, orders). They are not counted in the budget — a
  *   spectator may keep the screen open all evening — but each instance may send at most
@@ -76,6 +77,11 @@ export class MatchBudgetError extends Error {
   }
 }
 
+/** 読めなかった理由。通信回数の上限は接続エラーと言わない (再試行・更新で取り直せる)。 */
+export function describeMatchError(error: unknown): string {
+  return error instanceof MatchBudgetError ? error.message : describeN01Error(error);
+}
+
 export interface MatchesApiOptions {
   transport?: AnalyticsTransport;
   baseUrl?: string;
@@ -110,6 +116,8 @@ export interface GameList {
    * the list is not known to be whole. A later read usually settles it.
    */
   unsure: boolean;
+  /** 境目の時刻を読み直せなかったときの理由 (通信回数の上限・オフラインなど)。 */
+  unsureReason?: string;
   /** 使い回す一覧を n01 へ取りに行った時刻 (最初のページ)。`live` の読み取りにはない。 */
   readAt?: number;
 }
@@ -166,6 +174,14 @@ export class MatchesApi {
     this.governor = options.governor ?? sharedGovernor;
     this.now = options.now ?? (() => Date.now());
     this.pollGovernor = options.pollGovernor ?? new RequestGovernor(options.pollPerMinute ?? MATCHES_POLL_PER_MINUTE, this.now);
+  }
+
+  /**
+   * 通信回数を数え直す: 利用者が対象を替えた・再試行を押したとき。読めた応答は使い回し、1 分あたりの制限と
+   * HTTP 429 の停止 (`RequestGovernor`) はそのまま。
+   */
+  renewBudget(): void {
+    this.requestCount = 0;
   }
 
   private key(operation: AnalyticsOperation, params: Record<string, string>): string {
@@ -279,7 +295,7 @@ export class MatchesApi {
    * 1 回で読み直してそろえる。確かめられなければ `unsure`。`signal` は次のページから先を止める
    * (送信済みの 1 件は、使い回す応答なので中断しない)。
    */
-  async seasonGames(tournamentId: string, options: { live?: boolean; signal?: AbortSignal } = {}): Promise<GameList & { failedAfter?: string }> {
+  async seasonGames(tournamentId: string, options: { live?: boolean; signal?: AbortSignal } = {}): Promise<GameList & { failedAfter?: string; budget?: MatchBudgetError }> {
     const params = (skip: number, count: number, at?: number): Record<string, string> => {
       const out: Record<string, string> = { tdid: tournamentId, tmid__regex: '_lg_', sort: 'startTime', order: 'asc', count: String(count), fields: GAME_FIELDS };
       if (options.live) out.live = '1';
@@ -292,12 +308,19 @@ export class MatchesApi {
       const query = params(skip, count, at);
       return this.read('match/list', options.live ? this.fresh('match/list', query) : this.memoised('match/list', query), parseGameRows);
     };
+    /** 読み直しの途中で通信回数の上限に達したときの理由。 */
+    let overBudget: unknown;
+    let unsureReason: string | undefined;
     /**
      * 開始時刻が `at` の試合すべて。`known`: 境目の前後のページにあった、その時刻の行 (重複を含む)。
      * 並びの入れ替わりなら、行の数は読み直した試合の数と同じ。違えば (一覧に試合が増えてずれたなど) `null`。
      */
     const sameStart = async (at: number, known: readonly GameRow[]): Promise<GameRow[] | null> => {
-      const tie = await readPage(0, MATCH_ROWS_PAGE, at).catch(() => null);
+      const tie = await readPage(0, MATCH_ROWS_PAGE, at).catch((error: unknown) => {
+        if (error instanceof MatchBudgetError) overBudget = error;
+        else unsureReason = error instanceof Error ? error.message : String(error);
+        return null;
+      });
       if (!tie) return null;
       const mids = new Set(tie.games.map((game) => game.mid));
       if (tie.rows < MATCH_ROWS_PAGE && mids.size === tie.rows && tie.rows === known.length && tie.games.every((game) => game.startTime === at) && known.every((game) => mids.has(game.mid))) return tie.games;
@@ -311,7 +334,7 @@ export class MatchesApi {
     let previous: GameRow[] = [];
     const seen = new Set<string>();
     let readAt: number | undefined;
-    const stopped = (error: unknown): GameList & { failedAfter: string } => ({ games, unreadable, truncated: true, unsure, readAt, failedAfter: error instanceof Error ? error.message : String(error) });
+    const stopped = (error: unknown): GameList & { failedAfter: string; budget?: MatchBudgetError } => ({ games, unreadable, truncated: true, unsure, unsureReason, readAt, failedAfter: error instanceof Error ? error.message : String(error), ...(error instanceof MatchBudgetError ? { budget: error } : {}) });
     for (let page = 0; page < SEASON_ROWS_MAX_PAGES; page += 1) {
       let result: RowsPage;
       try {
@@ -339,7 +362,8 @@ export class MatchesApi {
         seen.add(game.mid);
       }
       unreadable += result.unreadable;
-      if (result.rows < MATCH_ROWS_PAGE) return { games, unreadable, truncated: false, unsure, readAt };
+      if (overBudget) return stopped(overBudget);
+      if (result.rows < MATCH_ROWS_PAGE) return { games, unreadable, truncated: false, unsure, unsureReason, readAt };
     }
     // すべてのページが満杯: 上限の先に 1 件もなければ全試合。
     let after: RowsPage;
@@ -348,7 +372,7 @@ export class MatchesApi {
     } catch (error) {
       return stopped(error);
     }
-    return { games, unreadable, truncated: after.rows > 0, unsure, readAt };
+    return { games, unreadable, truncated: after.rows > 0, unsure, unsureReason, readAt };
   }
 
   /**

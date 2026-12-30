@@ -4,8 +4,7 @@ import { openBackend, resetBackendCache } from './db';
 import { Repository, type Snapshot } from './repository';
 import { parseBackup, serialiseBackup } from './backup';
 import { buildSeed } from './seed';
-import { planSeasonCommit, planSeasonWithdrawal } from '../domain/orders/seasonLedger';
-import type { OrderVersion, Player, SavedOrder, SeasonCommit } from '../domain/types';
+import type { OrderVersion, Player, SavedOrder } from '../domain/types';
 
 /**
  * Delete safety for season-committed orders (追加要件 §9–§12).
@@ -40,8 +39,9 @@ function versionOf(order: SavedOrder, playerIds: readonly string[]): OrderVersio
     version: 1,
     finalizedAt: 1_000,
     fingerprint: 'fp-v1',
-    assignments: order.solution.assignments,
-    games: order.input.games,
+    // 出場記録と合う割り当て: 全員が Singles と 501 に 1 回ずつ出る。
+    assignments: ['g1', 'g2'].map((gameId) => ({ gameId, playerIds: [...playerIds] })),
+    games: (['SINGLES', 'G501'] as const).map((kind, i) => ({ id: `g${i + 1}`, order: i + 1, name: kind, kinds: [kind], playerCount: playerIds.length })),
     players: order.input.players,
     participants: order.input.participants,
     match: { leagueName: '', teamName: '', opponentName: '', matchDate: '' },
@@ -134,17 +134,10 @@ async function seededWithOrder(): Promise<{
   };
 }
 
-/** Commits a version through the real planner and persists the result. */
-async function commit(
-  repository: Repository,
-  order: SavedOrder,
-  version: OrderVersion,
-  players: readonly Player[],
-): Promise<{ players: Player[]; commit: SeasonCommit }> {
-  const existing = (await repository.loadAll()).seasonCommits.find((entry) => entry.id === order.id) ?? null;
-  const plan = planSeasonCommit(order.id, order.teamId, version, existing, players, 2_000);
-  await repository.applySeasonCommit({ players: plan.updatedPlayers, order: { ...order, seasonApplied: true }, commit: plan.commit! });
-  return { players: plan.updatedPlayers, commit: plan.commit! };
+/** 確定版のあるオーダーを保存してから、その版を反映する。 */
+async function commit(repository: Repository, order: SavedOrder, version: OrderVersion): Promise<void> {
+  await repository.saveOrder({ ...order, versions: [version] });
+  await repository.commitSeason(order.id, version, 2_000);
 }
 
 function totalsOf(players: readonly Player[]): Record<string, number> {
@@ -169,7 +162,7 @@ describe('deleting a season-committed order (追加要件 §9–§12)', () => {
 
   // Case B
   it('refuses to delete an order whose season contribution is still counted', async () => {
-    await commit(fixture.repository, fixture.order, fixture.version, fixture.snapshot.players);
+    await commit(fixture.repository, fixture.order, fixture.version);
 
     const outcome = await fixture.repository.deleteOrder(fixture.order.id);
     expect(outcome).toBe('blocked');
@@ -180,17 +173,10 @@ describe('deleting a season-committed order (追加要件 §9–§12)', () => {
 
   // Case C
   it('allows the delete once the season reflection has been withdrawn', async () => {
-    const { players } = await commit(
-      fixture.repository,
-      fixture.order,
-      fixture.version,
-      fixture.snapshot.players,
-    );
+    await commit(fixture.repository, fixture.order, fixture.version);
     expect(await fixture.repository.deleteOrder(fixture.order.id)).toBe('blocked');
 
-    const ledger = (await fixture.repository.loadAll()).seasonCommits[0];
-    const withdrawal = planSeasonWithdrawal(ledger, players);
-    await fixture.repository.applySeasonWithdrawal({ players: withdrawal.updatedPlayers, order: null, orderId: fixture.order.id });
+    await fixture.repository.withdrawSeason(fixture.order.id);
 
     expect(await fixture.repository.deleteOrder(fixture.order.id)).toBe('deleted');
     const loaded = await fixture.repository.loadAll();
@@ -202,7 +188,7 @@ describe('deleting a season-committed order (追加要件 §9–§12)', () => {
 
   // Case D
   it('leaves the season totals untouched when the delete is refused', async () => {
-    await commit(fixture.repository, fixture.order, fixture.version, fixture.snapshot.players);
+    await commit(fixture.repository, fixture.order, fixture.version);
     const before = totalsOf((await fixture.repository.loadAll()).players);
     expect(Object.values(before).every((value) => value === 2)).toBe(true);
 
@@ -213,7 +199,7 @@ describe('deleting a season-committed order (追加要件 §9–§12)', () => {
 
   // Case E
   it('leaves the commit ledger untouched when the delete is refused', async () => {
-    await commit(fixture.repository, fixture.order, fixture.version, fixture.snapshot.players);
+    await commit(fixture.repository, fixture.order, fixture.version);
     const before = (await fixture.repository.loadAll()).seasonCommits;
 
     await fixture.repository.deleteOrder(fixture.order.id);
@@ -223,7 +209,7 @@ describe('deleting a season-committed order (追加要件 §9–§12)', () => {
 
   // Case F
   it('applies the same refusal after a reload', async () => {
-    await commit(fixture.repository, fixture.order, fixture.version, fixture.snapshot.players);
+    await commit(fixture.repository, fixture.order, fixture.version);
 
     // A reload is a fresh Repository over the same stored data.
     resetBackendCache();
@@ -235,7 +221,7 @@ describe('deleting a season-committed order (追加要件 §9–§12)', () => {
 
   // Case G
   it('applies the same refusal to data restored from a JSON backup', async () => {
-    await commit(fixture.repository, fixture.order, fixture.version, fixture.snapshot.players);
+    await commit(fixture.repository, fixture.order, fixture.version);
     const exported = serialiseBackup(await fixture.repository.loadAll());
 
     const parsed = parseBackup(exported);
@@ -258,7 +244,7 @@ describe('deleting a season-committed order (追加要件 §9–§12)', () => {
   it('does not strand a contribution even if the order record is gone', async () => {
     // The guard's whole purpose: there is no reachable sequence that leaves a ledger
     // entry without its order, or a season total without a ledger entry explaining it.
-    await commit(fixture.repository, fixture.order, fixture.version, fixture.snapshot.players);
+    await commit(fixture.repository, fixture.order, fixture.version);
     await fixture.repository.deleteOrder(fixture.order.id);
 
     const loaded = await fixture.repository.loadAll();
@@ -281,9 +267,7 @@ describe('a season commit is stored as one unit (追加要件 §21)', () => {
   });
 
   it('stores the raised totals, the reflected order and the ledger entry together', async () => {
-    const plan = planSeasonCommit(fixture.order.id, fixture.order.teamId, fixture.version, null, fixture.snapshot.players, 2_000);
-    const order = { ...fixture.order, seasonApplied: true };
-    await fixture.repository.applySeasonCommit({ players: plan.updatedPlayers, order, commit: plan.commit! });
+    await commit(fixture.repository, fixture.order, fixture.version);
 
     const loaded = await fixture.repository.loadAll();
     expect(loaded.orders[0].seasonApplied).toBe(true);
@@ -292,12 +276,18 @@ describe('a season commit is stored as one unit (追加要件 §21)', () => {
   });
 
   it('a commit that cannot be stored leaves nothing behind: no totals raised without their ledger entry', async () => {
-    const plan = planSeasonCommit(fixture.order.id, fixture.order.teamId, fixture.version, null, fixture.snapshot.players, 2_000);
-    // A ledger entry without a key makes IndexedDB abort the transaction.
-    const broken = { ...plan.commit!, id: undefined } as unknown as SeasonCommit;
-    await expect(
-      fixture.repository.applySeasonCommit({ players: plan.updatedPlayers, order: { ...fixture.order, seasonApplied: true }, commit: broken }),
-    ).rejects.toBeTruthy();
+    await fixture.repository.saveOrder({ ...fixture.order, versions: [fixture.version] });
+    // 台帳の書き込みだけを失敗させる (容量不足など): 先に書いた累計も確定しない。
+    const put = IDBObjectStore.prototype.put;
+    IDBObjectStore.prototype.put = function (this: IDBObjectStore, ...args: Parameters<IDBObjectStore['put']>) {
+      if (this.name === 'seasonCommits') throw new DOMException('quota', 'QuotaExceededError');
+      return put.apply(this, args);
+    };
+    try {
+      await expect(fixture.repository.commitSeason(fixture.order.id, fixture.version, 2_000)).rejects.toThrow('quota');
+    } finally {
+      IDBObjectStore.prototype.put = put;
+    }
 
     const loaded = await fixture.repository.loadAll();
     expect(loaded.seasonCommits).toHaveLength(0);
@@ -306,17 +296,14 @@ describe('a season commit is stored as one unit (追加要件 §21)', () => {
   });
 
   it('a withdrawal rolls back the totals, clears the flag and removes the ledger entry together', async () => {
-    const plan = planSeasonCommit(fixture.order.id, fixture.order.teamId, fixture.version, null, fixture.snapshot.players, 2_000);
-    const order = { ...fixture.order, seasonApplied: true };
-    await fixture.repository.applySeasonCommit({ players: plan.updatedPlayers, order, commit: plan.commit! });
+    await commit(fixture.repository, fixture.order, fixture.version);
 
-    const withdrawal = planSeasonWithdrawal(plan.commit!, plan.updatedPlayers);
-    await fixture.repository.applySeasonWithdrawal({ players: withdrawal.updatedPlayers, order: { ...order, seasonApplied: false }, orderId: order.id });
+    await fixture.repository.withdrawSeason(fixture.order.id);
 
     const loaded = await fixture.repository.loadAll();
     expect(loaded.seasonCommits).toHaveLength(0);
     expect(loaded.orders[0].seasonApplied).toBe(false);
     expect(totalsOf(loaded.players)).toEqual(totalsOf(fixture.snapshot.players));
-    expect(await fixture.repository.deleteOrder(order.id)).toBe('deleted');
+    expect(await fixture.repository.deleteOrder(fixture.order.id)).toBe('deleted');
   });
 });

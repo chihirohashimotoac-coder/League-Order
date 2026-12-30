@@ -13,6 +13,8 @@ export interface ListCoverageState {
   unreadable: number;
   /** Two pages met on equal start times: a game may have fallen between them (`GameList.unsure`). */
   unsure?: boolean;
+  /** 境目を読み直せなかった理由 (`GameList.unsureReason`)。 */
+  unsureReason?: string;
 }
 
 export const listIncomplete = (state: ListCoverageState): boolean => state.truncated || state.unreadable > 0 || state.unsure === true;
@@ -23,7 +25,7 @@ export function coverageText(state: ListCoverageState, kind: ListKind): string |
   const parts: string[] = [];
   if (state.truncated) parts.push(`${limit.order === 'newest' ? '新しい順' : '古い順'}に ${limit.games.toLocaleString('ja-JP')} 件まで取得 (${limit.order === 'newest' ? 'それより前' : 'それより新しい試合'}は未取得)`);
   if (state.unreadable > 0) parts.push(`読めなかった試合 ${state.unreadable} 件 (表示・集計に含めていません)`);
-  if (state.unsure) parts.push('同じ開始時刻の試合がページの境目をまたぎ、欠けている可能性があります');
+  if (state.unsure) parts.push(`同じ開始時刻の試合がページの境目をまたぎ、欠けている可能性があります${state.unsureReason ? ` (確認のための読み直しに失敗: ${state.unsureReason})` : ''}`);
   return `一覧の一部を取得できていません: ${parts.join('、')}。`;
 }
 

@@ -53,3 +53,9 @@ export function orderOwnershipIssue(args: {
   }
   return null;
 }
+
+/** 使用中のチームを `from` から `to` に変えると、作業中のオーダーを失うか (チームに属するため)。名前ではなく ID で決める。 */
+export const switchDiscardsWork = (from: TeamId | null, to: TeamId | null, hasWork: boolean): boolean => hasWork && from !== to;
+
+/** 画面に出すチーム名。旧バックアップには、空や空白だけの名前がありうる。 */
+export const teamLabel = (name: string): string => (name.trim() ? name : '(名称未設定)');

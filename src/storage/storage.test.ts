@@ -121,7 +121,7 @@ describe('Repository', () => {
   it('deletes a team together with everything scoped to it', async () => {
     const seed = buildSeed();
     await repository.replaceAll(seed);
-    await repository.deleteTeam(seed.teams[0].id, DEFAULT_SETTINGS);
+    await repository.deleteTeam(seed.teams[0].id);
     const loaded = await repository.loadAll();
     expect(loaded.teams).toHaveLength(0);
     expect(loaded.players).toHaveLength(0);
@@ -133,7 +133,7 @@ describe('Repository', () => {
     await repository.replaceAll(seed);
     const [a, b] = seed.players;
     await repository.savePair({ id: 'pair_ab', teamId: a.teamId, a: a.id, b: b.id, affinity: 'GOOD', pastTogetherCount: 0 });
-    await repository.deletePlayer(a.id, ['pair_ab']);
+    await repository.deletePlayer(a.id);
     const loaded = await repository.loadAll();
     expect(loaded.players.map((player) => player.id)).not.toContain(a.id);
     expect(loaded.pairs).toEqual([]);
@@ -143,10 +143,10 @@ describe('Repository', () => {
     const seed = buildSeed();
     await repository.replaceAll(seed);
     // Simulate settings written by an older build that had no `beamWidth`.
-    await repository.saveSettings({
-      ...seed.settings,
-      optimizer: { ...seed.settings.optimizer, beamWidth: undefined as unknown as number },
-    });
+    await repository.updateSettings((latest) => ({
+      ...latest,
+      optimizer: { ...latest.optimizer, beamWidth: undefined as unknown as number },
+    }));
     const loaded = await repository.loadAll();
     expect(loaded.settings.optimizer.beamWidth).toBe(DEFAULT_SETTINGS.optimizer.beamWidth);
   });
@@ -350,9 +350,9 @@ describe('failed writes never lose stored data', () => {
 
 describe('JSON export / import', () => {
   it('reads an unknown preset as BALANCED', () => {
-    const result = parseBackup(
-      JSON.stringify({ schemaVersion: 1, app: 'darts-league-order', data: { teams: [{ id: 't1' }], settings: { lastPreset: 'SPEED' } } }),
-    );
+    const backup = JSON.parse(serialiseBackup(buildSeed()));
+    backup.data.settings.lastPreset = 'SPEED';
+    const result = parseBackup(JSON.stringify(backup));
     expect(result.ok && result.snapshot.settings.lastPreset).toBe('BALANCED');
   });
 

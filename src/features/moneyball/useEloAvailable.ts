@@ -40,6 +40,8 @@ export function useEloAvailable(leagueId: string | null, tournamentId: string | 
       alive = false;
     };
   }, [leagueId, tournamentId, key, verdict]);
-  const saved = held.key === key ? held.saved : NONE;
+  // シーズンが決まった直後 (一覧が届いた) は、そのシーズンの保存を調べ終えるまで、リーグ全体で調べた答えを使う:
+  // 一度「なし」にすると Elo+ の画面が消えて、開いていた状態 (絞り込みなど) を失う。
+  const saved = held.key === key || held.key === `${leagueId}|null` ? held.saved : NONE;
   return { available: leagueId !== null && (verdict ?? ((last.ok && (last.key === key || (loading && last.leagueId === leagueId))) || saved.season || saved.cumulative)), saved };
 }

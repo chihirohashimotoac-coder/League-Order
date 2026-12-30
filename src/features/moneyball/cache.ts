@@ -5,6 +5,8 @@ import { seasonBases } from './divisionBase';
 import { computeMoneyball } from './eloEngine';
 import { validateMatch } from './normalize';
 import type { MoneyballLeagueResult, MoneyballMatchInput, PlayerBaseStats } from './types';
+import { sameValue } from '../../utils/merge';
+import { deviceTicket, ticketValid } from '../../storage/deviceTicket';
 
 /**
  * 終了ゲーム (`match_cache`) と計算済みの結果 (`snapshot_cache`)。どの失敗も例外にしない
@@ -22,12 +24,14 @@ export interface MoneyballSnapshot {
   key: string;
   leagueId: string;
   tournamentId: string;
-  /** この結果の元データを n01 から取得した時刻。 */
+  /** この結果の元データを n01 から取得した時刻 (保存した時刻ではない)。新旧の比較と画面の表示に使う。 */
   savedAt: number;
   /** 読めない行や使えないゲームがある一覧から作った: 保存で数えたゲームを失う置き換えはしない。 */
   partial?: boolean;
   /** 公式結果と行が一致するカード: ここから消えたゲームは、n01 で削除されたもの。 */
   settled?: string[];
+  /** 同じ枠の行を最新だけに絞ってから計算した。旧版の保存にはなく、再試合を重ねて数えている可能性がある (枠を保存していないので区別できない)。 */
+  replaysDropped?: boolean;
   /** 保存表示でどのシーズンかを示す。 */
   title?: string;
   /** 名前を出すためのチーム (`tpid`, 名前)。 */
@@ -44,17 +48,60 @@ const done = <T>(request: IDBRequest<T>): Promise<T> =>
     request.onerror = () => reject(request.error);
   });
 
+/** 別のタブの古い接続を待っている間の、開く要求の数と、まだ答えていない要求の取り消し。 */
+let blocked = 0;
+/** 別のタブの要求の後ろに並ぶと `onblocked` は来ない: 答えがなければ、待たされているとみなす。 */
+const OPEN_WAIT_MS = 5000;
+const waiting = new Set<(error: Error) => void>();
+
+async function openDb(): Promise<IDBDatabase> {
+  // 先の要求が待たされている間の要求には `onblocked` が来ないので、並べずに断る。
+  if (blocked > 0) throw new Error('IndexedDB open blocked');
+  const open = indexedDB.open(MONEYBALL_DB_NAME, 2);
+  open.onupgradeneeded = () => {
+    const stores = open.result.objectStoreNames;
+    if (!stores.contains(MATCHES)) open.result.createObjectStore(MATCHES);
+    if (!stores.contains(SNAPSHOTS)) open.result.createObjectStore(SNAPSHOTS, { keyPath: 'key' });
+    if (!stores.contains(SEASONS)) open.result.createObjectStore(SEASONS, { keyPath: 'key' });
+    if (!stores.contains(CUMULATIVES)) open.result.createObjectStore(CUMULATIVES, { keyPath: 'key' });
+  };
+  return new Promise((resolve, reject) => {
+    let refused = false;
+    let held = false;
+    const refuse = (error: Error): void => {
+      refused = true;
+      reject(error);
+    };
+    const hold = (): void => {
+      if (held) return;
+      held = true;
+      blocked += 1;
+      for (const each of waiting) each(new Error('IndexedDB open blocked'));
+    };
+    const timer = setTimeout(hold, OPEN_WAIT_MS);
+    const settled = (): void => {
+      clearTimeout(timer);
+      waiting.delete(refuse);
+      if (held) blocked -= 1;
+    };
+    waiting.add(refuse);
+    open.onsuccess = () => {
+      settled();
+      if (refused) open.result.close();
+      else resolve(open.result);
+    };
+    open.onerror = () => {
+      settled();
+      reject(open.error);
+    };
+    // 別のタブの古い接続が閉じるのを待ち続けない (後ろに並んだ要求も)。待った後に開けた接続は、残さず閉じる。
+    open.onblocked = hold;
+  });
+}
+
 async function withDb<T>(run: (db: IDBDatabase) => Promise<T>): Promise<T | null> {
   try {
-    const open = indexedDB.open(MONEYBALL_DB_NAME, 2);
-    open.onupgradeneeded = () => {
-      const stores = open.result.objectStoreNames;
-      if (!stores.contains(MATCHES)) open.result.createObjectStore(MATCHES);
-      if (!stores.contains(SNAPSHOTS)) open.result.createObjectStore(SNAPSHOTS, { keyPath: 'key' });
-      if (!stores.contains(SEASONS)) open.result.createObjectStore(SEASONS, { keyPath: 'key' });
-      if (!stores.contains(CUMULATIVES)) open.result.createObjectStore(CUMULATIVES, { keyPath: 'key' });
-    };
-    const db = await done(open);
+    const db = await openDb();
     try {
       return await run(db);
     } finally {
@@ -65,22 +112,55 @@ async function withDb<T>(run: (db: IDBDatabase) => Promise<T>): Promise<T | null
   }
 }
 
+/** 書き込み用: 呼び出しの後に全データ削除が始まっていたら、書かない。 */
+function writeDb<T>(run: (db: IDBDatabase) => Promise<T>): Promise<T | null> {
+  const ticket = deviceTicket();
+  return withDb(async (db) => (ticketValid(ticket) ? run(db) : null));
+}
+
+/** 全データ削除: 保存した試合と結果をすべて消す。ほかの操作と違い、消せなければ例外を投げる。 */
+export async function clearMoneyballDatabase(): Promise<void> {
+  const db = await openDb();
+  try {
+    const stores = [MATCHES, SNAPSHOTS, SEASONS, CUMULATIVES];
+    const read = db.transaction(stores);
+    const counts = await Promise.all(stores.map((name) => done(read.objectStore(name).count())));
+    if (counts.every((count) => count === 0)) return;
+    await new Promise<void>((resolve, reject) => {
+      const tx = db.transaction(stores, 'readwrite');
+      for (const name of stores) tx.objectStore(name).clear();
+      tx.oncomplete = () => resolve();
+      tx.onabort = () => reject(tx.error);
+    });
+  } finally {
+    db.close();
+  }
+}
+
 const keysOf = (id: string): IDBKeyRange => IDBKeyRange.bound(`${id}|`, `${id}|\uffff`);
 
 /**
- * そのシーズンの試合と結果を置き換える (n01 で削除された試合を残さない)。全試合そろったときだけ呼ぶ。
- * 次の場合は置き換えない: 保存のほうが新しく取得した / 保存で数えたゲームが、欠けのある (`partial`)
- * 一覧に使えない形で残る / `settled` でないカードから消える。
- * shortcut: 公式結果と行が合わないカード (未入力・不戦・手入力) のゲームを n01 が削除すると、
- * 合うまで保存は更新されない (削除と欠けを区別できない)。
+ * `stored`: 保存した。`incomplete`: 今回の取得の欠けで先の保存を減らさないように見送った。`newer`: 先の保存のほうが新しく
+ * 取得したので見送った。`failed`: 書けなかった。
  */
-export async function saveSnapshot(snapshot: Omit<MoneyballSnapshot, 'key'>, matches: readonly MoneyballMatchInput[]): Promise<boolean> {
-  const saved = await withDb(
+export type SaveOutcome = 'stored' | 'incomplete' | 'newer' | 'failed';
+
+/**
+ * そのシーズンの試合と結果を置き換える (n01 で削除された試合を残さない)。全試合そろったときだけ呼ぶ。
+ * 次の場合は置き換えない: 保存のほうが新しく取得した / 保存で数えたゲームが、使えない形で一覧に残る (公式結果の
+ * 件数が合っていても、削除ではない) / `settled` でないカードから消える / 欠けのない保存と数えるゲームが同じなのに
+ * 欠けがある。`replaced`: 有効な再試合に置き換えられた行 (消えたとは数えない)。`listed`: 一覧にあったすべての行
+ * (`matches` は、枠ごとに選んだ後の行)。
+ * shortcut: 公式結果と行が合わないカード (未入力・不戦・手入力) のゲームを n01 が削除すると、
+ * 合うまで保存も画面も更新されない (削除と欠けを区別できない)。
+ */
+export async function saveSnapshot(snapshot: Omit<MoneyballSnapshot, 'key'>, matches: readonly MoneyballMatchInput[], replaced: ReadonlySet<string> = new Set(), listed: ReadonlySet<string> = new Set(matches.map((match) => match.matchId))): Promise<SaveOutcome> {
+  const outcome = await writeDb(
     (db) =>
-      new Promise<boolean>((resolve, reject) => {
+      new Promise<SaveOutcome>((resolve, reject) => {
         const tx = db.transaction([MATCHES, SNAPSHOTS], 'readwrite');
         const key = `${snapshot.leagueId}|${snapshot.tournamentId}`;
-        let written = false;
+        let answer: SaveOutcome = 'incomplete';
         // 確認と書き込みは同じトランザクション: 別のタブの保存が間に入らない。
         const held = tx.objectStore(SNAPSHOTS).get(key);
         const store = tx.objectStore(MATCHES);
@@ -89,26 +169,34 @@ export async function saveSnapshot(snapshot: Omit<MoneyballSnapshot, 'key'>, mat
           store.delete(keysOf(snapshot.tournamentId));
           for (const [id, match] of finished) store.put(match, id);
           tx.objectStore(SNAPSHOTS).put({ ...snapshot, key });
-          written = true;
+          answer = 'stored';
         };
         held.onsuccess = () => {
           const kept = held.result as MoneyballSnapshot | undefined;
           if (!kept) return write();
-          if (kept.savedAt > snapshot.savedAt) return;
           const before = store.getAll(keysOf(snapshot.tournamentId));
           before.onsuccess = () => {
-            const listed = new Set(matches.map((match) => match.matchId));
             const counted = new Set(matches.filter((match) => !validateMatch(match)).map((match) => match.matchId));
             const settled = new Set<string | null>(snapshot.settled);
-            const lost = (match: MoneyballMatchInput): boolean => !validateMatch(match) && !counted.has(match.matchId) && (listed.has(match.matchId) ? !!snapshot.partial : !settled.has(match.card));
-            if (!(before.result as MoneyballMatchInput[]).some(lost)) write();
+            const lost = (match: MoneyballMatchInput): boolean => !validateMatch(match) && !counted.has(match.matchId) && !replaced.has(match.matchId) && (listed.has(match.matchId) || !settled.has(match.card));
+            const saved = before.result as MoneyballMatchInput[];
+            if (saved.some(lost)) return;
+            // 旧版の保存 (`replaysDropped` なし) は、同じゲームでも作り直す。
+            const complete = !kept.partial && !!kept.replaysDropped;
+            const byId = (rows: readonly MoneyballMatchInput[]): Record<string, MoneyballMatchInput> => Object.fromEntries(rows.filter((match) => !validateMatch(match)).map((match) => [match.matchId, match]));
+            if (complete && snapshot.partial && sameValue(byId(saved), byId(matches))) return;
+            if (kept.savedAt > snapshot.savedAt) {
+              answer = 'newer';
+              return;
+            }
+            write();
           };
         };
-        tx.oncomplete = () => resolve(written);
+        tx.oncomplete = () => resolve(answer);
         tx.onabort = () => reject(tx.error);
       }),
   );
-  return saved === true;
+  return outcome ?? 'failed';
 }
 
 /**
@@ -151,12 +239,12 @@ export async function savedScopes(leagueId: string, tournamentId: string | null)
 }
 
 /**
- * 保存を `CACHED_LEAGUES` リーグまでにする: 最後の保存 (`savedAt`) がいちばん古いリーグから、そのリーグの保存をすべて消す。
+ * 保存を `CACHED_LEAGUES` リーグまでにする: 最後に取得した時刻 (`savedAt`) がいちばん古いリーグから、そのリーグの保存をすべて消す。
  * 表示のたびに保存し直すので、最後に見た順とほぼ同じ (オフラインで見ただけでは新しくならない)。`keep`: いま見ているリーグ。
  * `signal`: その画面を離れたら、消さずにやめる (移った先のリーグを消さない)。
  */
 export async function pruneLeagues(keep: string, signal?: AbortSignal): Promise<void> {
-  await withDb(async (db) => {
+  await writeDb(async (db) => {
     const stores = [SNAPSHOTS, SEASONS, CUMULATIVES];
     const leagueOf = (key: IDBValidKey): string => String(key).split('|')[0];
     const tx = db.transaction([MATCHES, ...stores], 'readwrite');
@@ -183,8 +271,11 @@ export async function pruneLeagues(keep: string, signal?: AbortSignal): Promise<
   });
 }
 
-/** 取得して整えたシーズンの入力の形が変わったら上げる (古い保存は読まない)。 */
-export const SEASON_RECORD_VERSION = 3;
+/**
+ * 取得して整えたシーズンの入力の形や、行の選び方が変わったら上げる (古い保存は読まず、取り直す)。
+ * 4: 使えない新しい行 (未終了・片側空) が有効な行を隠したまま、確定した保存がありうる。
+ */
+export const SEASON_RECORD_VERSION = 4;
 
 /** 通算の元になる、1 シーズン分の入力。 */
 export interface SeasonRecord extends CumulativeSeasonInput {
@@ -230,7 +321,7 @@ export async function loadSeasonRecord(leagueId: string, tournamentId: string, s
 
 /** `final` の保存は、ゲームの多い `final` でだけ上書きする (欠けた記録を直す)。欠けのない保存を欠けた取得で置き換えない。ほかは、新しい取得で置き換える (別のタブのほうが新しければ見送る)。 */
 export async function saveSeasonRecord(record: SeasonRecord): Promise<void> {
-  await withDb(
+  await writeDb(
     (db) =>
       new Promise<void>((resolve, reject) => {
         const tx = db.transaction(SEASONS, 'readwrite');
@@ -263,7 +354,7 @@ export interface CumulativeSnapshot {
 /** 別のタブが保存した、より新しい結果は上書きしない。 */
 export async function saveCumulative(snapshot: Omit<CumulativeSnapshot, 'key'>): Promise<void> {
   const key = seasonKey(snapshot.leagueId, snapshot.tournamentId);
-  await withDb(
+  await writeDb(
     (db) =>
       new Promise<void>((resolve, reject) => {
         const tx = db.transaction(CUMULATIVES, 'readwrite');

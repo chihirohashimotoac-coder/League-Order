@@ -1,4 +1,4 @@
-import { useRef, useState } from 'react';
+import { useMemo, useRef, useState } from 'react';
 import type { AppSettings, ScoreWeights } from '../domain/types';
 import { DEFAULT_N01_SETTINGS } from '../domain/types';
 import { HISTORY_DEPTH_MAX } from '../domain/n01/recency';
@@ -6,6 +6,11 @@ import { DEFAULT_OPTIMIZER_SETTINGS, DEFAULT_WEIGHTS } from '../domain/orders/pr
 import { parseBackup, serialiseBackup } from '../storage/backup';
 import { downloadText } from '../share';
 import { useAppStore } from '../state/appStore';
+import { adoptDeviceTicket } from '../storage/deviceTicket';
+import { RESET_TARGETS, clearDeviceData, resetDeviceState } from '../state/deviceReset';
+import { ledgerProblems, totalsBelowLedger } from '../storage/integrity';
+import { StorageRefusal } from '../storage/db';
+import { DEFAULT_SETTINGS } from '../storage/repository';
 import { Accordion, Card, ConfirmDialog, RadioCards, Stepper, useToast } from '../components/ui';
 import { BarChart } from '../components/motion';
 import { ChangelogSheet } from '../components/ChangelogSheet';
@@ -39,11 +44,18 @@ export function SettingsPage(): React.JSX.Element {
   const toast = useToast();
   const fileInput = useRef<HTMLInputElement>(null);
   const [pendingImport, setPendingImport] = useState<{
-    snapshot: Parameters<typeof store.replaceEverything>[0];
+    snapshot: BackupSnapshot;
     warnings: string[];
+    /** 確認に示している、この端末の (保存先の) 今の内容。 */
+    seen: BackupSnapshot;
+    /** 置き換えなかった理由 (示した後に別のタブで変わったなど)。 */
+    refused?: string;
   } | null>(null);
   const [confirmReset, setConfirmReset] = useState(false);
+  const [resetFailure, setResetFailure] = useState<string | null>(null);
+  const working = useRef(false);
   const [showChangelog, setShowChangelog] = useState(false);
+  const [importErrors, setImportErrors] = useState<string[]>([]);
 
   const settings = store.settings;
   const [theme, setTheme] = useTheme();
@@ -51,16 +63,104 @@ export function SettingsPage(): React.JSX.Element {
   const arrangeReview = useArrangeReviewEnabled();
   const n01 = settings.n01 ?? DEFAULT_N01_SETTINGS;
 
-  const update = (change: Partial<AppSettings>): void => store.saveSettings({ ...settings, ...change });
+  const update = (change: Partial<AppSettings>): void => void store.updateSettings(change);
+
+  const current = store.snapshot();
+  const { players, orders, seasonCommits, teams } = current;
+  const seasonIssues = useMemo(() => {
+    const data = { players, orders, seasonCommits, teams };
+    return [...ledgerProblems(data), ...totalsBelowLedger(data)];
+  }, [players, orders, seasonCommits, teams]);
+
+  /** 置き換え・全削除で一緒に失われるもの。 */
+  const unsavedLoss = store.unsaved.length > 0 ? <p className="notice warn small-text">{`保存に失敗した変更 ${store.unsaved.length} 件も破棄します。`}</p> : null;
 
   const handleFile = async (file: File): Promise<void> => {
-    const raw = await file.text();
-    const result = parseBackup(raw);
-    if (!result.ok) {
-      toast.show(result.errors[0], 'error');
+    setImportErrors([]);
+    let raw: string;
+    try {
+      raw = await file.text();
+    } catch (error) {
+      setImportErrors([`ファイルを読み取れませんでした (${(error as Error).message || '原因不明'})。保存先のアプリやクラウドから、この端末にダウンロードし直してください。`]);
       return;
     }
-    setPendingImport({ snapshot: result.snapshot, warnings: result.warnings });
+    const result = parseBackup(raw);
+    if (!result.ok) {
+      setImportErrors(result.errors);
+      return;
+    }
+    try {
+      setPendingImport({ snapshot: result.snapshot, warnings: result.warnings, seen: await store.storedSnapshot() });
+    } catch (error) {
+      setImportErrors([error instanceof StorageRefusal ? error.message : 'この端末のデータを読み取れないため、置き換える前の確認ができません。もう一度お試しください。']);
+    }
+  };
+
+  const restore = async (pending: NonNullable<typeof pendingImport>): Promise<void> => {
+    if (working.current) return;
+    working.current = true;
+    try {
+      await store.replaceEverything(pending.snapshot, { seen: pending.seen });
+      toast.show('インポートしました', 'ok');
+      setPendingImport(null);
+    } catch (error) {
+      // 失敗はストアが通知済み: ダイアログを開いたまま、今の内容を示し直して、もう一度試せる。
+      const seen = await store.storedSnapshot().catch(() => pending.seen);
+      const refused = error instanceof StorageRefusal ? error.message : '保存に失敗したため、置き換えていません。もう一度お試しください。';
+      setPendingImport((shown) => (shown === pending ? { ...pending, seen, refused } : shown));
+    } finally {
+      working.current = false;
+    }
+  };
+
+  const exportJson = async (): Promise<void> => {
+    // 端末の日付 (sv-SE は YYYY-MM-DD で書く)。toISOString は UTC なので、日本時間 9 時前は前日になる。
+    const stamp = new Date().toLocaleDateString('sv-SE');
+    let exported: Awaited<ReturnType<typeof store.exportSnapshot>>;
+    try {
+      exported = await store.exportSnapshot();
+    } catch {
+      toast.show('保存先を読み取れないため、書き出していません。もう一度お試しください。', 'error');
+      return;
+    }
+    downloadText(serialiseBackup(exported.snapshot), `darts-order-backup-${stamp}.json`);
+    const notes = [
+      exported.replaced ? '別のタブで置き換えられた後のデータです。' : '',
+      store.unsaved.length > 0 ? `未保存の変更 ${store.unsaved.length} 件は含まれていません。` : '',
+    ].join('');
+    toast.show(`JSON をエクスポートしました${notes ? `。${notes}` : ''}`, notes ? undefined : 'ok');
+  };
+
+  const eraseEverything = async (): Promise<void> => {
+    if (working.current) return;
+    working.current = true;
+    setResetFailure(null);
+    let cleared = false;
+    try {
+      // 運営データを消せない環境・古い画面なら、端末の設定にも手を付けない。
+      await store.checkReplaceable();
+      const failed = await clearDeviceData(store.backendKind);
+      cleared = true;
+      // 本体の保存先が IndexedDB なら、キャッシュも消せるはずなので、消せるまで本体には進まない。
+      if (failed.length > 0 && store.backendKind === 'indexeddb') {
+        setResetFailure(`${failed.join('・')}を削除できませんでした。別のタブで開いていれば閉じてください。チームなどの運営データは、まだ削除していません。もう一度お試しください。`);
+        return;
+      }
+      await store.replaceEverything({ teams: [], players: [], formats: [], pairs: [], orders: [], seasonCommits: [], settings: DEFAULT_SETTINGS }, { onStored: resetDeviceState });
+      if (failed.length > 0) toast.show(`チームなどの運営データは削除しました。${failed.join('・')}は、ブラウザが保存先を開かせないため、削除を確認できませんでした。残さず消すには、ブラウザの設定でこのサイトのデータを削除してください。`, 'error');
+      else toast.show('すべてのデータを削除しました', 'ok');
+    } catch {
+      // 理由はストアが通知済み。
+      setResetFailure(
+        cleared
+          ? 'この端末の表示設定とキャッシュは削除しましたが、チームなどの運営データは削除できませんでした。もう一度お試しください。'
+          : 'この環境または画面では、すべてのデータを削除できません。何も削除していません。',
+      );
+    } finally {
+      // 失敗して使い続けるときも、これから取得する分はキャッシュできるようにする (前からの処理の書き込みは断ったまま)。
+      if (cleared) adoptDeviceTicket();
+      working.current = false;
+    }
   };
 
   return (
@@ -74,12 +174,7 @@ export function SettingsPage(): React.JSX.Element {
               <button
                 type="button"
                 className="btn small"
-                onClick={() => {
-                  // 端末の日付 (sv-SE は YYYY-MM-DD で書く)。toISOString は UTC なので、日本時間 9 時前は前日になる。
-                  const stamp = new Date().toLocaleDateString('sv-SE');
-                  downloadText(serialiseBackup(store.snapshot()), `darts-order-backup-${stamp}.json`);
-                  toast.show('JSON をエクスポートしました', 'ok');
-                }}
+                onClick={() => void exportJson()}
               >
                 JSON エクスポート
               </button>
@@ -92,10 +187,18 @@ export function SettingsPage(): React.JSX.Element {
               <button type="button" className="btn small" onClick={() => fileInput.current?.click()}>
                 JSON インポート
               </button>
+              {importErrors.length > 0 ? (
+                <NoticeList tone="danger" title="インポートしていません (この端末のデータは変わっていません)" items={importErrors} />
+              ) : null}
             </section>
           </div>
-          <BackupContents title="この端末のデータ (書き出しの対象)" snapshot={store.snapshot()} />
+          <BackupContents title="この端末のデータ (書き出しの対象)" snapshot={current} />
         </div>
+        {seasonIssues.length > 0 ? (
+          <NoticeList tone="warn" title="シーズン累計を確認してください" items={seasonIssues}>
+            自動では直しません。以前の JSON バックアップと見比べ、必要ならメンバーの編集で累計を直してください。
+          </NoticeList>
+        ) : null}
         <p className="small-text muted" style={{ marginBottom: 0 }}>
           保存先: {store.backendKind === 'indexeddb' ? 'IndexedDB (このブラウザ内)' : store.backendKind === 'localstorage' ? 'localStorage (このブラウザ内)' : 'メモリ (非永続・タブを閉じると消えます)'}
         </p>
@@ -266,7 +369,7 @@ export function SettingsPage(): React.JSX.Element {
         <button
           type="button"
           className="btn small"
-          onClick={() => update({ customWeights: { ...DEFAULT_WEIGHTS } })}
+          onClick={() => void store.updateSettings(() => ({ customWeights: { ...DEFAULT_WEIGHTS } }))}
         >
           既定値に戻す
         </button>
@@ -325,7 +428,8 @@ export function SettingsPage(): React.JSX.Element {
         <button
           type="button"
           className="btn small"
-          onClick={() => update({ optimizer: { ...DEFAULT_OPTIMIZER_SETTINGS } })}
+          // 関数で渡す: 画面で既定値に見えている項目も含めて、すべてを既定値にする。
+          onClick={() => void store.updateSettings(() => ({ optimizer: { ...DEFAULT_OPTIMIZER_SETTINGS } }))}
         >
           既定値に戻す
         </button>
@@ -363,9 +467,12 @@ export function SettingsPage(): React.JSX.Element {
 
       <Card title="全データの削除" className="danger-card">
         <p className="small-text">
-          この端末のチーム・メンバー・フォーマット・ペア設定・履歴をすべて削除し、最初の画面に戻ります。取り消せません。引き継ぐ場合は、先に上の「JSON エクスポート」で書き出してください。
+          この端末のチーム・メンバー・フォーマット・ペア設定・履歴と、観戦・分析の設定、表示設定、キャッシュをすべて削除し、最初の画面に戻ります。取り消せません。引き継ぐ場合は、先に上の「JSON エクスポート」で書き出してください。
         </p>
-        <button type="button" className="btn small danger" onClick={() => setConfirmReset(true)}>
+        <button type="button" className="btn small danger" onClick={() => {
+          setResetFailure(null);
+          setConfirmReset(true);
+        }}>
           全データ削除
         </button>
       </Card>
@@ -373,28 +480,26 @@ export function SettingsPage(): React.JSX.Element {
       {pendingImport ? (
         <ConfirmDialog
           title="JSON をインポート"
-          message={`この端末のデータをすべて、ファイルの内容に置き換えます (追加ではありません)。チーム ${pendingImport.snapshot.teams.length} 件 / メンバー ${pendingImport.snapshot.players.length} 名 / フォーマット ${pendingImport.snapshot.formats.length} 件。${
-            pendingImport.warnings.length > 0 ? ` 注意: ${pendingImport.warnings[0]}` : ''
-          }`}
+          message={`この端末のデータをすべて、ファイルの内容に置き換えます (追加ではありません)。チーム ${pendingImport.snapshot.teams.length} 件 / メンバー ${pendingImport.snapshot.players.length} 名 / フォーマット ${pendingImport.snapshot.formats.length} 件。`}
           confirmLabel="置き換える"
           destructive
           children={
-            <div className="restore-compare" data-testid="restore-compare">
-              <BackupContents title="いまの端末のデータ (消えます)" snapshot={store.snapshot()} />
-              <BackupContents title="ファイルの内容 (置き換え後)" snapshot={pendingImport.snapshot} />
-            </div>
+            <>
+              {pendingImport.warnings.length > 0 ? <NoticeList tone="warn" title="注意" items={pendingImport.warnings} /> : null}
+              <div className="restore-compare" data-testid="restore-compare">
+                <BackupContents title="いまの端末のデータ (消えます)" snapshot={pendingImport.seen} />
+                <BackupContents title="ファイルの内容 (置き換え後)" snapshot={pendingImport.snapshot} />
+              </div>
+              {unsavedLoss}
+              {pendingImport.refused ? (
+                <p className="notice danger" role="alert">
+                  {pendingImport.refused}
+                </p>
+              ) : null}
+            </>
           }
           onCancel={() => setPendingImport(null)}
-          onConfirm={() => {
-            void store
-              .replaceEverything(pendingImport.snapshot)
-              .then(() => {
-                toast.show('インポートしました', 'ok');
-                setPendingImport(null);
-              })
-              // 失敗はストアが通知済み: ダイアログを開いたまま、もう一度試せる。
-              .catch(() => undefined);
-          }}
+          onConfirm={() => void restore(pendingImport)}
         />
       ) : null}
 
@@ -403,31 +508,43 @@ export function SettingsPage(): React.JSX.Element {
       {confirmReset ? (
         <ConfirmDialog
           title="全データを削除"
-          message="すべてのチーム・メンバー・フォーマット・ペア設定・履歴を削除し、最初の画面に戻ります。この操作は取り消せません。必要なら先に JSON エクスポートしてください。"
+          message="League Order がこの端末に保存した次のデータをすべて削除し、最初の画面に戻ります。この操作は取り消せません。必要なら先に JSON エクスポートしてください。"
           confirmLabel="削除する"
           destructive
           onCancel={() => setConfirmReset(false)}
-          onConfirm={() => {
-            void store
-              .replaceEverything({
-                teams: [],
-                players: [],
-                formats: [],
-                pairs: [],
-                orders: [],
-                seasonCommits: [],
-                settings: { ...settings, activeTeamId: null },
-              })
-              .then(() => {
-                toast.show('すべてのデータを削除しました', 'ok');
-                setConfirmReset(false);
-              })
-              // 失敗はストアが通知済み: ダイアログを開いたまま、もう一度試せる。
-              .catch(() => undefined);
-          }}
-        />
+          onConfirm={() => void eraseEverything()}
+        >
+          <ul className="small-text">
+            {RESET_TARGETS.map((target) => (
+              <li key={target}>{target}</li>
+            ))}
+          </ul>
+          <p className="small-text muted">同じ場所にある別のアプリ (01 Arrangement Support) のデータと、オフラインで開くためのアプリ本体は残します。別のタブで開いている場合は、先に閉じてください。</p>
+          {unsavedLoss}
+          {resetFailure ? (
+            <p className="notice danger" role="alert">
+              {resetFailure}
+            </p>
+          ) : null}
+        </ConfirmDialog>
       ) : null}
     </>
+  );
+}
+
+function NoticeList({ tone, title, items, children }: { tone: 'warn' | 'danger'; title: string; items: readonly string[]; children?: React.ReactNode }): React.JSX.Element {
+  return (
+    <div className={`notice ${tone}`} role={tone === 'danger' ? 'alert' : 'status'} style={{ marginTop: 8 }}>
+      <div>
+        <strong>{title}</strong>
+        <ul>
+          {items.map((item) => (
+            <li key={item}>{item}</li>
+          ))}
+        </ul>
+        {children}
+      </div>
+    </div>
   );
 }
 
@@ -441,6 +558,10 @@ function BackupContents({ title, snapshot }: { title: string; snapshot: BackupSn
     ['フォーマット', snapshot.formats.length, '件'],
     ['ペア設定', snapshot.pairs.length, '件'],
     ['保存・確定したオーダー', snapshot.orders.length, '件'],
+    ['シーズン累計へ反映済み', snapshot.seasonCommits.length, '件'],
+    ['注目選手', snapshot.settings.followed?.length ?? 0, '名'],
+    ['分析の比較条件', snapshot.settings.analyticsCompare?.length ?? 0, '件'],
+    ['リーグ規則の回答', Object.keys(snapshot.settings.ruleAnswers ?? {}).length, '件'],
   ];
   return (
     <table className="backup-contents small-text" data-testid="backup-contents">
@@ -457,6 +578,14 @@ function BackupContents({ title, snapshot }: { title: string; snapshot: BackupSn
         <tr>
           <th scope="row">チーム名</th>
           <td>{snapshot.teams.map((team) => team.name).join('、') || '—'}</td>
+        </tr>
+        <tr>
+          <th scope="row">観戦の対象</th>
+          <td>{snapshot.settings.watch?.title ?? '—'}</td>
+        </tr>
+        <tr>
+          <th scope="row">自分</th>
+          <td>{snapshot.settings.me?.name ?? '—'}</td>
         </tr>
       </tbody>
     </table>

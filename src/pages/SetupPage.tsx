@@ -214,6 +214,10 @@ export function SetupPage({
     [discipline, effectivePlayers, draft.participants],
   );
 
+  /** 保存を待つ間に変わった条件を、古い内容で戻さない。 */
+  const latestDraft = useRef(draft);
+  latestDraft.current = draft;
+
   const updateConfig = (playerId: string, change: Partial<ParticipantConfig>): void => {
     onDraftChange({
       ...draft,
@@ -721,8 +725,9 @@ export function SetupPage({
               confirmLabel={asking === 'generate' ? 'この条件で生成' : '保存'}
               onCancel={() => setAsking(null)}
               onConfirm={(caps) => {
-                const answers = withAnswers(store.settings.ruleAnswers, resolution.scope, caps, Date.now());
-                store.updateSettings({ ruleAnswers: answers });
+                const now = Date.now();
+                const answers = withAnswers(store.settings.ruleAnswers, resolution.scope, caps, now);
+                void store.updateSettings((latest) => ({ ruleAnswers: withAnswers(latest.ruleAnswers, resolution.scope, caps, now) }));
                 const mode = asking;
                 setAsking(null);
                 if (mode === 'generate') {
@@ -774,13 +779,17 @@ export function SetupPage({
           saveLabel="メンバーに追加"
           existingNames={everyone.map((entry) => entry.name)}
           onClose={() => setMemberDraft(null)}
-          onSave={(saved) => {
+          onSave={async (saved) => {
+            setMemberDraft(null);
             // An ordinary roster player from now on, whether or not n01 knows them yet; the
             // roster sync adds them to this order as here today.
-            store.savePlayer(finalizeMember(saved));
+            if (!(await store.savePlayer(finalizeMember(saved), null))) return;
             // Here today: ticked at once (players that arrive any other way start unticked here).
-            onDraftChange({ ...draft, participants: [...draft.participants, createParticipantConfig(saved.id, true)] });
-            setMemberDraft(null);
+            const latest = latestDraft.current;
+            onDraftChange({
+              ...latest,
+              participants: [...latest.participants.filter((entry) => entry.playerId !== saved.id), createParticipantConfig(saved.id, true)],
+            });
           }}
         />
       ) : null}

@@ -1,12 +1,14 @@
 import { useCallback, useEffect, useState } from 'react';
 import { NO_DECISIONS } from '../personLink';
 import type { IdentityDecisions } from '../personLink';
+import { IDENTITY_STORAGE_PREFIX } from '../identityKey';
+import { ticketValid } from '../../../storage/deviceTicket';
 
 /**
  * 本人照合の手動の判断（解除・確認）を、リーグごとにこの端末へ保存する。解除した行は、次に取得し直しても
  * 自動では結合し直さない（`personLink.ts`）。保存できない環境では、この画面を開いている間だけ有効。
  */
-const keyOf = (leagueId: string): string => `league-order.analytics.identity.${leagueId}`;
+const keyOf = (leagueId: string): string => `${IDENTITY_STORAGE_PREFIX}${leagueId}`;
 
 function read(leagueId: string): IdentityDecisions {
   try {
@@ -41,7 +43,8 @@ export function useIdentityDecisions(leagueId: string | null): IdentityControls 
   const save = useCallback(
     (next: IdentityDecisions) => {
       setState({ leagueId, decisions: next });
-      if (!leagueId) return;
+      // 全データ削除の前から開いている画面は、消した判断を書き戻さない。
+      if (!leagueId || !ticketValid()) return;
       try {
         window.localStorage.setItem(keyOf(leagueId), JSON.stringify(next));
       } catch {

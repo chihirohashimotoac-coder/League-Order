@@ -40,8 +40,8 @@ export function N01TeamWizard({
   onClose,
   onDone,
   onManual,
+  mayLeaveWork,
 }: {
-  mode: N01WizardMode;
   onClose: () => void;
   onDone: (team: Team) => void;
   /**
@@ -49,7 +49,11 @@ export function N01TeamWizard({
    * that is not on n01 League, no search result, a failed request, an unsupported URL.
    */
   onManual?: () => void;
-}): React.JSX.Element {
+} & (
+  | { mode: Extract<N01WizardMode, { kind: 'link' }>; mayLeaveWork?: undefined }
+  /** 作ったチームに移ってよいか。作成中に画面を閉じて別の作業を始められるので、作成では必ず渡す。 */
+  | { mode: N01WizardMode; mayLeaveWork: (to: Team) => Promise<boolean> }
+)): React.JSX.Element {
   const sync = useN01Sync();
   const store = useAppStore();
   const toast = useToast();
@@ -181,6 +185,11 @@ export function N01TeamWizard({
             () => null,
           )
         : null;
+      // 保存の直前に確かめる: 上の取得を待つ間に始めた作業も見落とさない。
+      if (mode.kind === 'create' && mayLeaveWork && !(await mayLeaveWork(plan.team))) {
+        setSaving(false);
+        return;
+      }
       try {
         await sync.apply(plan, { activate: mode.kind === 'create', extraCache: intel ? [intel] : [] });
       } catch {

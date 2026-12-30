@@ -207,7 +207,7 @@ function sampleDiverse(
 
   const tryBuild = (anchor: number, order: readonly number[]): void => {
     const members = [...new Set([...required, anchor])];
-    if (members.length > size) return;
+    if (members.length > size || hasForbiddenPair(ctx, members)) return;
     for (const candidate of order) {
       if (members.length === size) break;
       if (members.includes(candidate)) continue;

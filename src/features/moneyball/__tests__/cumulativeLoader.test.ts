@@ -5,10 +5,12 @@ import { N01Error } from '../../../integrations/n01/client';
 import type { N01TournamentSummary } from '../../../integrations/n01/types';
 import { parseGameRows, parseSeasonDocument } from '../../matches/parse';
 import type { LoaderApi, LoaderStore } from '../cumulativeLoader';
-import { CUMULATIVE_RESULT_VERSION, computeCumulative } from '../cumulative';
+import { countableRows } from '../adapter';
+import { CUMULATIVE_RESULT_VERSION, computeCumulative, isIdentified } from '../cumulative';
 import { PAST_SEASON_WAIT_MS, loadPastSeasons } from '../cumulativeLoader';
-import { latestRows } from '../completeness';
+import { latestRows } from '../../matches/cards';
 import { loadCumulative, loadSeasonRecord, saveCumulative, saveSeasonRecord } from '../cache';
+import type { SeasonRecord } from '../cache';
 import { c001Rows, list, tournamentDoc, TDID } from '../../matches/testFixtures';
 
 const summary = (id: string, status: number): N01TournamentSummary => ({ tournamentId: id, title: id, status, startedAt: null, createdAt: 1, listIndex: 0 }) as N01TournamentSummary;
@@ -287,6 +289,100 @@ describe('欠けた応答を確定にしない', () => {
     expect(kept).toHaveLength(games.length);
     expect(kept.map((g) => g.mid)).toContain(replay.mid);
     expect(kept.map((g) => g.mid)).not.toContain(first.mid);
+  });
+});
+
+describe('集計できない新しい再試合の行', () => {
+  const load = async (status: number) => {
+    const fake = fakeApi({ s2: { status } });
+    const { seasonGames } = fake.api;
+    fake.api.seasonGames = async (id) => {
+      const loaded = await seasonGames(id);
+      const [first] = loaded.games;
+      const broken = { ...first, mid: 'broken', startTime: first.startTime! + 9999, sides: [{ ...first.sides[0], members: [] }, first.sides[1]] as typeof first.sides };
+      return { ...loaded, games: [...loaded.games, broken] };
+    };
+    const seasons = await run(fake.api, memoryStore(), ['s2'], [], 1);
+    return { record: seasons![0].record, first: (await seasonGames('s2')).games[0].mid };
+  };
+
+  it('終了したシーズンでは、有効な古い行を通算に使う', async () => {
+    const { record, first } = await load(40);
+    expect(record.matches.map((match) => match.matchId)).toContain(first);
+    expect(record.matches.map((match) => match.matchId)).not.toContain('broken');
+  });
+
+  it('進行中なら、応答の欠けかもしれないので、そろったシーズンとは扱わない', async () => {
+    expect((await load(30)).record).toMatchObject({ complete: false });
+  });
+});
+
+describe('通算で使える行 (全員にメンバー ID がある) だけを、枠ごとの最新行の候補にする', () => {
+  type Games = Awaited<ReturnType<LoaderApi['seasonGames']>>['games'];
+  const nameless = (game: Games[number]): Games[number] => ({ ...game, sides: game.sides.map((side) => ({ ...side, members: side.members.map((member) => ({ ...member, oid: null })) })) as unknown as Games[number]['sides'] });
+  const later = (game: Games[number], change: Partial<Games[number]> = {}): Games[number] => ({ ...game, mid: 'again', startTime: game.startTime! + 9999, ...change });
+  const recordOf = async (change: (games: Games) => Games, status = 40) => {
+    const fake = fakeApi({ s2: { status } });
+    const { seasonGames } = fake.api;
+    fake.api.seasonGames = async (id) => {
+      const loaded = await seasonGames(id);
+      return { ...loaded, games: change(loaded.games) };
+    };
+    return (await run(fake.api, memoryStore(), ['s2'], [], 1))![0].record;
+  };
+  const counted = (record: SeasonRecord) => computeCumulative([record]);
+
+  it.each([40, 30])('名前だけの新しい終了行は、ID のそろった有効な旧行を隠さない (状態 %s)。欠けは欠けとして確定しない', async (status) => {
+    const record = await recordOf((games) => [...games, later(nameless(games[0]))], status);
+    expect(counted(record).matchCount).toBe(5);
+    expect(record.matches.map((match) => match.matchId)).not.toContain('again');
+    expect([record.complete, record.final]).toEqual([false, false]);
+  });
+
+  it('単年では、名前だけの行も集計できるので、新しい行として選ぶ (通算とは条件が違う)', async () => {
+    const fake = fakeApi();
+    const season = await fake.api.season('s2');
+    const { games } = await fake.api.seasonGames('s2');
+    const rows = [...games, later(nameless(games[0]))];
+    expect(countableRows(season, rows).rows.map((game) => game.mid)).toContain('again');
+    expect(countableRows(season, rows, isIdentified).rows.map((game) => game.mid)).not.toContain('again');
+  });
+
+  it('ID のそろった有効な新しい行があれば、1 件分だけ置き換える', async () => {
+    const record = await recordOf((games) => [...games, later(games[0])]);
+    expect(counted(record).matchCount).toBe(5);
+    expect(record.matches.map((match) => match.matchId)).toContain('again');
+    expect([record.complete, record.final]).toEqual([true, true]);
+  });
+
+  it.each<[string, (game: Games[number]) => Games[number]]>([
+    ['別のカード', (game) => later(game, { tmid: game.tmid!.replace('c001', 'c002') })],
+    ['別の枠', (game) => later(game, { schid: 'other' })],
+    ['枠の情報がない', (game) => later(game, { schid: null })],
+  ])('%s の行は、同じ選手の対戦でも統合しない', async (_name, change) => {
+    const record = await recordOf((games) => [...games, change(games.find((game) => game.schid === 'sg01')!)]);
+    expect(counted(record).matchCount).toBe(6);
+  });
+
+  it('終了したシーズンに残る、より新しい未終了行も、有効な旧行を隠さず、行の不足とも数えない', async () => {
+    const record = await recordOf((games) => [...games, later(games[0], { finished: false })]);
+    const result = counted(record);
+    expect([result.matchCount, result.cumulative!.cardGaps]).toEqual([5, 0]);
+  });
+
+  it('名前だけの新しい行がある応答で、完全なシーズンの保存を損なわない', async () => {
+    const store = { load: (id: string) => loadSeasonRecord('lg', id), save: saveSeasonRecord };
+    const good = fakeApi({ s2: { status: 30 } });
+    await run(good.api, store, ['s2'], [], 1);
+    const before = await loadSeasonRecord('lg', 's2');
+    expect(before).toMatchObject({ complete: true });
+    const { seasonGames } = good.api;
+    good.api.seasonGames = async (id) => {
+      const loaded = await seasonGames(id);
+      return { ...loaded, games: [...loaded.games, later(nameless(loaded.games[0]))] };
+    };
+    await run(good.api, store, ['s2'], [], 1);
+    expect(await loadSeasonRecord('lg', 's2')).toEqual(before);
   });
 });
 

@@ -4,7 +4,7 @@ import { DEFAULT_THEME, THEMES, THEME_IDS, THEME_STORAGE_KEY, applyTheme, curren
 import { ToastProvider } from './ui';
 
 // 設定画面を描くための最小限のストア。テーマはストアを通らない (保存されるのは localStorage だけ)。
-const saveSettings = vi.fn();
+const updateSettings = vi.fn();
 vi.mock('../state/appStore', () => ({
   useAppStore: () => ({
     settings: {
@@ -14,7 +14,8 @@ vi.mock('../state/appStore', () => ({
       activeTeamId: null,
     },
     backendKind: 'indexeddb',
-    saveSettings,
+    updateSettings,
+    unsaved: [],
     snapshot: () => ({ teams: [], players: [], formats: [], pairs: [], orders: [], seasonCommits: [], settings: {} }),
     replaceEverything: vi.fn(),
   }),
@@ -29,7 +30,7 @@ function resetDocument(): void {
 beforeEach(() => {
   window.localStorage.clear();
   resetDocument();
-  saveSettings.mockClear();
+  updateSettings.mockClear();
 });
 afterEach(cleanup);
 
@@ -102,7 +103,7 @@ describe('SettingsPage: 表示テーマ', () => {
     expect(document.documentElement.dataset.theme).toBe('stadium');
     expect(window.localStorage.getItem(THEME_STORAGE_KEY)).toBe('stadium');
     // チームのデータ・バックアップ (AppSettings) には書かない。
-    expect(saveSettings).not.toHaveBeenCalled();
+    expect(updateSettings).not.toHaveBeenCalled();
   });
 });
 

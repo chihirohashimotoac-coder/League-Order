@@ -1,4 +1,4 @@
-import { openScreen } from '../../test/appHarness';
+import { openScreen, seed as seedManualTeam } from '../../test/appHarness';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { act, cleanup, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
@@ -14,6 +14,7 @@ import { resetBackendCache } from '../../storage/db';
 import { Repository } from '../../storage/repository';
 import { allFixtureDatasets, createFixtureTransport, FAIL, fixtureResponse } from '../../test/n01/transport';
 import { FIXTURE_NOW } from '../../test/n01/leagues';
+import { answerRuleQuestions } from '../../test/ruleQuestions';
 
 vi.mock('../../pwa', () => ({ onUpdateAvailable: () => () => undefined, initServiceWorker: () => undefined }));
 
@@ -121,6 +122,193 @@ async function createKalavinka(user: ReturnType<typeof userEvent.setup>): Promis
 }
 
 describe('n01 team creation', () => {
+  /** チームのシートの「n01から新規作成」から、作成の確認画面まで進む。 */
+  async function toPreview(user: ReturnType<typeof userEvent.setup>): Promise<HTMLElement> {
+    await user.click(screen.getByRole('button', { name: 'チーム切替 / 管理' }));
+    await user.click(within(await screen.findByRole('dialog', { name: 'チーム' })).getByRole('button', { name: 'n01から新規作成' }));
+    const wizard = await screen.findByRole('dialog', { name: 'n01から作成' });
+    await user.click(within(wizard).getByRole('button', { name: /ATDO/ }));
+    await user.click(await within(wizard).findByRole('button', { name: /kalavinka/ }));
+    await within(wizard).findByTestId('n01-preview');
+    return wizard;
+  }
+  async function workInTeamA(user: ReturnType<typeof userEvent.setup>): Promise<void> {
+    await seedManualTeam();
+    renderApp();
+    await screen.findByRole('heading', { name: 'チームA', level: 1 });
+    await user.click(screen.getByRole('button', { name: 'オーダーを作る' }));
+    const generate = await screen.findByRole('button', { name: /オーダーを生成/ });
+    await waitFor(() => expect(generate).toBeEnabled());
+    await user.click(generate);
+    await screen.findByRole('button', { name: '下書きを保存' });
+  }
+  const storedNow = async () => new Repository(await (await import('../../storage/db')).openBackend()).loadAll();
+  const create = (wizard: HTMLElement): HTMLElement => within(wizard).getByRole('button', { name: 'このチームを作成' });
+  const confirmation = (): Promise<HTMLElement> => screen.findByRole('dialog', { name: 'チームを切り替える' });
+  const appHeader = (): Element => document.querySelector('.app-header')!;
+
+  it('未保存のオーダーがあれば破棄を確かめる: 取りやめ・作成の失敗では何も変わらず、同意して作成できたときだけ閉じる', async () => {
+    const user = userEvent.setup();
+    await workInTeamA(user);
+    const before = await storedNow();
+    const wizard = await toPreview(user);
+
+    // 取りやめる。
+    await user.click(create(wizard));
+    await user.click(within(await confirmation()).getByRole('button', { name: 'キャンセル' }));
+    await waitFor(() => expect(create(wizard)).toBeEnabled());
+    expect(await storedNow()).toEqual(before);
+    expect(appHeader()).toHaveTextContent('チームA');
+    expect(screen.getByRole('button', { name: '下書きを保存', hidden: true })).toBeInTheDocument();
+
+    // 同意したが、保存に失敗する。
+    const failing = vi.spyOn(Repository.prototype, 'applyN01Sync').mockRejectedValueOnce(new DOMException('quota', 'QuotaExceededError'));
+    await user.click(create(wizard));
+    await user.click(within(await confirmation()).getByRole('button', { name: '破棄して切り替える' }));
+    await screen.findByText(/保存に失敗しました。何も変わっていません/);
+    await waitFor(() => expect(create(wizard)).toBeEnabled());
+    failing.mockRestore();
+    expect(await storedNow()).toEqual(before);
+    expect(appHeader()).toHaveTextContent('チームA');
+    expect(screen.getByRole('button', { name: '下書きを保存', hidden: true })).toBeInTheDocument();
+
+    // 同意して、作成できた。
+    await user.click(create(wizard));
+    await user.click(within(await confirmation()).getByRole('button', { name: '破棄して切り替える' }));
+    await waitFor(() => expect(appHeader()).not.toHaveTextContent('チームA'));
+    expect(screen.queryByRole('button', { name: '下書きを保存' })).toBeNull();
+    const after = await storedNow();
+    expect(after.teams).toHaveLength(before.teams.length + 1);
+    expect(after.settings.activeTeamId).toBe(after.teams.find((team) => team.n01)!.id);
+  }, 60_000);
+
+  it('作成の準備 (n01 の取得) の間に始めた作業も、同意なしには失わない', async () => {
+    const user = userEvent.setup();
+    await seedManualTeam();
+    renderApp();
+    await screen.findByRole('heading', { name: 'チームA', level: 1 });
+    const wizard = await toPreview(user);
+    const release = holdN01();
+    await user.click(create(wizard));
+    await user.keyboard('{Escape}');
+    await user.keyboard('{Escape}');
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+    await user.click(screen.getByRole('button', { name: 'オーダーを作る' }));
+    const generate = await screen.findByRole('button', { name: /オーダーを生成/ });
+    await waitFor(() => expect(generate).toBeEnabled());
+    await user.click(generate);
+    await screen.findByRole('button', { name: '下書きを保存' });
+    release();
+    await user.click(within(await confirmation()).getByRole('button', { name: 'キャンセル' }));
+    await flush();
+    expect(appHeader()).toHaveTextContent('チームA');
+    expect(screen.getByRole('button', { name: '下書きを保存' })).toBeInTheDocument();
+    expect((await storedNow()).teams).toHaveLength(2);
+  }, 60_000);
+
+  it.each([
+    ['取りやめれば、手入力のチームと作業が残る', false],
+    ['同意したときだけ、n01 のチームに移る', true],
+  ])('チームのない初回画面で n01 の取得を待つ間に、手入力のチームで始めた作業も、同意なしには失わない: %s', async (_name, agree) => {
+    const user = userEvent.setup();
+    renderApp();
+    await user.click(await screen.findByRole('button', { name: 'n01から作成' }));
+    const wizard = await screen.findByRole('dialog', { name: 'n01から作成' });
+    await user.click(within(wizard).getByRole('button', { name: /ATDO/ }));
+    await user.click(await within(wizard).findByRole('button', { name: /kalavinka/ }));
+    await within(wizard).findByTestId('n01-preview');
+    const release = holdN01();
+    await user.click(create(wizard));
+    await user.keyboard('{Escape}');
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+
+    await user.click(screen.getByRole('button', { name: '自分のチームを作る' }));
+    await user.type(screen.getByLabelText('チーム名'), '手入力チーム');
+    await user.click(screen.getByRole('radio', { name: /ソフトダーツ/ }));
+    await user.click(screen.getByRole('button', { name: '次へ' }));
+    for (let i = 1; i <= 5; i += 1) {
+      if (i > 1) await user.click(screen.getByRole('button', { name: 'メンバーを追加' }));
+      await user.type(screen.getByLabelText(`メンバー ${i} の名前`), `選手${i}`);
+    }
+    await user.click(screen.getByRole('button', { name: '次へ' }));
+    await user.click(screen.getByRole('button', { name: 'チームを作成' }));
+    await screen.findByRole('heading', { name: '手入力チーム', level: 1 });
+    await user.click(screen.getByRole('button', { name: 'オーダーを作る' }));
+    const generate = await screen.findByRole('button', { name: /オーダーを生成/ });
+    await waitFor(() => expect(generate).toBeEnabled());
+    await user.click(generate);
+    await answerRuleQuestions(user);
+    await screen.findByRole('button', { name: '下書きを保存' }, { timeout: 15_000 });
+    const before = await storedNow();
+
+    release();
+    await user.click(within(await confirmation()).getByRole('button', { name: agree ? '破棄して切り替える' : 'キャンセル' }));
+    if (agree) {
+      await waitFor(() => expect(appHeader()).toHaveTextContent('kalavinka'));
+      expect((await storedNow()).teams).toHaveLength(2);
+      return;
+    }
+    await flush();
+    expect(appHeader()).toHaveTextContent('手入力チーム');
+    expect(screen.getByRole('button', { name: '下書きを保存' })).toBeInTheDocument();
+    expect(before.teams).toHaveLength(1);
+    expect(await storedNow()).toEqual(before);
+  }, 60_000);
+
+  it.each([
+    ['取得を待つ間に入力を始めて、取りやめる', true, false],
+    ['取得を待つ間に入力を始めて、同意する', true, true],
+    ['入力した後に n01 から作り、取りやめる', false, false],
+  ])('チーム登録で入力中の内容も、同意なしには失わない: %s', async (_name, whileWaiting, agree) => {
+    const user = userEvent.setup();
+    renderApp();
+    const type = async (): Promise<void> => {
+      await user.click(await screen.findByRole('button', { name: '自分のチームを作る' }));
+      await user.type(screen.getByLabelText('チーム名'), '入力中');
+    };
+    if (!whileWaiting) {
+      await type();
+      await user.click(screen.getByRole('button', { name: 'キャンセル' }));
+    }
+    await user.click(await screen.findByRole('button', { name: 'n01から作成' }));
+    const wizard = await screen.findByRole('dialog', { name: 'n01から作成' });
+    await user.click(within(wizard).getByRole('button', { name: /ATDO/ }));
+    await user.click(await within(wizard).findByRole('button', { name: /kalavinka/ }));
+    await within(wizard).findByTestId('n01-preview');
+    const release = holdN01();
+    await user.click(create(wizard));
+    if (whileWaiting) {
+      await user.keyboard('{Escape}');
+      await type();
+    }
+    release();
+
+    const dialog = await confirmation();
+    expect(dialog).toHaveTextContent('チーム登録で入力中の内容があります');
+    await user.click(within(dialog).getByRole('button', { name: agree ? '破棄して切り替える' : 'キャンセル' }));
+    if (agree) {
+      await waitFor(() => expect(appHeader()).toHaveTextContent('kalavinka'));
+      return;
+    }
+    await flush();
+    expect((await storedNow()).teams).toEqual([]);
+    if (!whileWaiting) {
+      await user.click(within(wizard).getByRole('button', { name: '閉じる' }));
+      await user.click(screen.getByRole('button', { name: '自分のチームを作る' }));
+    }
+    expect(screen.getByLabelText('チーム名')).toHaveValue('入力中');
+  }, 30_000);
+
+  it('失う作業がなければ、確かめずに作成する', async () => {
+    const user = userEvent.setup();
+    await seedManualTeam();
+    renderApp();
+    await screen.findByRole('heading', { name: 'チームA', level: 1 });
+    await user.click(create(await toPreview(user)));
+    await waitFor(() => expect(appHeader()).not.toHaveTextContent('チームA'));
+    expect(screen.queryByRole('dialog')).toBeNull();
+  }, 60_000);
+
   it('creates a team from League and Team alone, and stores it in one batch', async () => {
     const user = userEvent.setup();
     renderApp();

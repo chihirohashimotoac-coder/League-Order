@@ -94,7 +94,32 @@ export function gameWinner(game: GameRow): 0 | 1 | null {
   return a > b ? 0 : 1;
 }
 
+/** 行が入るカードと枠 (`schid`)。分からなければ `null`。 */
+export function slotKey(season: SeasonDocument, game: GameRow): string | null {
+  const parts = parseLeagueTmid(game.tmid, season.tournamentId);
+  return parts && game.schid ? `${parts.divisionIndex}_${parts.lsid}|${game.schid}` : null;
+}
+
+/**
+ * 同じカードの同じ枠 (`schid`) に行が複数あれば、開始時刻の新しい行だけを選ぶ (再試合が古い行を置き換える)。
+ * カード・単年と通算の Elo+ が共用する。枠やカードの分からない行は、どれが再試合か言えないのですべて残す。
+ * `unusable` の行は、同じ枠にほかの行がないときだけ選ぶ (`countableRows`)。
+ */
+export function latestRows(season: SeasonDocument, games: readonly GameRow[], unusable: (game: GameRow) => boolean = () => false): GameRow[] {
+  const newest = new Map<string, GameRow>();
+  const oldestFirst = [...games].sort((a, b) => (a.startTime ?? 0) - (b.startTime ?? 0));
+  for (const game of [...oldestFirst.filter(unusable), ...oldestFirst.filter((each) => !unusable(each))]) {
+    const key = slotKey(season, game);
+    if (key) newest.set(key, game);
+  }
+  return games.filter((game) => {
+    const key = slotKey(season, game);
+    return key === null || newest.get(key) === game;
+  });
+}
+
 export function buildCards(season: SeasonDocument, fixtures: readonly Fixture[], games: readonly GameRow[]): MatchCard[] {
+  const current = new Set(latestRows(season, games));
   const byCard = new Map<string, GameRow[]>();
   for (const game of games) {
     const parts = parseLeagueTmid(game.tmid, season.tournamentId);
@@ -114,9 +139,7 @@ export function buildCards(season: SeasonDocument, fixtures: readonly Fixture[],
     const rows = byCard.get(key) ?? [];
     // The newest row per slot wins (a replayed game supersedes an abandoned one).
     const bySlot = new Map<string, GameRow>();
-    for (const row of [...rows].sort((a, b) => (a.startTime ?? 0) - (b.startTime ?? 0))) {
-      if (row.schid) bySlot.set(row.schid, row);
-    }
+    for (const row of rows) if (row.schid && current.has(row)) bySlot.set(row.schid, row);
     const counted: [number, number] = [0, 0];
     const cardGames: CardGame[] = slotsFor(season, fixture.divisionIndex).map((slot) => {
       const game = bySlot.get(slot.schid) ?? null;

@@ -8,6 +8,7 @@ import { loadLeagueList } from '../service/seasonLoader';
 import { classifySeason } from '../seasons';
 import type { PeriodRequest } from '../seasons';
 import type { Sleep } from '../service/retry';
+import { deviceTicket } from '../../../storage/deviceTicket';
 
 /**
  * Loads a period for a screen. Lazy (nothing is requested until a screen mounts), cancelled
@@ -33,6 +34,8 @@ export interface AnalyticsServices {
 let sharedCache: AnalyticsCache | null = null;
 
 export function defaultServices(): AnalyticsServices {
+  // 全データ削除の後に開いた画面は、新しいキャッシュを使う (前からの処理は、書き込めない前のものを持ち続ける)。
+  if (sharedCache?.ticket !== deviceTicket()) sharedCache = null;
   sharedCache ??= new AnalyticsCache();
   return {
     createApi: (signal) => new AnalyticsApi({ signal }),

@@ -7,7 +7,7 @@ import '@testing-library/jest-dom/vitest';
 import { resetBackendCache } from './storage/db';
 import { renderApp, seed } from './test/appHarness';
 import { releaseNotes } from './data/changelog';
-import { resetWhatsNewForTest, WHATS_NEW_STORAGE_KEY } from './components/whatsNew';
+import { resetWhatsNew, WHATS_NEW_STORAGE_KEY } from './components/whatsNew';
 import { Sheet } from './components/ui';
 
 // 旧版のまま新しい版が待機している状態を、テストから起こせるようにする。
@@ -30,7 +30,7 @@ beforeEach(() => {
   window.scrollTo = vi.fn() as never;
   globalThis.indexedDB = new IDBFactory();
   resetBackendCache();
-  resetWhatsNewForTest();
+  resetWhatsNew();
   // 共通の setup は確認済みにしている。ここでは記録のない端末 (更新直後・初めての端末) から始める。
   window.localStorage.removeItem(WHATS_NEW_STORAGE_KEY);
 });
@@ -41,7 +41,7 @@ const dialog = (): Promise<HTMLElement> => screen.findByRole('dialog', { name: '
 function reload(): void {
   cleanup();
   resetBackendCache();
-  resetWhatsNewForTest();
+  resetWhatsNew();
   renderApp();
 }
 

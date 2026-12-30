@@ -4,7 +4,7 @@ import type { LiveState, LiveThrow } from '../matches/parse';
 import { HarimaruLayer } from './HarimaruLayer';
 import { HarimaruController } from './controller';
 import { activeLiveSource, claimLive, forgetLiveStates, holdLive, publishLive, rebaseLive, subscribeLive, type LiveFeedMessage } from './liveFeed';
-import { resetHarimaruPreferenceForTests, saveHarimaruEnabled } from './preference';
+import { resetHarimaruPreference, saveHarimaruEnabled } from './preference';
 import { allyTeamIdByTournament, allyTeamIdIn } from './useHarimaruLive';
 
 const state = (over: Partial<LiveState> = {}): LiveState =>
@@ -238,7 +238,7 @@ describe('HarimaruLayer の購読', () => {
     cleanup();
     vi.unstubAllGlobals();
     window.localStorage.clear();
-    resetHarimaruPreferenceForTests();
+    resetHarimaruPreference();
     document.body.innerHTML = '';
   });
 

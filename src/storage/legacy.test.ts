@@ -209,21 +209,25 @@ describe('damaged orders in a backup', () => {
     const legacy = legacySnapshot();
     const good = legacy.orders[0];
     const noPlayers = { ...good, id: 'ord_no_players', input: { ...good.input, players: undefined } };
-    const badVersion = {
-      ...good,
-      id: 'ord_bad_version',
-      versions: [{ ...good.versions[0], players: undefined }],
-    };
     const raw = JSON.stringify({
       schemaVersion: 1,
       app: 'darts-league-order',
       exportedAt: '2026-01-01',
-      data: { ...legacy, orders: [good, noPlayers, badVersion] },
+      data: { ...legacy, orders: [good, noPlayers] },
     });
     const parsed = parseBackup(raw);
     expect(parsed.ok).toBe(true);
     if (!parsed.ok) return;
     expect(parsed.snapshot.orders.map((order) => order.id)).toEqual(['ord_legacy']);
-    expect(parsed.warnings.some((warning) => warning.includes('2 件'))).toBe(true);
+    expect(parsed.warnings.some((warning) => warning.includes('1 件'))).toBe(true);
+  });
+
+  it('refuses the file when a confirmed version is damaged, instead of dropping the order with its history', () => {
+    const legacy = legacySnapshot();
+    const good = legacy.orders[0];
+    const badVersion = { ...good, id: 'ord_bad_version', versions: [{ ...good.versions[0], players: undefined }] };
+    const parsed = parseBackup(JSON.stringify({ schemaVersion: 1, app: 'darts-league-order', exportedAt: '2026-01-01', data: { ...legacy, orders: [good, badVersion] } }));
+    expect(parsed.ok).toBe(false);
+    if (!parsed.ok) expect(parsed.errors.join()).toContain('確定版 v1');
   });
 });

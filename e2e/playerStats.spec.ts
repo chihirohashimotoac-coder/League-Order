@@ -150,6 +150,8 @@ test.describe('選手ページ', () => {
     await expect(page.getByTestId('unsave-me')).toBeVisible();
     await page.getByRole('button', { name: '注目選手に追加' }).click();
     await expect(page.getByRole('button', { name: '注目選手から外す' })).toBeVisible();
+    // 表示は保存より先に変わる。保存先に入ってから読み込み直す。
+    await expect.poll(() => storedFollowed(page)).toEqual(['A1']);
     await page.reload();
     await expect(page.getByTestId('unsave-me')).toBeVisible();
     await tabBar(page).getByRole('button', { name: 'ホーム', exact: true }).click();
@@ -178,9 +180,10 @@ test.describe('選手ページ', () => {
           const db = open.result;
           const tx = db.transaction('settings', 'readwrite');
           const store = tx.objectStore('settings');
-          const get = store.getAll();
+          // settings には設定の行 (`app`) のほかに、データの世代の行もある。
+          const get = store.get('app');
           get.onsuccess = () => {
-            const row = (get.result as Record<string, unknown>[])[0] ?? { id: 'app' };
+            const row = (get.result as Record<string, unknown> | undefined) ?? { id: 'app' };
             store.put({ ...row, followed: [{ name: 'A1', team: 'Arrows' }], watch: { kind: 'league', id: 'lg_l3hI_3397', title: 'ATDO' } });
           };
           tx.oncomplete = () => resolve();
@@ -197,6 +200,24 @@ test.describe('選手ページ', () => {
     await expect(page.getByRole('button', { name: '注目選手に追加' })).toBeVisible();
   });
 });
+
+/** 保存先 (IndexedDB) の設定に入っている注目選手の名前。 */
+const storedFollowed = (page: Page): Promise<string[]> =>
+  page.evaluate(
+    () =>
+      new Promise<string[]>((resolve, reject) => {
+        const open = indexedDB.open('darts-league-order');
+        open.onerror = () => reject(open.error);
+        open.onsuccess = () => {
+          const get = open.result.transaction('settings').objectStore('settings').get('app');
+          get.onerror = () => reject(get.error);
+          get.onsuccess = () => {
+            open.result.close();
+            resolve(((get.result as { followed?: { name: string }[] } | undefined)?.followed ?? []).map((entry) => entry.name));
+          };
+        };
+      }),
+  );
 
 /** 試合一覧のうち、観戦の古い順の一覧 (`fields` 付き・昇順) と、分析のゲーム一覧 (`fields` なし) を見分ける。 */
 const isOldestList = (operation: string, q?: URLSearchParams): boolean => operation === 'match/list' && q?.get('tmid__regex') === '_lg_' && q.get('order') === 'asc' && !!q.get('fields');

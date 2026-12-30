@@ -1249,6 +1249,44 @@ input[type='range'] {
   margin-top: 1px;
 }
 
+/* チームの切り替えの結果を待っている間。シートの上にも、通知 (画面の上) と重ならない所に出す。すぐ決まるときは見せず、画面もずらさない。 */
+.notice.team-switching {
+  position: fixed;
+  bottom: calc(var(--nav-height) + 12px + var(--safe-bottom));
+  left: 12px;
+  right: 12px;
+  z-index: 65;
+  max-width: 480px;
+  margin-inline: auto;
+  animation: team-switching 0s 0.25s both;
+}
+
+@keyframes team-switching {
+  from {
+    visibility: hidden;
+  }
+}
+
+.notice.unsaved-changes {
+  flex-direction: column;
+  gap: 4px;
+}
+
+.notice.unsaved-changes ul {
+  width: 100%;
+  padding: 0;
+  list-style: none;
+}
+
+.notice.unsaved-changes li {
+  gap: 8px;
+}
+
+.notice.unsaved-changes li > :first-child {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
 .notice ul {
   margin: 4px 0 0;
   padding-left: 18px;

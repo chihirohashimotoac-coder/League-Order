@@ -85,7 +85,10 @@ function AnalyticsBody({
   const [othersPart, setOthersPart] = useState<OthersPart>((restore?.othersPart as OthersPart | undefined) ?? 'others');
   const compareState = useRef<CompareState | null>(null);
   const [compareBlocked, setCompareBlocked] = useState(false);
-  const [savedAt, setSavedAt] = useState<number | null>(saved?.savedAt ?? null);
+  const [savedAt, setSavedAt] = useState<number | null>(
+    // 画面の設定に、保存に失敗した条件が残っていることがある: 確かめられないときは「保存済み」と言わない。
+    store.unsaved.some((change) => change.key === 'settings') ? null : (saved?.savedAt ?? null),
+  );
   const scope = effectiveScope(mainScope, othersPart);
   const [focusSummary, setFocusSummaryState] = useState<FocusSummary | null>(null);
   const setFocusSummary = useCallback((next: FocusSummary | null) => {
@@ -264,9 +267,12 @@ function AnalyticsBody({
                     savedAt: now,
                   };
                   // 同じリーグ・同じチームの条件だけを置き換える (別のチームの保存は残す)。
-                  const others = (store.settings.analyticsCompare ?? []).filter((held) => !(held.leagueId === binding.leagueId && (held.teamId ?? '') === binding.lastTeamId));
-                  store.updateSettings({ analyticsCompare: [entry, ...others].slice(0, MAX_SAVED_COMPARES) });
-                  setSavedAt(now);
+                  void store
+                    .updateSettings(({ analyticsCompare = [] }) => {
+                      const others = analyticsCompare.filter((held) => !(held.leagueId === binding.leagueId && (held.teamId ?? '') === binding.lastTeamId));
+                      return { analyticsCompare: [entry, ...others].slice(0, MAX_SAVED_COMPARES) };
+                    })
+                    .then((stored) => setSavedAt(stored ? now : null));
                 }}
               >
                 比較条件を保存
@@ -354,7 +360,7 @@ export default function AnalyticsPage({
   const [acceptedCandidate, setAcceptedCandidate] = useState<number | null>(null);
   const useCandidate = !!picked.candidate && acceptedCandidate === picked.candidate.savedAt;
   const saved = picked.saved ?? (useCandidate ? picked.candidate : null);
-  const setTarget = (next: AnalyticsTarget | undefined): void => store.updateSettings({ analytics: next });
+  const setTarget = (next: AnalyticsTarget | undefined): void => void store.updateSettings({ analytics: next });
 
   const bar = (
     <TargetBar

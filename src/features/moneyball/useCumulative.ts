@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react';
-import { describeN01Error } from '../../integrations/n01/client';
 import { previousSeasons } from '../../integrations/n01/seasonResolver';
 import type { N01TournamentSummary } from '../../integrations/n01/types';
+import { describeMatchError } from '../matches/api';
 import type { MatchesApi } from '../matches/api';
 import { seasonGamesGap } from '../matches/ui/useMatchContext';
 import type { SeasonData } from '../matches/ui/useMatchContext';
@@ -10,7 +10,7 @@ import type { CumulativeSnapshot } from './cache';
 import { PARTIAL } from './completeness';
 import { CUMULATIVE_SEASONS } from './config';
 import { computeCumulative } from './cumulative';
-import { buildRecord, loadPastSeasons } from './cumulativeLoader';
+import { buildRecord, loadPastSeasons, orNull } from './cumulativeLoader';
 import type { MoneyballLeagueResult } from './types';
 import type { MoneyballView } from './useMoneyball';
 
@@ -81,9 +81,9 @@ export function useCumulativeMoneyball({
     let alive = true;
     const controller = new AbortController();
     const run = async (): Promise<void> => {
-      const rows = await api.playerStats(tournamentId).catch(() => null);
+      const rows = await api.playerStats(tournamentId).catch(orNull);
       if (!alive) return;
-      const roster = await api.roster(tournamentId).catch(() => null);
+      const roster = await api.roster(tournamentId).catch(orNull);
       if (!alive) return;
       const savedAt = Math.min(season.gamesReadAt ?? 0, api.documentsReadAt(tournamentId));
       const latest = buildRecord(leagueId, { season: season.season, games: season.games, unsureGames: season.unsureGames, unreadableGames: season.unreadableGames, listComplete: !season.truncated }, rows, roster, savedAt);
@@ -119,7 +119,7 @@ export function useCumulativeMoneyball({
       }
       await pruneLeagues(leagueId, controller.signal);
     };
-    run().catch((e: unknown) => alive && setError({ key, message: describeN01Error(e) }));
+    run().catch((e: unknown) => alive && setError({ key, message: describeMatchError(e) }));
     return () => {
       alive = false;
       controller.abort();
@@ -135,7 +135,11 @@ export function useCumulativeMoneyball({
   const short = `直近${want}シーズン分を探し切れませんでした。`;
   const partial = current && !current.complete ? (current.withoutStats ? `3DA を取得できないため、勝負強さは表示できません (${current.withoutStats})。` : current.short ? short : PARTIAL) : null;
   const problem = failure ?? (season && !season.pending ? gap : null) ?? failed ?? partial;
-  const retry = failed || partial ? () => setAttempt((n) => n + 1) : undefined;
+  const again = (): void => {
+    api.renewBudget();
+    setAttempt((n) => n + 1);
+  };
+  const retry = failed || partial ? again : undefined;
 
   if (current && !(partial && snapshot)) {
     const mismatched = current.result.skipped.size_mismatch;

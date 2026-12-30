@@ -377,7 +377,7 @@ describe('an order record whose team does not match its line-up (written by the 
       versions: finalized ? [createVersion(input, result.candidates[0], match, [], 1)] : [],
       seasonApplied: false,
     });
-    await repository.saveSettings({ ...DEFAULT_SETTINGS, activeTeamId: TEAM_B });
+    await repository.updateSettings(() => ({ ...DEFAULT_SETTINGS, activeTeamId: TEAM_B }));
     resetBackendCache();
 
     const user = userEvent.setup();

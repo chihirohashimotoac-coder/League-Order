@@ -19,7 +19,7 @@ beforeEach(() => {
     options = given;
     return updateSW;
   });
-  Object.defineProperty(navigator, 'serviceWorker', { configurable: true, value: {} });
+  Object.defineProperty(navigator, 'serviceWorker', { configurable: true, value: new EventTarget() });
 });
 
 afterEach(() => {
@@ -57,5 +57,42 @@ describe('service worker updates', () => {
     const unsubscribe = pwa.onUpdateAvailable(late);
     expect(late).toHaveBeenCalledTimes(1);
     unsubscribe();
+  });
+
+  it('別のタブが更新したとき、この画面を勝手に再読み込みせず、更新の案内を出す', async () => {
+    // vite-plugin-pwa (workbox-window) は、待機中の更新を知った全タブを controllerchange で再読み込みする。
+    const reload = vi.fn();
+    registerSW.mockImplementation((given) => {
+      options = given;
+      navigator.serviceWorker.addEventListener('controllerchange', reload);
+      return updateSW;
+    });
+    const pwa = await import('./pwa');
+    pwa.initServiceWorker();
+    const seen: (() => void)[] = [];
+    pwa.onUpdateAvailable((apply) => seen.push(apply));
+    options.onNeedRefresh?.();
+    navigator.serviceWorker.dispatchEvent(new Event('controllerchange'));
+    expect(reload).not.toHaveBeenCalled();
+    // もう待機中の版はないので、案内のボタンは再読み込みに替わる。
+    expect(seen).toHaveLength(2);
+    expect(updateSW).not.toHaveBeenCalled();
+  });
+
+  it('この画面で更新を選んだときは、新しい版に切り替わったら再読み込みする', async () => {
+    const reload = vi.fn();
+    registerSW.mockImplementation((given) => {
+      options = given;
+      navigator.serviceWorker.addEventListener('controllerchange', reload);
+      return updateSW;
+    });
+    const pwa = await import('./pwa');
+    pwa.initServiceWorker();
+    let apply = (): void => undefined;
+    pwa.onUpdateAvailable((next) => (apply = next));
+    options.onNeedRefresh?.();
+    apply();
+    navigator.serviceWorker.dispatchEvent(new Event('controllerchange'));
+    expect(reload).toHaveBeenCalledTimes(1);
   });
 });

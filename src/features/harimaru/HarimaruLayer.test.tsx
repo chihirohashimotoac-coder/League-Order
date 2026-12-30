@@ -1,7 +1,7 @@
 import { act, cleanup, render } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { HarimaruLayer } from './HarimaruLayer';
-import { resetHarimaruPreferenceForTests, saveHarimaruEnabled } from './preference';
+import { resetHarimaruPreference, saveHarimaruEnabled } from './preference';
 
 /** 画像の読み込みを手で成功・失敗させる。 */
 class FakeImage {
@@ -38,7 +38,7 @@ afterEach(() => {
   cleanup();
   vi.unstubAllGlobals();
   window.localStorage.clear();
-  resetHarimaruPreferenceForTests();
+  resetHarimaruPreference();
   mediaListeners.clear();
   document.body.innerHTML = '';
 });

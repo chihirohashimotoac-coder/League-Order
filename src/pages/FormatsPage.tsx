@@ -81,10 +81,10 @@ export function FormatsPage({ initialEditId = null }: { initialEditId?: string |
 
   // A copy is always a manual format: the n01 source and game metadata stay with the
   // managed original, which keeps being rewritten by every sync.
-  const duplicate = (format: LeagueFormat): void => {
+  const duplicate = async (format: LeagueFormat): Promise<void> => {
     // Game ids change, but rules are per category (Singles, 01 …), never per game, so they
     // carry over to a copy unchanged.
-    store.saveFormat({
+    const saved = await store.saveFormat({
       ...format,
       id: createId('fmt'),
       name: format.source ? `${format.name} (手動)` : `${format.name} のコピー`,
@@ -93,7 +93,7 @@ export function FormatsPage({ initialEditId = null }: { initialEditId?: string |
       source: undefined,
       leagueRules: leagueRulesSnapshot(format.leagueRules),
     });
-    toast.show(format.source ? '手動フォーマットとしてコピーしました' : '複製しました', 'ok');
+    if (saved) toast.show(format.source ? '手動フォーマットとしてコピーしました' : '複製しました', 'ok');
   };
 
   return (
@@ -166,7 +166,7 @@ export function FormatsPage({ initialEditId = null }: { initialEditId?: string |
           format={editing}
           isNew={!store.teamFormats.some((candidate) => candidate.id === editing.id)}
           onClose={() => setEditing(null)}
-          onSave={(format, ruleText) => {
+          onSave={async (format, ruleText) => {
             const issues = validateFormat(format.games);
             if (issues.length > 0) {
               toast.show(issues[0].message, 'error');
@@ -178,9 +178,10 @@ export function FormatsPage({ initialEditId = null }: { initialEditId?: string |
               return;
             }
             // Clearing every input removes the rules (`undefined`), never leaves an empty set.
-            store.saveFormat({ ...format, games: renumber(format.games), leagueRules: rules.rules });
+            const isNew = !store.teamFormats.some((candidate) => candidate.id === editing.id);
             setEditing(null);
-            toast.show('保存しました', 'ok');
+            const next = { ...format, games: renumber(format.games), leagueRules: rules.rules };
+            if (await store.saveFormat(next, isNew ? null : editing)) toast.show('保存しました', 'ok');
           }}
           onDelete={() => {
             setConfirmDelete(editing);
@@ -207,10 +208,9 @@ export function FormatsPage({ initialEditId = null }: { initialEditId?: string |
           confirmLabel="削除する"
           destructive
           onCancel={() => setConfirmDelete(null)}
-          onConfirm={() => {
-            store.deleteFormat(confirmDelete.id);
-            toast.show('削除しました', 'ok');
+          onConfirm={async () => {
             setConfirmDelete(null);
+            if (await store.deleteFormat(confirmDelete.id)) toast.show('削除しました', 'ok');
           }}
         />
       ) : null}

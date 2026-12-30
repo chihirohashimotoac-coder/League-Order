@@ -20,7 +20,8 @@ League Order は、アレンジ（上がり方・残し方）の判断を **01 A
 - 01AS は自身の Service Worker（スコープ `/01ArrangementSupport/`）と更新案内を持つ。League Order の
   Service Worker（スコープ `/League-Order/`）とは別で、互いのキャッシュ・更新に干渉しない。
 - 両アプリは同じオリジン（`chihirohashimotoac-coder.github.io`）にあるが、localStorage のキーは
-  01AS が `oas.*`、League Order が `league-order:*` で重ならない。
+  01AS が `oas.*`、League Order が `league-order:*`・`darts-league-order:*` で重ならない。ただし**隔離ではない**: 同じオリジンの
+  コードは互いの保存領域に触れられる。分離の計画は `docs/ARRANGE_ISOLATION.md`。
 - **評価エンジンの版の確認**（`engineClient.ts`）: 評価・表の問い合わせのたびに（60 秒に 1 回まで）、01AS が公開する
   `engine-version.json`（`{protocol, appVersion, commit, supportedVersions}`）を `cache: 'no-cache'`・Cookie なしで読む。
   - 読み込み済みのエンジンと commit が違えば、次の問い合わせから `engine.html?v=<commit>` を新しく読み込む（URL に
@@ -51,7 +52,7 @@ League Order は、アレンジ（上がり方・残し方）の判断を **01 A
   「単体アプリで開く ↗」を示す。本番では両アプリが同一オリジンなので、iframe の
   `#root` に 01AS の画面が描かれるまで読み込み中とし、`#root` が無い・ページを読めない（ブラウザのエラーページ）・
   12 秒たっても空（スクリプトの失敗）のときは、読み込めなかったと表示する。別オリジンに向けたビルドでは中を
-  確かめられないので、読み込み完了で表示する。
+  読まず、01AS からの起動の通知を待つ（`docs/ARRANGE_ISOLATION.md` §3。いまの公開構成では使わない）。
 - LO の「更新」や練習画面の「再読み込み」は、01AS 単体で再読み込みするのと同じ扱い。TRAINING・SIMULATION の
   途中経過は 01AS が保存して再開でき、CHECKOUT・SETUP の入力（残り点の 1 つの数字）は単体と同じく残らない。
 - 戻る操作（ブラウザ・Android の戻る）: 開いたときに履歴を 1 件積み、戻るで開く前の画面へ戻る

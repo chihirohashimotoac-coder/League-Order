@@ -508,7 +508,7 @@ SETTINGS   重み微調整 / 制約モード / Import / Export / チーム切替
 
 ## 10. Storage 設計 (仕様 §23)
 
-IndexedDB (DB 名 `darts-league-order`, version 1) に以下のストアを持つ。
+IndexedDB (DB 名 `darts-league-order`, version 3) に以下のストアを持つ。
 
 | Store | key | index |
 |---|---|---|
@@ -522,6 +522,7 @@ IndexedDB (DB 名 `darts-league-order`, version 1) に以下のストアを持�
 
 - ブラウザが IndexedDB を使えない場合は **localStorage フォールバック** →
   それも不可なら **インメモリ** に自動縮退する (同一 Repository インターフェース)。
+  既存のデータベースがありうるのに開けないときは縮退せず、再試行の画面を出す (空の保存先で始めない)。
 - JSON Export / Import: 全ストアを 1 つの `BackupFile { schemaVersion, exportedAt, data }`
   にまとめる。Import は全置換 (`replace`) のみ。IndexedDB では 1 回のトランザクションで書き込み、失敗したときは元のデータが残る。localStorage では書いたストアを元の値に書き戻す (保存先そのものが途中で使えなくなると戻せないことがある。そのときも「保存に失敗しました」を表示する)。
 - Import 時はスキーマ検証を行い、不正なら明示エラー (部分適用しない)。

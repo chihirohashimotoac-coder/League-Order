@@ -99,6 +99,43 @@ const cache: N01SyncSnapshot = {
   pprCount: 1,
 };
 
+describe('遅れて終わった同期', () => {
+  it('後から計画した同期がすでに保存されていれば、古い計画では上書きしない (新しい選手がいなくても)', async () => {
+    const repository = new Repository(new MemoryBackend());
+    await repository.replaceAll({ teams: [team], players: [player], formats: [], pairs: [], orders: [], seasonCommits: [], settings: DEFAULT_SETTINGS });
+    const plan = (at: number) => ({
+      team: { ...team, n01: { ...team.n01!, lastSuccessfulSyncAt: at } },
+      players: [],
+      format,
+      cache: [{ ...cache, fetchedAt: at }],
+      base: { team, players: [player], syncedAt: 2 },
+    });
+    await repository.applyN01Sync(plan(20));
+    await expect(repository.applyN01Sync(plan(10))).rejects.toMatchObject({ kind: 'conflict' });
+    expect((await repository.loadAll()).teams[0].n01!.lastSuccessfulSyncAt).toBe(20);
+    expect((await repository.loadN01Cache())[0]).toMatchObject({ fetchedAt: 20 });
+  });
+});
+
+describe('古い取得結果の再計画', () => {
+  it('保存する時刻が新しくても、先に保存された同期より前に取得した結果では上書きしない', async () => {
+    const repository = new Repository(new MemoryBackend());
+    await repository.replaceAll({ teams: [team], players: [player], formats: [], pairs: [], orders: [], seasonCommits: [], settings: DEFAULT_SETTINGS });
+    const plan = (at: number, fetchedAt: number, syncedAt: number) => ({
+      team: { ...team, n01: { ...team.n01!, lastSuccessfulSyncAt: at } },
+      players: [],
+      format,
+      cache: [{ ...cache, fetchedAt }],
+      base: { team, players: [player], syncedAt },
+    });
+    await repository.applyN01Sync(plan(20, 20, 2));
+    await expect(repository.applyN01Sync(plan(30, 10, 20))).rejects.toMatchObject({ kind: 'conflict' });
+    expect((await repository.loadN01Cache())[0]).toMatchObject({ fetchedAt: 20 });
+    // 同じ取得結果の答え直しは通る。
+    await repository.applyN01Sync(plan(31, 20, 20));
+  });
+});
+
 describe('IndexedDB v3 (n01Cache)', () => {
   it('upgrades a v2 database in place, keeping its data', async () => {
     await new Promise<void>((resolve, reject) => {
@@ -131,7 +168,7 @@ describe('IndexedDB v3 (n01Cache)', () => {
     const backend = await openBackend();
     await backend.clearAll();
     const repository = new Repository(backend);
-    await repository.applyN01Sync({ team, players: [player], format, cache: [cache] });
+    await repository.applyN01Sync({ team, players: [player], format, cache: [cache], base: null });
     const loaded = await repository.loadAll();
     expect(loaded.teams[0].n01).toEqual(team.n01);
     expect(loaded.players[0].n01).toEqual(player.n01);
@@ -141,20 +178,20 @@ describe('IndexedDB v3 (n01Cache)', () => {
     // A record without a key makes IndexedDB abort the transaction: nothing lands.
     const renamed = { ...team, name: 'renamed' };
     await expect(
-      repository.applyN01Sync({ team: renamed, players: [{ ...player, id: undefined } as unknown as Player], format, cache: [] }),
+      repository.applyN01Sync({ team: renamed, players: [{ ...player, id: undefined } as unknown as Player], format, cache: [], base: null }),
     ).rejects.toBeTruthy();
     expect((await repository.loadAll()).teams[0].name).toBe('kalavinka');
   });
 
   it('deleting a team removes its cached n01 data too', async () => {
     const repository = new Repository(await openBackend());
-    await repository.deleteTeam('team_n', (await repository.loadAll()).settings);
+    await repository.deleteTeam('team_n');
     expect(await repository.loadN01Cache()).toEqual([]);
   });
 
   it('the memory fallback applies a batch with the same result', async () => {
     const repository = new Repository(new MemoryBackend());
-    await repository.applyN01Sync({ team, players: [player], format, cache: [cache] });
+    await repository.applyN01Sync({ team, players: [player], format, cache: [cache], base: null });
     expect((await repository.loadAll()).players[0].pprSource).toBe('manual');
     expect(await repository.loadN01Cache()).toHaveLength(1);
   });
