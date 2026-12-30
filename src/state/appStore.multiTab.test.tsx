@@ -5,6 +5,7 @@ import { AppStoreProvider, useAppStore, type AppStore } from './appStore';
 import { ToastProvider } from '../components/ui';
 import { openBackend, resetBackendCache } from '../storage/db';
 import { Repository } from '../storage/repository';
+import { parseBackup, serialiseBackup } from '../storage/backup';
 import { buildSeed } from '../storage/seed';
 import { finalizedOrder, revised } from '../test/seasonFixtures';
 
@@ -285,5 +286,117 @@ describe('2 つのタブからの保存', () => {
     });
     await waitFor(async () => expect((await stored()).settings.activeTeamId).toBe('team_other'));
     expect((await stored()).settings.lastPreset).toBe('WIN_FIRST');
+  });
+
+  it('別のタブの反映の後に書き出しても、累計・オーダー・台帳がそろい、復元して再び反映しても二重に数えない', async () => {
+    const a = await openTab();
+    const b = await openTab();
+    await act(async () => {
+      const order = orderOf(a(), 'ord_a');
+      await a().commitSeason(order, order.versions[0]);
+    });
+    await act(async () => {
+      const order = orderOf(b(), 'ord_b');
+      await b().commitSeason(order, order.versions[0]);
+    });
+    const file = parseBackup(serialiseBackup((await b().exportSnapshot()).snapshot));
+    if (!file.ok) throw new Error(file.errors.join());
+    expect(file.snapshot.seasonCommits).toHaveLength(2);
+    await act(async () => b().replaceEverything(file.snapshot));
+    await act(async () => {
+      const order = orderOf(b(), 'ord_a');
+      expect((await b().commitSeason(order, order.versions[0])).noop).toBe(true);
+    });
+    expect(playerIn(await stored()).seasonAppearances).toBe(4);
+  });
+
+  it('保存に失敗した変更は書き出しに残し、累計と台帳は保存済みの値でそろえる', async () => {
+    const a = await openTab();
+    const b = await openTab();
+    await act(async () => {
+      const order = orderOf(a(), 'ord_a');
+      await a().commitSeason(order, order.versions[0]);
+    });
+    const put = IDBObjectStore.prototype.put;
+    IDBObjectStore.prototype.put = () => {
+      throw new DOMException('quota', 'QuotaExceededError');
+    };
+    try {
+      await act(async () => {
+        expect(await b().savePlayer({ ...playerIn(b()), name: '保存できない改名' })).toBe(false);
+      });
+    } finally {
+      IDBObjectStore.prototype.put = put;
+    }
+    const { snapshot, unsaved } = await b().exportSnapshot();
+    expect(unsaved).toBe(true);
+    expect(playerIn(snapshot)).toMatchObject({ name: '保存できない改名', seasonAppearances: 2 });
+    expect(snapshot.seasonCommits.map((commit) => commit.id)).toEqual(['ord_a']);
+    expect(parseBackup(serialiseBackup(snapshot)).ok).toBe(true);
+  });
+
+  it('保存が競合して読み直しても、この画面のチームは別のタブの切り替えに引きずられない', async () => {
+    const a = await openTab();
+    const b = await openTab();
+    const other = { id: 'team_other', name: '別のチーム', createdAt: 9 };
+    const order = orderOf(b(), 'ord_a');
+    await act(async () => {
+      await a().saveTeam(other, null);
+      await a().saveOrder({ ...orderOf(a(), 'ord_a'), title: '先の保存', updatedAt: 50 }, orderOf(a(), 'ord_a'));
+      await a().setActiveTeam(other.id);
+    });
+    await act(async () => {
+      expect((await b().saveOrder({ ...order, updatedAt: 60 }, order)).status).toBe('refused');
+    });
+    expect(orderOf(b(), 'ord_a').title).toBe('先の保存');
+    expect(b().activeTeamId).toBe(seed.teams[0].id);
+  });
+
+  it('使用中のチームが別のタブで削除されていたら、画面を切り替えずに読み直しを案内する', async () => {
+    const a = await openTab();
+    const b = await openTab();
+    const order = orderOf(b(), 'ord_a');
+    await act(async () => {
+      await a().saveTeam({ id: 'team_other', name: '別のチーム', createdAt: 9 }, null);
+      await a().deleteTeam(seed.teams[0].id);
+    });
+    await act(async () => {
+      expect((await b().saveOrder({ ...order, updatedAt: 60 }, order)).status).toBe('refused');
+    });
+    expect(b().activeTeamId).toBe(seed.teams[0].id);
+    expect(b().outdated).toBe(true);
+    await act(async () => b().reload());
+    expect(b().activeTeamId).toBe('team_other');
+  });
+
+  it('置き換えの確定後の後始末に失敗しても、画面は新しいデータになる', async () => {
+    const a = await openTab();
+    const before = a().dataset;
+    await act(async () => {
+      await a().replaceEverything({ ...seed, teams: [], players: [], orders: [] }, {
+        onStored: () => {
+          throw new DOMException('no', 'SecurityError');
+        },
+      });
+    });
+    expect(a().teams).toEqual([]);
+    expect(a().dataset).toBe(before + 1);
+  });
+
+  it('設定は、保存先で決まった値を画面に出す (使用中のチームはこの画面のまま)', async () => {
+    const a = await openTab();
+    const b = await openTab();
+    const add = (name: string) => (latest: AppStore['settings']) =>
+      (latest.followed ?? []).length >= 1 ? {} : { followed: [{ name, team: null }] };
+    await act(async () => {
+      await a().updateSettings(add('先'));
+      await a().updateSettings({ activeTeamId: 'team_other' });
+    });
+    await act(async () => {
+      await b().updateSettings(add('後'));
+    });
+    expect((await stored()).settings.followed?.map((entry) => entry.name)).toEqual(['先']);
+    expect(b().settings.followed?.map((entry) => entry.name)).toEqual(['先']);
+    expect(b().activeTeamId).toBe(seed.teams[0].id);
   });
 });

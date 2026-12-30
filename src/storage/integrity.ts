@@ -4,18 +4,21 @@ import type { Snapshot } from './repository';
 
 type SeasonData = Pick<Snapshot, 'teams' | 'players' | 'orders' | 'seasonCommits'>;
 
-function problemOf(commit: SeasonCommit, { orders }: SeasonData): string | null {
+function problemOf(commit: SeasonCommit, { orders, players }: SeasonData): string | null {
   const order = orders.find((entry) => entry.id === commit.id);
   if (!order) return '反映元のオーダーがありません';
   if (order.teamId !== commit.teamId || order.input.teamId !== commit.teamId) return 'オーダーとチームが一致しません';
+  // 名簿から削除された選手は問わない (取り消しても、動かす累計がない)。
+  const counted = new Set(commit.appearances.map((record) => record.playerId));
+  if (players.some((player) => counted.has(player.id) && player.teamId !== commit.teamId)) return '反映した選手が、名簿では別のチームにいます';
   const version = order.versions.find((entry) => entry.version === commit.committedVersion);
   if (!version) return `反映した確定版 v${commit.committedVersion} がオーダーにありません`;
   const guests = new Set(version.players.filter((player) => player.guest).map((player) => player.id));
   const find = (list: readonly AppearanceRecord[], id: string): AppearanceRecord | undefined => list.find((record) => record.playerId === id);
   // 助っ人は累計に数えない。助っ人を除くようになる前の台帳には残っていることがあるので、その分は問わない。
-  const counted = version.appearances.filter((record) => !guests.has(record.playerId));
+  const expected = version.appearances.filter((record) => !guests.has(record.playerId));
   const same = (a: AppearanceRecord, b: AppearanceRecord | undefined): boolean => a.count === b?.count && sameValue(a.byKind, b.byKind);
-  if (!counted.every((record) => same(record, find(commit.appearances, record.playerId))) || !commit.appearances.every((record) => same(record, find(version.appearances, record.playerId)))) {
+  if (!expected.every((record) => same(record, find(commit.appearances, record.playerId))) || !commit.appearances.every((record) => same(record, find(version.appearances, record.playerId)))) {
     return `反映した回数が確定版 v${commit.committedVersion} と一致しません`;
   }
   return null;
@@ -41,4 +44,24 @@ export function totalsBelowLedger(data: SeasonData): string[] {
   return data.players
     .filter((player) => player.seasonAppearances < (sums.get(player.id) ?? 0))
     .map((player) => `${player.name} のシーズン累計 ${player.seasonAppearances} 回が、台帳の合計 ${sums.get(player.id)} 回より少なくなっています。手で直した値でなければ、累計を確認してください。`);
+}
+
+/**
+ * 保存できていない変更が残る画面の控え。編集の内容は画面のものを使い、別のタブも動かす累計・台帳と、
+ * 台帳の元のオーダーは保存先の値にそろえる (混ざると、復元した後に同じ出場をもう一度数えてしまう)。
+ */
+export function rescueSnapshot(screen: Snapshot, stored: Snapshot): Snapshot {
+  const totals = new Map(stored.players.map((player) => [player.id, player]));
+  const committed = new Map(stored.seasonCommits.map((commit) => [commit.id, commit.committedVersion]));
+  const orders = screen.orders.filter((order) => !committed.has(order.id) || order.versions.some((version) => version.version === committed.get(order.id)));
+  const kept = new Set(orders.map((order) => order.id));
+  return {
+    ...screen,
+    players: screen.players.map((player) => {
+      const known = totals.get(player.id);
+      return known ? { ...player, seasonAppearances: known.seasonAppearances, seasonAppearancesByKind: known.seasonAppearancesByKind } : player;
+    }),
+    orders: [...orders, ...stored.orders.filter((order) => committed.has(order.id) && !kept.has(order.id))].map((order) => ({ ...order, seasonApplied: committed.has(order.id) })),
+    seasonCommits: stored.seasonCommits,
+  };
 }

@@ -48,8 +48,8 @@ export async function clearDeviceData(kind: BackendKind | null): Promise<string[
       removeKeys(kind);
     }],
   ];
-  // IndexedDB を使えない環境では、キャッシュも端末に残っていない。
-  if (kind === 'indexeddb') {
+  // キャッシュは本体とは別のデータベース: 本体が localStorage に退避していても、残っていることがある。
+  if (typeof indexedDB !== 'undefined') {
     areas.push(
       ['分析のキャッシュ', async () => (await import('../features/analytics/cache/analyticsCache')).clearAnalyticsDatabase()],
       ['Elo+ のキャッシュ', async () => (await import('../features/moneyball/cache')).clearMoneyballDatabase()],
@@ -66,12 +66,15 @@ export async function clearDeviceData(kind: BackendKind | null): Promise<string[
   return failed;
 }
 
-/** 本体の削除まで終わった後: このタブの表示と、覚えている値を初期値に戻す。 */
+/** 本体の削除まで終わった後: このタブの表示と、覚えている値を初期値に戻す。1 つの失敗で、残りをやめない。 */
 export function resetDeviceState(): void {
-  adoptDeviceTicket();
-  resetHarimaruPreference();
-  resetArrangeReviewPreference();
-  resetWhatsNew();
-  applyTheme(readTheme());
-  replaceWatchLink(null);
+  const steps = [adoptDeviceTicket, resetHarimaruPreference, resetArrangeReviewPreference, resetWhatsNew, () => applyTheme(readTheme()), () => replaceWatchLink(null)];
+  for (const step of steps) {
+    try {
+      step();
+    } catch (error) {
+      // 保存したデータは削除済み。残るのはこのタブの表示だけで、開き直せば初期値になる。
+      console.error('表示を初期値に戻せませんでした', error);
+    }
+  }
 }

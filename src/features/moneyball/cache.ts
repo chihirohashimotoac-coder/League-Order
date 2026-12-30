@@ -56,7 +56,19 @@ async function openDb(): Promise<IDBDatabase> {
     if (!stores.contains(SEASONS)) open.result.createObjectStore(SEASONS, { keyPath: 'key' });
     if (!stores.contains(CUMULATIVES)) open.result.createObjectStore(CUMULATIVES, { keyPath: 'key' });
   };
-  return done(open);
+  return new Promise((resolve, reject) => {
+    let refused = false;
+    open.onsuccess = () => {
+      if (refused) open.result.close();
+      else resolve(open.result);
+    };
+    open.onerror = () => reject(open.error);
+    // 別のタブの古い接続が閉じるのを待ち続けない。待った後に開けた接続は、残さず閉じる。
+    open.onblocked = () => {
+      refused = true;
+      reject(new Error('IndexedDB open blocked'));
+    };
+  });
 }
 
 async function withDb<T>(run: (db: IDBDatabase) => Promise<T>): Promise<T | null> {

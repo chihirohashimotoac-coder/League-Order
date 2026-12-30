@@ -6,8 +6,10 @@ import { DEFAULT_OPTIMIZER_SETTINGS, DEFAULT_WEIGHTS } from '../domain/orders/pr
 import { parseBackup, serialiseBackup } from '../storage/backup';
 import { downloadText } from '../share';
 import { useAppStore } from '../state/appStore';
+import { adoptDeviceTicket } from '../storage/deviceTicket';
 import { RESET_TARGETS, clearDeviceData, resetDeviceState } from '../state/deviceReset';
 import { ledgerProblems, totalsBelowLedger } from '../storage/integrity';
+import { StorageRefusal } from '../storage/db';
 import { DEFAULT_SETTINGS } from '../storage/repository';
 import { Accordion, Card, ConfirmDialog, RadioCards, Stepper, useToast } from '../components/ui';
 import { BarChart } from '../components/motion';
@@ -42,8 +44,12 @@ export function SettingsPage(): React.JSX.Element {
   const toast = useToast();
   const fileInput = useRef<HTMLInputElement>(null);
   const [pendingImport, setPendingImport] = useState<{
-    snapshot: Parameters<typeof store.replaceEverything>[0];
+    snapshot: BackupSnapshot;
     warnings: string[];
+    /** 確認に示している、この端末の (保存先の) 今の内容。 */
+    seen: BackupSnapshot;
+    /** 置き換えなかった理由 (示した後に別のタブで変わったなど)。 */
+    refused?: string;
   } | null>(null);
   const [confirmReset, setConfirmReset] = useState(false);
   const [resetFailure, setResetFailure] = useState<string | null>(null);
@@ -80,25 +86,67 @@ export function SettingsPage(): React.JSX.Element {
       setImportErrors(result.errors);
       return;
     }
-    setPendingImport({ snapshot: result.snapshot, warnings: result.warnings });
+    try {
+      setPendingImport({ snapshot: result.snapshot, warnings: result.warnings, seen: await store.storedSnapshot() });
+    } catch (error) {
+      setImportErrors([error instanceof StorageRefusal ? error.message : 'この端末のデータを読み取れないため、置き換える前の確認ができません。もう一度お試しください。']);
+    }
+  };
+
+  const restore = async (pending: NonNullable<typeof pendingImport>): Promise<void> => {
+    if (working.current) return;
+    working.current = true;
+    try {
+      await store.replaceEverything(pending.snapshot, { seen: pending.seen });
+      toast.show('インポートしました', 'ok');
+      setPendingImport(null);
+    } catch (error) {
+      // 失敗はストアが通知済み: ダイアログを開いたまま、今の内容を示し直して、もう一度試せる。
+      const seen = await store.storedSnapshot().catch(() => pending.seen);
+      const refused = error instanceof StorageRefusal ? error.message : '保存に失敗したため、置き換えていません。もう一度お試しください。';
+      setPendingImport((shown) => (shown === pending ? { ...pending, seen, refused } : shown));
+    } finally {
+      working.current = false;
+    }
+  };
+
+  const exportJson = async (): Promise<void> => {
+    // 端末の日付 (sv-SE は YYYY-MM-DD で書く)。toISOString は UTC なので、日本時間 9 時前は前日になる。
+    const stamp = new Date().toLocaleDateString('sv-SE');
+    const { snapshot, unsaved } = await store.exportSnapshot();
+    downloadText(serialiseBackup(snapshot), `darts-order-backup-${stamp}.json`);
+    if (unsaved) toast.show('保存できていない変更を含む、この画面の内容を書き出しました。シーズン累計は、保存先を読めたときは保存済みの値です。');
+    else toast.show('JSON をエクスポートしました', 'ok');
   };
 
   const eraseEverything = async (): Promise<void> => {
     if (working.current) return;
     working.current = true;
     setResetFailure(null);
+    let cleared = false;
     try {
+      // 運営データを消せない環境・古い画面なら、端末の設定にも手を付けない。
+      await store.checkReplaceable();
       const failed = await clearDeviceData(store.backendKind);
-      if (failed.length > 0) {
-        setResetFailure(`${failed.join('・')}を削除できませんでした。チームなどの運営データは、まだ削除していません。もう一度お試しください。`);
+      cleared = true;
+      // 本体の保存先が IndexedDB なら、キャッシュも消せるはずなので、消せるまで本体には進まない。
+      if (failed.length > 0 && store.backendKind === 'indexeddb') {
+        setResetFailure(`${failed.join('・')}を削除できませんでした。別のタブで開いていれば閉じてください。チームなどの運営データは、まだ削除していません。もう一度お試しください。`);
         return;
       }
-      await store.replaceEverything({ teams: [], players: [], formats: [], pairs: [], orders: [], seasonCommits: [], settings: DEFAULT_SETTINGS }, resetDeviceState);
-      toast.show('すべてのデータを削除しました', 'ok');
+      await store.replaceEverything({ teams: [], players: [], formats: [], pairs: [], orders: [], seasonCommits: [], settings: DEFAULT_SETTINGS }, { onStored: resetDeviceState });
+      if (failed.length > 0) toast.show(`チームなどの運営データは削除しました。${failed.join('・')}は、ブラウザが保存先を開かせないため、削除を確認できませんでした。残さず消すには、ブラウザの設定でこのサイトのデータを削除してください。`, 'error');
+      else toast.show('すべてのデータを削除しました', 'ok');
     } catch {
       // 理由はストアが通知済み。
-      setResetFailure('この端末の表示設定とキャッシュは削除しましたが、チームなどの運営データは削除できませんでした。もう一度お試しください。');
+      setResetFailure(
+        cleared
+          ? 'この端末の表示設定とキャッシュは削除しましたが、チームなどの運営データは削除できませんでした。もう一度お試しください。'
+          : 'この環境または画面では、すべてのデータを削除できません。何も削除していません。',
+      );
     } finally {
+      // 失敗して使い続けるときも、これから取得する分はキャッシュできるようにする (前からの処理の書き込みは断ったまま)。
+      if (cleared) adoptDeviceTicket();
       working.current = false;
     }
   };
@@ -114,12 +162,7 @@ export function SettingsPage(): React.JSX.Element {
               <button
                 type="button"
                 className="btn small"
-                onClick={() => {
-                  // 端末の日付 (sv-SE は YYYY-MM-DD で書く)。toISOString は UTC なので、日本時間 9 時前は前日になる。
-                  const stamp = new Date().toLocaleDateString('sv-SE');
-                  downloadText(serialiseBackup(store.snapshot()), `darts-order-backup-${stamp}.json`);
-                  toast.show('JSON をエクスポートしました', 'ok');
-                }}
+                onClick={() => void exportJson()}
               >
                 JSON エクスポート
               </button>
@@ -431,22 +474,18 @@ export function SettingsPage(): React.JSX.Element {
             <>
               {pendingImport.warnings.length > 0 ? <NoticeList tone="warn" title="注意" items={pendingImport.warnings} /> : null}
               <div className="restore-compare" data-testid="restore-compare">
-                <BackupContents title="いまの端末のデータ (消えます)" snapshot={current} />
+                <BackupContents title="いまの端末のデータ (消えます)" snapshot={pendingImport.seen} />
                 <BackupContents title="ファイルの内容 (置き換え後)" snapshot={pendingImport.snapshot} />
               </div>
+              {pendingImport.refused ? (
+                <p className="notice danger" role="alert">
+                  {pendingImport.refused}
+                </p>
+              ) : null}
             </>
           }
           onCancel={() => setPendingImport(null)}
-          onConfirm={() => {
-            void store
-              .replaceEverything(pendingImport.snapshot)
-              .then(() => {
-                toast.show('インポートしました', 'ok');
-                setPendingImport(null);
-              })
-              // 失敗はストアが通知済み: ダイアログを開いたまま、もう一度試せる。
-              .catch(() => undefined);
-          }}
+          onConfirm={() => void restore(pendingImport)}
         />
       ) : null}
 

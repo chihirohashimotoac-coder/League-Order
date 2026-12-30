@@ -100,7 +100,7 @@ function AppShell(): React.JSX.Element {
       {store.outdated && !keepOutdated ? (
         <ConfirmDialog
           title="データが置き換えられました"
-          message="別のタブで、データ全体が置き換えられました (復元・全データ削除など)。この画面で行う変更は、もう保存できません。読み込み直すと、この画面で作業中の内容 (未保存のオーダーなど) は破棄されます。"
+          message="別のタブで、データ全体の置き換え (復元・全データ削除など) か、使用中のチームの削除が行われました。この画面で行う変更は、もう保存できません。読み込み直すと、この画面で作業中の内容 (未保存のオーダーなど) は破棄されます。"
           confirmLabel="読み込み直す"
           onCancel={() => setKeepOutdated(true)}
           onConfirm={() => void store.reload().catch(() => toast.show('読み込めませんでした。ページを再読み込みしてください。', 'error'))}

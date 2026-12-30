@@ -178,9 +178,10 @@ test.describe('選手ページ', () => {
           const db = open.result;
           const tx = db.transaction('settings', 'readwrite');
           const store = tx.objectStore('settings');
-          const get = store.getAll();
+          // settings には設定の行 (`app`) のほかに、データの世代の行もある。
+          const get = store.get('app');
           get.onsuccess = () => {
-            const row = (get.result as Record<string, unknown>[])[0] ?? { id: 'app' };
+            const row = (get.result as Record<string, unknown> | undefined) ?? { id: 'app' };
             store.put({ ...row, followed: [{ name: 'A1', team: 'Arrows' }], watch: { kind: 'league', id: 'lg_l3hI_3397', title: 'ATDO' } });
           };
           tx.oncomplete = () => resolve();

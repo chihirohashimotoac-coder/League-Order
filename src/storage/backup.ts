@@ -10,6 +10,7 @@ import type {
 import { DEFAULT_N01_SETTINGS, GAME_KINDS, PAIR_AFFINITIES } from '../domain/types';
 import { clampHistoryDepth } from '../domain/n01/recency';
 import { asDiscipline, asPresetKey } from '../domain/types';
+import { distinctPairs } from '../domain/games/pairKey';
 import { normaliseSavedOrder } from '../domain/normalise';
 import { parsePprInput } from '../domain/players/strength';
 import {
@@ -118,7 +119,24 @@ function hasArrays(value: unknown, keys: readonly string[]): boolean {
   return isRecord(value) && keys.every((key) => Array.isArray(value[key]));
 }
 
-const allRecords = (value: unknown, key: string): boolean => (value as unknown[]).every((entry) => isRecord(entry) && isId(entry[key]));
+/** 要素がすべてレコードで、`key` の ID を持ち、重複がないか。 */
+const allRecords = (value: unknown, key: string): boolean =>
+  (value as unknown[]).every((entry) => isRecord(entry) && isId(entry[key])) && new Set((value as Record<string, unknown>[]).map((entry) => entry[key])).size === (value as unknown[]).length;
+
+/** 生成し直すのに要る入力と、結果の画面が読む出力がそろっているか。どれも最初の版から書いている項目。 */
+function isReopenable(input: Record<string, unknown>, solution: Record<string, unknown>): boolean {
+  return (
+    hasArrays(input, ['pairs', 'locks']) &&
+    isRecord(input.settings) &&
+    hasArrays(solution, ['tallies', 'warnings']) &&
+    allRecords(solution.tallies, 'playerId') &&
+    hasArrays(solution.explanation, ['games', 'overall']) &&
+    isRecord(solution.metrics) &&
+    isRecord(solution.score) &&
+    isRecord(solution.meta) &&
+    typeof solution.meta.label === 'string'
+  );
+}
 
 /** 試合・選手・出場者・割り当ての配列がそろい、要素も読めるか。 */
 function hasLineup(games: unknown, assignments: unknown): boolean {
@@ -137,6 +155,7 @@ function hasLineup(games: unknown, assignments: unknown): boolean {
 /** True when a saved order carries the nested arrays the app and the upgrade read. */
 function isUsableOrder(row: Record<string, unknown>): boolean {
   if (!isId(row.id) || !isId(row.teamId) || !hasLineup(row.input, row.solution)) return false;
+  if (!isReopenable(row.input as Record<string, unknown>, row.solution as Record<string, unknown>)) return false;
   if (row.versions === undefined) return true;
   if (!Array.isArray(row.versions)) return false;
   const numbers = row.versions.map((version: unknown) => (isRecord(version) ? version.version : null));
@@ -147,8 +166,10 @@ function isUsableOrder(row: Record<string, unknown>): boolean {
       (version) =>
         hasLineup(version, version) &&
         typeof (version as Record<string, unknown>).fingerprint === 'string' &&
-        hasArrays(version, ['appearances']) &&
-        ((version as Record<string, unknown>).appearances as unknown[]).every(isAppearance),
+        isRecord((version as Record<string, unknown>).match) &&
+        hasArrays(version, ['appearances', 'tallies']) &&
+        allRecords((version as Record<string, unknown>).tallies, 'playerId') &&
+        isAppearances((version as Record<string, unknown>).appearances),
     )
   );
 }
@@ -207,6 +228,7 @@ const optional = (value: unknown, check: (value: unknown) => boolean): boolean =
 const isFiniteNumber = (value: unknown): boolean => typeof value === 'number' && Number.isFinite(value);
 const isKindCounts = (value: unknown): boolean => isRecord(value) && Object.values(value).every(isCount);
 const isAppearance = (value: unknown): boolean => isRecord(value) && isId(value.playerId) && isCount(value.count) && isKindCounts(value.byKind);
+const isAppearances = (value: unknown): boolean => Array.isArray(value) && value.every(isAppearance) && allRecords(value, 'playerId');
 
 /** 読み込むのに欠かせない項目がそろい、型が正しいか。旧版が書かなかった項目は、なくてもよい。 */
 const VALID: Record<'teams' | 'players' | 'formats' | 'pairs' | 'seasonCommits', (row: Record<string, unknown>) => boolean> = {
@@ -215,11 +237,14 @@ const VALID: Record<'teams' | 'players' | 'formats' | 'pairs' | 'seasonCommits',
     isId(row.teamId) &&
     optional(row.name, (name) => typeof name === 'string') &&
     optional(row.rating, isFiniteNumber) &&
-    optional(row.seasonAppearances, (count) => isFiniteNumber(count) && (count as number) >= 0) &&
-    optional(row.seasonAppearancesByKind, isKindCounts),
-  formats: (row) => Array.isArray(row.games) && row.games.every((game) => isRecord(game) && Array.isArray(game.kinds) && optional(game.playerCount, (count) => inRange(count, [1, 100]))),
+    // 累計は最初の版から書いている: 欠けていれば、0 回に戻さずに断る。
+    isFiniteNumber(row.seasonAppearances) &&
+    (row.seasonAppearances as number) >= 0 &&
+    isKindCounts(row.seasonAppearancesByKind),
+  formats: (row) =>
+    Array.isArray(row.games) && allRecords(row.games, 'id') && row.games.every((game) => Array.isArray(game.kinds) && optional(game.playerCount, (count) => inRange(count, [1, 100]))),
   pairs: (row) => isId(row.a) && isId(row.b) && isId(row.teamId) && optional(row.affinity, (value) => PAIR_AFFINITIES.includes(value as PairSetting['affinity'])),
-  seasonCommits: (row) => isId(row.teamId) && isCount(row.committedVersion) && row.committedVersion > 0 && Array.isArray(row.appearances) && row.appearances.every(isAppearance),
+  seasonCommits: (row) => isId(row.teamId) && isCount(row.committedVersion) && row.committedVersion > 0 && isAppearances(row.appearances),
 };
 
 const LABELS = { teams: 'チーム', players: 'メンバー', formats: 'フォーマット', pairs: 'ペア設定', orders: 'オーダー', seasonCommits: 'シーズン台帳' } as const;
@@ -351,7 +376,7 @@ function parseFile(raw: string): ImportResult {
     }))
     .filter((format) => format.id !== '');
 
-  const pairs: PairSetting[] = rowsOf('pairs')
+  const pairRows: PairSetting[] = rowsOf('pairs')
     .map((row) => {
       const a = asString(row.a);
       const b = asString(row.b);
@@ -369,6 +394,8 @@ function parseFile(raw: string): ImportResult {
       };
     })
     .filter((pair) => pair.id !== '' && pair.a !== '' && pair.b !== '');
+  const pairs = distinctPairs(pairRows);
+  if (pairs.length < pairRows.length) warnings.push(`同じ 2 人のペア設定が重なっています。禁止を優先して 1 件にまとめます (${pairRows.length} 件 → ${pairs.length} 件)。`);
 
   const orderRows = rowsOf('orders');
   // An order whose snapshot lacks the arrays every screen reads cannot be opened, and
@@ -425,7 +452,7 @@ function parseFile(raw: string): ImportResult {
     if (written !== undefined && written !== null && !(Array.isArray(written) && written.length === 0) && settings[key] === undefined) rejected.push(key);
   }
   if (rejected.length > 0) warnings.push(`設定のうち、値が正しくない ${rejected.length} 項目 (${rejected.join('、')}) は既定値にします。`);
-  for (const [key, list] of [['teams', teams], ['players', players], ['formats', formats], ['pairs', pairs], ['orders', orders], ['seasonCommits', seasonCommits]] as const) {
+  for (const [key, list] of [['teams', teams], ['players', players], ['formats', formats], ['pairs', pairRows], ['orders', orders], ['seasonCommits', seasonCommits]] as const) {
     requireUnique(key, list.map((row) => row.id));
     const orphans = key === 'teams' ? 0 : (list as readonly { teamId: string | null }[]).filter((row) => row.teamId !== null && !teamIds.has(row.teamId)).length;
     if (orphans > 0) warnings.push(`${LABELS[key]} ${orphans} 件は、所属チームがバックアップに含まれていません (画面には表示されません)。`);

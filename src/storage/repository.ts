@@ -11,6 +11,7 @@ import type {
   Team,
 } from '../domain/types';
 import { DEFAULT_OPTIMIZER_SETTINGS, DEFAULT_WEIGHTS } from '../domain/orders/presets';
+import { distinctPairs, pairKey } from '../domain/games/pairKey';
 import { latestVersion } from '../domain/orders/lifecycle';
 import { planSeasonCommit, planSeasonWithdrawal, type SeasonApplication } from '../domain/orders/seasonLedger';
 import type { N01CacheRecord } from '../domain/n01/types';
@@ -77,6 +78,8 @@ export interface SeasonChange extends SeasonApplication {
 }
 
 const conflict = (message: string): StorageRefusal => new StorageRefusal('conflict', message);
+/** 削除は、ほかのタブを締め出せる保存先でだけ行う: 同時の書き込みで、消したと知らせたものが戻らないように。 */
+const DELETION: TransactOptions = { exclusive: true };
 const STALE_MESSAGE =
   '別の操作またはタブで、データ全体が置き換えられました (復元・削除など)。この画面の内容は保存していません。再読み込みしてください。';
 
@@ -172,33 +175,47 @@ export class Repository {
 
   /** Loads everything in one go — the dataset is small and the app works offline. */
   async loadAll(): Promise<Snapshot> {
-    const { teams, players, formats, pairs, orders, seasonCommits, settingsRows } = await this.backend.read(STORE_NAMES, async (tx) => {
-      const [teams, players, formats, pairs, orders, seasonCommits, settingsRows] = await Promise.all([
-        tx.getAll<Team>('teams'),
-        tx.getAll<Player>('players'),
-        tx.getAll<LeagueFormat>('formats'),
-        tx.getAll<PairSetting>('pairs'),
-        tx.getAll<SavedOrder>('orders'),
-        tx.getAll<SeasonCommit>('seasonCommits'),
-        tx.getAll<SettingsRecord | EpochRecord>('settings'),
-      ]);
-      return { teams, players, formats, pairs, orders, seasonCommits, settingsRows };
-    });
-    this.epoch = settingsRows.find((row): row is EpochRecord => row.id === EPOCH_ID)?.value ?? null;
+    const { epoch, snapshot } = await this.backend.read(STORE_NAMES, (tx) => this.snapshotIn(tx));
+    this.epoch = epoch;
+    return snapshot;
+  }
+
+  /**
+   * 保存先の今の内容 (書き出し・置き換え前の確認用)。画面の世代は変えない。この画面が読んだ後に
+   * データ全体が置き換えられていれば断る。
+   */
+  async readSnapshot(): Promise<Snapshot> {
+    const { epoch, snapshot } = await this.backend.read(STORE_NAMES, (tx) => this.snapshotIn(tx));
+    if (this.epoch !== undefined && this.epoch !== epoch) throw new StorageRefusal('stale', STALE_MESSAGE);
+    return snapshot;
+  }
+
+  private async snapshotIn(tx: Pick<StorageTransaction, 'getAll'>): Promise<{ epoch: string | null; snapshot: Snapshot }> {
+    const [teams, players, formats, pairs, orders, seasonCommits, settingsRows] = await Promise.all([
+      tx.getAll<Team>('teams'),
+      tx.getAll<Player>('players'),
+      tx.getAll<LeagueFormat>('formats'),
+      tx.getAll<PairSetting>('pairs'),
+      tx.getAll<SavedOrder>('orders'),
+      tx.getAll<SeasonCommit>('seasonCommits'),
+      tx.getAll<SettingsRecord | EpochRecord>('settings'),
+    ]);
+    const epoch = settingsRows.find((row): row is EpochRecord => row.id === EPOCH_ID)?.value ?? null;
     const settings = readSettings(settingsRows.find((row): row is SettingsRecord => row.id === SETTINGS_ID));
 
     // Records written by older builds are upgraded on read (PPR → Unknown, discipline →
     // UNSPECIFIED, …). Nothing is written back: the stored data stays exactly as it was.
-    return {
+    const snapshot: Snapshot = {
       teams: teams.sort((a, b) => a.createdAt - b.createdAt),
       players: players.map(normalisePlayer),
       formats: formats.map(normaliseFormat),
-      pairs,
+      pairs: distinctPairs(pairs),
       // Orders written by a build without versioning are read back as drafts.
       orders: orders.map(normaliseSavedOrder).sort((a, b) => b.createdAt - a.createdAt),
       seasonCommits,
       settings,
     };
+    return { epoch, snapshot };
   }
 
   /**
@@ -260,7 +277,7 @@ export class Repository {
       }
       tx.remove('teams', teamId);
       return this.settingsIn(tx, (latest) => (latest.activeTeamId === teamId ? { ...latest, activeTeamId: remaining[0]?.id ?? null } : latest));
-    });
+    }, DELETION);
   }
 
   /** 新しいチームを、メンバー・フォーマットと一緒に作って有効にする (1 回のまとめ書き)。 */
@@ -293,12 +310,11 @@ export class Repository {
       const known = new Map((base?.players ?? []).map((player) => [player.id, player]));
       if (base) {
         const current = await tx.get<Team>('teams', change.team.id);
-        // 別のタブの同期が先に加えた選手を、別の ID でもう一度加えない。
-        if (
-          current &&
-          (current.n01?.lastSuccessfulSyncAt ?? null) !== base.syncedAt &&
-          change.players.some((player) => !known.has(player.id))
-        ) {
+        const syncedAt = current?.n01?.lastSuccessfulSyncAt ?? null;
+        // 後から計画した同期の結果を、遅れて終わった古い計画で戻さない。先の同期が加えた選手を、別の ID で
+        // もう一度加えない。
+        const older = syncedAt !== null && syncedAt > (change.team.n01?.lastSuccessfulSyncAt ?? 0);
+        if (older || (current && syncedAt !== base.syncedAt && change.players.some((player) => !known.has(player.id)))) {
           throw conflict('別のタブで n01 との同期が先に終わりました。最新の内容を表示したので、もう一度同期してください。');
         }
       }
@@ -353,7 +369,7 @@ export class Repository {
         { store: 'players', remove: [playerId] },
         { store: 'pairs', remove: pairs.map((pair) => pair.id) },
       ]);
-    });
+    }, DELETION);
   }
 
   saveFormat(format: LeagueFormat, base?: LeagueFormat | null): Promise<LeagueFormat> {
@@ -361,15 +377,40 @@ export class Repository {
   }
 
   deleteFormat(formatId: string): Promise<void> {
-    return this.mutate(['formats'], async (tx) => tx.remove('formats', formatId));
+    return this.mutate(['formats'], async (tx) => tx.remove('formats', formatId), DELETION);
   }
 
+  /** 同じ 2 人の、`pair` 以外の行。 */
+  private async otherRowsOf(tx: StorageTransaction, pair: PairSetting): Promise<PairSetting[]> {
+    const key = pairKey(pair.a, pair.b);
+    return (await tx.getAll<PairSetting>('pairs')).filter((row) => row.id !== pair.id && row.teamId === pair.teamId && pairKey(row.a, row.b) === key);
+  }
+
+  /**
+   * ペア設定を保存する。同じ 2 人の設定は 1 件だけにする: 新しい行を作る前に別のタブが作っていれば断り、
+   * 既存の行を変えるときは、以前の版で重なった行を片付ける。
+   */
   savePair(pair: PairSetting, base?: PairSetting | null): Promise<PairSetting> {
-    return this.put('pairs', pair, base);
+    return this.mutate(['teams', 'players', 'pairs'], async (tx) => {
+      if (base !== undefined) {
+        await this.requireTeam(tx, pair.teamId);
+        const members = await Promise.all([pair.a, pair.b].map((id) => tx.get<Player>('players', id)));
+        if (members.some((member) => member?.teamId !== pair.teamId)) throw conflict('このペアの選手は別のタブで削除されているため、保存していません。');
+      }
+      const others = await this.otherRowsOf(tx, pair);
+      if (base === null && others.length > 0) throw conflict('この 2 人のペア設定は、別のタブで先に作られています。最新の内容を表示したので、確認してからもう一度設定してください。');
+      const merged = await this.merged(tx, 'pairs', pair, base);
+      applyBatch(tx, [{ store: 'pairs', remove: others.map((row) => row.id), put: [merged] }]);
+      return merged;
+    });
   }
 
   deletePair(pairId: string): Promise<void> {
-    return this.mutate(['pairs'], async (tx) => tx.remove('pairs', pairId));
+    return this.mutate(['pairs'], async (tx) => {
+      const pair = await tx.get<PairSetting>('pairs', pairId);
+      const others = pair ? await this.otherRowsOf(tx, pair) : [];
+      applyBatch(tx, [{ store: 'pairs', remove: [pairId, ...others.map((row) => row.id)] }]);
+    }, DELETION);
   }
 
   /** 画面が見ていたオーダー (`base`) が、保存済みのものと同じ版・同じ保存回か。 */
@@ -419,7 +460,7 @@ export class Repository {
       if (base && current) this.requireSameOrder(base, current);
       tx.remove('orders', orderId);
       return 'deleted';
-    });
+    }, DELETION);
   }
 
   /**
@@ -472,6 +513,9 @@ export class Repository {
         if (order && raw?.seasonApplied) tx.put('orders', order);
         if (!existing) return null;
         const plan = planSeasonWithdrawal(existing, (await tx.getAll<Player>('players')).map(normalisePlayer));
+        if (plan.updatedPlayers.some((player) => player.teamId !== existing.teamId)) {
+          throw conflict('反映した選手が、いまは別のチームの名簿にいるため、取り消していません。累計はメンバーの編集で確認してください。');
+        }
         applyBatch(tx, [
           { store: 'players', put: plan.updatedPlayers },
           { store: 'seasonCommits', remove: [orderId] },
@@ -494,17 +538,26 @@ export class Repository {
     return this.mutate([], (tx) => this.settingsIn(tx, change));
   }
 
+  /** データ全体の置き換えを始められるか (世代と、ほかのタブの締め出し) だけを確かめる。できなければ断る。 */
+  checkReplaceable(): Promise<void> {
+    return this.mutate([], async () => undefined, { exclusive: true });
+  }
+
   /**
    * データベース全体を置き換える (JSON の取り込み・サンプル・全データ削除)。1 回のまとめ書きなので、
-   * 書き込みに失敗しても空にはならず、元のデータが残る。
+   * 書き込みに失敗しても空にはならず、元のデータが残る。`seen` (確認画面に示した内容) があれば、
+   * それから何か変わっていたときは置き換えずに断る。
    */
-  async replaceAll(snapshot: Snapshot, options: { onlyIfEmpty?: boolean } = {}): Promise<void> {
+  async replaceAll(snapshot: Snapshot, options: { onlyIfEmpty?: boolean; seen?: Snapshot } = {}): Promise<void> {
     const epoch: EpochRecord = { id: EPOCH_ID, value: createId('epoch') };
     await this.mutate(
       STORE_NAMES,
       async (tx) => {
         if (options.onlyIfEmpty && (await tx.getAll('teams')).length > 0) {
           throw conflict('別のタブでチームが作成されています。最新の内容を表示しました。');
+        }
+        if (options.seen && !sameValue((await this.snapshotIn(tx)).snapshot, options.seen)) {
+          throw conflict('確認を開いた後に、別のタブでこの端末のデータが変わりました。まだ置き換えていません。示し直した件数を確認してください。');
         }
         applyBatch(tx, [
           { store: 'teams', clear: true, put: snapshot.teams },

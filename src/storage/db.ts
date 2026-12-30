@@ -434,12 +434,29 @@ function markedIndexedDb(): boolean {
 
 /**
  * 開けなかったデータベースに、すでにデータがありうるか。あるのに別の保存先へ切り替えると、データが
- * 消えたように見え、空の保存先で作業を続けることになる。
+ * 消えたように見え、空の保存先で作業を続けることになる。v1.22.1 以前は印を付けていないので、印がなくても
+ * データベースの有無を確かめ、ないと言い切れなければ「ありうる」とする。
  */
-function mayHoldData(error: unknown): boolean {
+async function mayHoldData(error: unknown): Promise<boolean> {
   const name = (error as { name?: unknown } | null)?.name;
   // VersionError: この版より新しいデータベース。AbortError: 版の更新の途中で中断。
-  return name === 'VersionError' || name === 'AbortError' || markedIndexedDb();
+  if (name === 'VersionError' || name === 'AbortError' || markedIndexedDb()) return true;
+  // ブラウザが IndexedDB を使わせない (Cookie のブロック・古い Firefox のプライベートウィンドウ)。
+  if (name === 'SecurityError' || name === 'InvalidStateError') return false;
+  try {
+    return (await indexedDB.databases()).some((database) => database.name === DB_NAME);
+  } catch {
+    // 確かめられない: すでに localStorage で使っている端末だけは、そのまま続ける。
+    return !holdsLocalData();
+  }
+}
+
+function holdsLocalData(): boolean {
+  try {
+    return localStorage.getItem(storageKeyOf('teams')) !== null;
+  } catch {
+    return false;
+  }
 }
 
 let cached: Promise<StorageBackend> | null = null;
@@ -461,7 +478,7 @@ export function openBackend(): Promise<StorageBackend> {
           }
           return backend;
         } catch (error) {
-          if (mayHoldData(error)) throw error;
+          if (await mayHoldData(error)) throw error;
           // Fall through to the next backend.
         }
       }

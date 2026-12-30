@@ -99,6 +99,24 @@ const cache: N01SyncSnapshot = {
   pprCount: 1,
 };
 
+describe('遅れて終わった同期', () => {
+  it('後から計画した同期がすでに保存されていれば、古い計画では上書きしない (新しい選手がいなくても)', async () => {
+    const repository = new Repository(new MemoryBackend());
+    await repository.replaceAll({ teams: [team], players: [player], formats: [], pairs: [], orders: [], seasonCommits: [], settings: DEFAULT_SETTINGS });
+    const plan = (at: number) => ({
+      team: { ...team, n01: { ...team.n01!, lastSuccessfulSyncAt: at } },
+      players: [],
+      format,
+      cache: [{ ...cache, fetchedAt: at }],
+      base: { team, players: [player], syncedAt: 2 },
+    });
+    await repository.applyN01Sync(plan(20));
+    await expect(repository.applyN01Sync(plan(10))).rejects.toMatchObject({ kind: 'conflict' });
+    expect((await repository.loadAll()).teams[0].n01!.lastSuccessfulSyncAt).toBe(20);
+    expect((await repository.loadN01Cache())[0]).toMatchObject({ fetchedAt: 20 });
+  });
+});
+
 describe('IndexedDB v3 (n01Cache)', () => {
   it('upgrades a v2 database in place, keeping its data', async () => {
     await new Promise<void>((resolve, reject) => {

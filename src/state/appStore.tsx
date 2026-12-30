@@ -26,6 +26,7 @@ import { onConnectionEvent, StorageRefusal, type BackendKind } from '../storage/
 import { buildSeed } from '../storage/seed';
 import { adoptDeviceTicket } from '../storage/deviceTicket';
 import { useToast } from '../components/ui';
+import { rescueSnapshot } from '../storage/integrity';
 import { sameValue } from '../utils/merge';
 
 /**
@@ -158,8 +159,13 @@ export interface AppStore extends AppData {
   commitSeason(order: SavedOrder, version: OrderVersion): Promise<SeasonCommitResult>;
   /** Withdraws an order's season contribution entirely; resolves once it is stored. */
   withdrawSeason(orderId: OrderId): Promise<SeasonCommitResult>;
-  /** `onStored`: 保存が終わり、画面を作り直す直前に行うこと。 */
-  replaceEverything(snapshot: Snapshot, onStored?: () => void): Promise<void>;
+  /** データ全体の置き換えを始められるか (できなければ、理由を知らせて例外)。端末の設定などを先に消す前に確かめる。 */
+  checkReplaceable(): Promise<void>;
+  /**
+   * `seen`: 確認画面に示した保存先の内容 (`storedSnapshot`)。それから変わっていれば、置き換えずに断る。
+   * `onStored`: 保存が終わり、画面を作り直す直前に行うこと (失敗しても、画面は新しいデータになる)。
+   */
+  replaceEverything(snapshot: Snapshot, options?: { seen?: Snapshot; onStored?: () => void }): Promise<void>;
   /** First run: installs the sample team (labelled as demo data). */
   loadSample(): Promise<void>;
   /**
@@ -180,7 +186,18 @@ export interface AppStore extends AppData {
    */
   n01SessionSyncAt(teamId: TeamId): number | null;
   snapshot(): Snapshot;
+  /** 保存先の今の内容。画面が古い (データ全体が置き換えられた) か、読めなければ例外。 */
+  storedSnapshot(): Promise<Snapshot>;
+  /**
+   * 書き出す内容。ふだんは保存先の内容を 1 つのトランザクションで読む (画面には、別のタブの変更の一部しか
+   * ないことがある)。保存できていない変更があるか、保存先が置き換えられた・読めないときは、画面の内容 (`unsaved`)。
+   */
+  exportSnapshot(): Promise<{ snapshot: Snapshot; unsaved: boolean }>;
 }
+
+/** 使用中のチーム: 設定のチームがなければ、最初のチーム。 */
+const activeTeamOf = ({ settings, teams }: Pick<AppData, 'settings' | 'teams'>): TeamId | null =>
+  settings.activeTeamId && teams.some((team) => team.id === settings.activeTeamId) ? settings.activeTeamId : (teams[0]?.id ?? null);
 
 const AppStoreContext = createContext<AppStore | null>(null);
 
@@ -313,6 +330,8 @@ export function AppStoreProvider({ children }: { children: ReactNode }): React.J
     toast.show(WRITE_FAILURE_NOTICE, 'error');
   }, [toast]);
 
+  const dataRef = useRef(data);
+  dataRef.current = data;
   const writeFailedRef = useRef(writeFailed);
   writeFailedRef.current = writeFailed;
 
@@ -322,12 +341,15 @@ export function AppStoreProvider({ children }: { children: ReactNode }): React.J
       if (notify) toast.show(refusal.message, 'error');
       if (refusal.kind === 'stale') setOutdated(true);
       // 保存できていない内容が画面にだけあるときは、読み直して消さない (書き出しで控えを取れるように)。
-      if (refusal.kind !== 'conflict' || writeFailedRef.current) return;
+      if (refusal.kind === 'stale' || writeFailedRef.current) return;
       try {
         const next = from.fork();
         const loaded = await load(next);
-        if (await from.isCurrent()) setData(loaded);
-        else setOutdated(true);
+        // 作業中のチームのまま読み直す: 別のタブが使用中のチームを切り替えても、この画面の未保存のオーダーを
+        // 捨てない。そのチームが消えていれば切り替えず、読み直しを案内する。
+        const working = activeTeamOf(dataRef.current);
+        if (!(await from.isCurrent()) || (working !== null && !loaded.teams.some((team) => team.id === working))) setOutdated(true);
+        else setData({ ...loaded, settings: { ...loaded.settings, activeTeamId: working ?? loaded.settings.activeTeamId } });
       } catch {
         // 読み直せなくても、断ったこと自体は知らせてある。
       }
@@ -360,10 +382,7 @@ export function AppStoreProvider({ children }: { children: ReactNode }): React.J
   );
 
   const store = useMemo<AppStore>(() => {
-    const activeTeamId =
-      data.settings.activeTeamId && data.teams.some((team) => team.id === data.settings.activeTeamId)
-        ? data.settings.activeTeamId
-        : (data.teams[0]?.id ?? null);
+    const activeTeamId = activeTeamOf(data);
 
     const activeTeam = data.teams.find((team) => team.id === activeTeamId) ?? null;
 
@@ -424,10 +443,21 @@ export function AppStoreProvider({ children }: { children: ReactNode }): React.J
 
     const changeSettings: AppStore['updateSettings'] = (change) => {
       const apply = (latest: AppSettings): AppSettings => ({ ...latest, ...(typeof change === 'function' ? change(latest) : change) });
+      let shown: AppSettings | undefined;
       return write(
-        (current) => ({ ...current, settings: apply(current.settings) }),
+        (current) => {
+          shown = apply(current.settings);
+          return { ...current, settings: shown };
+        },
         async (from) => {
-          await from.updateSettings(apply);
+          const saved = await from.updateSettings(apply);
+          // 別のタブの変更と合わさった、保存した値を画面に出す。この後の編集がすでに画面にあれば、それが保存
+          // されたときに合わせる。使用中のチームは画面ごとのものなので、別のタブの切り替えには合わせない。
+          // 保存できていない変更があれば、それを画面から消さない。
+          if (writeFailedRef.current) return;
+          setData((current) =>
+            shown && sameValue(current.settings, shown) ? { ...current, settings: { ...saved, activeTeamId: current.settings.activeTeamId } } : current,
+          );
         },
       );
     };
@@ -520,6 +550,8 @@ export function AppStoreProvider({ children }: { children: ReactNode }): React.J
         setSessionSyncs({});
         setDataset((current) => current + 1);
       },
+
+      checkReplaceable: () => confirmed((from) => from.checkReplaceable()),
 
       setActiveTeam: (teamId) => changeSettings({ activeTeamId: teamId }),
 
@@ -700,15 +732,21 @@ export function AppStoreProvider({ children }: { children: ReactNode }): React.J
        *
        * `applyN01Sync` below already works this way.
        */
-      replaceEverything: async (incoming, onStored) => {
+      replaceEverything: async (incoming, { seen, onStored } = {}) => {
         // 置き換え前の画面や処理は、元のインスタンス (古い世代) のまま断られる。
         const next = await confirmed(async (from) => {
           const replaced = from.fork();
-          await replaced.replaceAll(incoming);
+          await replaced.replaceAll(incoming, { seen });
           return replaced;
         });
-        channelRef.current?.postMessage('replaced');
-        onStored?.();
+        // ここから先は確定済み: 知らせや後始末に失敗しても、画面は必ず新しいデータに切り替える。
+        for (const step of [() => channelRef.current?.postMessage('replaced'), onStored]) {
+          try {
+            step?.();
+          } catch (error) {
+            console.error('データの置き換え後の処理に失敗しました', error);
+          }
+        }
         setRepository(next);
         // A replace clears every store, the n01 cache included (it is re-fetchable).
         setData({ ...incoming, n01Cache: [] });
@@ -765,6 +803,17 @@ export function AppStoreProvider({ children }: { children: ReactNode }): React.J
       n01CacheFor: (teamId) => data.n01Cache.filter((record) => record.teamId === teamId),
 
       snapshot,
+
+      storedSnapshot: async () => {
+        if (!repository) throw new Error('storage is not ready');
+        return repository.readSnapshot();
+      },
+
+      exportSnapshot: async () => {
+        const stored = await repository?.readSnapshot().catch(() => null);
+        if (!stored) return { snapshot: snapshot(), unsaved: true };
+        return writeFailed ? { snapshot: rescueSnapshot(snapshot(), stored), unsaved: true } : { snapshot: stored, unsaved: false };
+      },
     };
   }, [data, ready, connection, dataset, outdated, backendKind, writeFailed, repository, load, write, sessionSyncs, handleRefusal, reportFailure]);
 

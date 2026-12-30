@@ -59,4 +59,21 @@ describe('localStorage での複数のタブ', () => {
     expect(after.seasonCommits).toEqual([]);
     expect(after.players.find((entry) => entry.id === player.id)!.seasonAppearances).toBe(player.seasonAppearances);
   });
+
+  it('Web Locks がなければ、削除も断る (同時の削除で、消したはずのものが戻らない)', async () => {
+    vi.stubGlobal('navigator', {});
+    const repository = new Repository(new LocalStorageBackend());
+    await repository.replaceAll({ ...seed, orders }, { onlyIfEmpty: true });
+    const before = await repository.loadAll();
+    for (const remove of [
+      () => repository.deleteOrder('ord_a'),
+      () => repository.deletePlayer(player.id),
+      () => repository.deleteTeam(seed.teams[0].id),
+      () => repository.deleteFormat(seed.formats[0].id),
+      () => repository.deletePair('pr_1'),
+    ]) {
+      await expect(remove()).rejects.toMatchObject({ kind: 'unsupported' });
+    }
+    expect(await repository.loadAll()).toEqual(before);
+  });
 });

@@ -141,4 +141,61 @@ describe('設定は、許可した項目を型と範囲を確かめて戻す', (
     expect(result.snapshot.settings).not.toHaveProperty('extra');
     expect(result.warnings.join()).toContain('設定');
   });
+
+  it.each([
+    ['フォーマットのゲーム ID の重複', (data: Record<string, Json[]>) => void ((data.formats[0].games as Json[])[1].id = (data.formats[0].games as Json[])[0].id)],
+    ['選手の累計がない', (data: Record<string, Json[]>) => void delete data.players[0].seasonAppearances],
+    ['選手の累計の内訳がない', (data: Record<string, Json[]>) => void delete data.players[0].seasonAppearancesByKind],
+  ])('%s', (_label, change) => {
+    expect(errorsOf(edited(change as never))).not.toBe('');
+  });
+
+  it('台帳の選手が、名簿では別のチームにいる', () => {
+    const raw = edited((data) => {
+      data.teams.push({ id: 'team_x', name: 'X', createdAt: 9 });
+      data.players[0].teamId = 'team_x';
+    }, committed());
+    expect(errorsOf(raw)).toContain('台帳');
+  });
+
+  const uncommitted = (): Snapshot => ({ ...committed(), seasonCommits: [], orders: committed().orders.map((order) => ({ ...order, seasonApplied: false })) });
+  const input = (data: Record<string, Json[]>): Json => data.orders[0].input as Json;
+  const solution = (data: Record<string, Json[]>): Json => data.orders[0].solution as Json;
+  it.each([
+    ['生成の情報 (meta)', (data: Record<string, Json[]>) => void delete solution(data).meta],
+    ['生成の情報の名前', (data: Record<string, Json[]>) => void delete (solution(data).meta as Json).label],
+    ['評価 (score)', (data: Record<string, Json[]>) => void delete solution(data).score],
+    ['指標 (metrics)', (data: Record<string, Json[]>) => void delete solution(data).metrics],
+    ['説明 (explanation)', (data: Record<string, Json[]>) => void delete (solution(data).explanation as Json).games],
+    ['集計 (tallies)', (data: Record<string, Json[]>) => void delete solution(data).tallies],
+    ['警告 (warnings)', (data: Record<string, Json[]>) => void delete solution(data).warnings],
+    ['固定 (locks)', (data: Record<string, Json[]>) => void delete input(data).locks],
+    ['ペア (pairs)', (data: Record<string, Json[]>) => void delete input(data).pairs],
+    ['生成の設定 (settings)', (data: Record<string, Json[]>) => void delete input(data).settings],
+    ['ゲーム ID が重複', (data: Record<string, Json[]>) => void (input(data).games as Json[]).push({ ...(input(data).games as Json[])[0] })],
+    ['選手 ID が重複', (data: Record<string, Json[]>) => void (input(data).players as Json[]).push({ ...(input(data).players as Json[])[0] })],
+    ['版の対戦情報 (match)', (data: Record<string, Json[]>) => void delete ((data.orders[0].versions as Json[])[0]).match],
+    ['版の集計 (tallies)', (data: Record<string, Json[]>) => void delete ((data.orders[0].versions as Json[])[0]).tallies],
+  ])('オーダーに「%s」の欠けや誤りがあれば、開けないものとして除き、件数を知らせる', (_label, change) => {
+    const intact = parseBackup(serialiseBackup(uncommitted()));
+    expect(intact.ok && intact.snapshot.orders).toHaveLength(1);
+    const result = parseBackup(edited(change as never, uncommitted()));
+    if (!result.ok) throw new Error(result.errors.join());
+    expect(result.snapshot.orders).toEqual([]);
+    expect(result.warnings.join()).toContain('オーダー 1 件を読み込みません');
+  });
+
+  it('同じ 2 人のペア設定の重なりは、禁止を優先して 1 件にまとめ、知らせる', () => {
+    const seed = buildSeed();
+    const [a, b] = seed.players;
+    const row = { teamId: a.teamId, pastTogetherCount: 0 };
+    const pairs = [
+      { ...row, id: 'pr_1', a: a.id, b: b.id, affinity: 'FORBIDDEN' as const },
+      { ...row, id: 'pr_2', a: b.id, b: a.id, affinity: 'GOOD' as const },
+    ];
+    const result = parseBackup(serialiseBackup({ ...seed, pairs }));
+    if (!result.ok) throw new Error(result.errors.join());
+    expect(result.snapshot.pairs.map((pair) => pair.affinity)).toEqual(['FORBIDDEN']);
+    expect(result.warnings.join()).toContain('ペア設定');
+  });
 });

@@ -8,10 +8,11 @@ import { AnalyticsCache } from './features/analytics/cache/analyticsCache';
 import { loadSnapshot, saveSnapshot } from './features/moneyball/cache';
 import { computeMoneyball } from './features/moneyball/eloEngine';
 import { seasonBases } from './features/moneyball/divisionBase';
-import { adoptDeviceTicket } from './storage/deviceTicket';
+import { adoptDeviceTicket, ticketValid } from './storage/deviceTicket';
 import { openBackend, resetBackendCache } from './storage/db';
 import { serialiseBackup } from './storage/backup';
 import { DEFAULT_SETTINGS, Repository } from './storage/repository';
+import { finalizedOrder } from './test/seasonFixtures';
 import { TEAM_A, openScreen, renderApp, seed } from './test/appHarness';
 
 vi.mock('./pwa', () => ({ onUpdateAvailable: () => () => undefined, initServiceWorker: () => undefined }));
@@ -128,12 +129,80 @@ describe('全データ削除', () => {
   });
 });
 
+describe('全データ削除を行えない・確かめられない環境', () => {
+  const failOpen = (names: readonly string[], error: string): void => {
+    const open = indexedDB.open.bind(indexedDB);
+    vi.spyOn(indexedDB, 'open').mockImplementation((name, version) => {
+      if (!names.includes(name)) return open(name, version);
+      const request = {} as IDBOpenDBRequest;
+      setTimeout(() => {
+        Object.defineProperty(request, 'error', { value: new DOMException('no', error) });
+        request.onerror?.(new Event('error'));
+      });
+      return request;
+    });
+  };
+  /** 本体の保存先が localStorage の状態で、全データ削除の確認を開く。 */
+  async function openOnLocalStorage(locks: boolean): Promise<{ user: ReturnType<typeof userEvent.setup>; dialog: HTMLElement }> {
+    if (locks) vi.stubGlobal('navigator', Object.assign(Object.create(navigator), { locks: { request: (_name: string, task: () => Promise<unknown>) => task() } }));
+    localStorage.setItem('darts-league-order:teams', JSON.stringify([{ id: 't1', name: 'チームA', createdAt: 1 }]));
+    localStorage.setItem('league-order:theme', 'pro');
+    const user = userEvent.setup();
+    renderApp();
+    await screen.findByRole('heading', { name: 'チームA', level: 1 });
+    await openScreen(user, '設定 / バックアップ');
+    await user.click(await screen.findByRole('button', { name: '全データ削除' }));
+    return { user, dialog: await screen.findByRole('dialog', { name: '全データを削除' }) };
+  }
+  afterEach(() => vi.unstubAllGlobals());
+
+  it('本体が localStorage でも、使える分析のキャッシュは消す', async () => {
+    await new AnalyticsCache().put('season', { a: 1 }, 1000);
+    failOpen(['darts-league-order'], 'SecurityError');
+    const { user, dialog } = await openOnLocalStorage(true);
+    await user.click(within(dialog).getByRole('button', { name: '削除する' }));
+    await screen.findByText('すべてのデータを削除しました');
+    expect(await new AnalyticsCache().keys()).toEqual([]);
+  });
+
+  it('キャッシュの保存先を開けず確かめられないときは、運営データを消したうえで、残りうるものを示す', async () => {
+    failOpen(['darts-league-order', 'league_order_moneyball_db'], 'SecurityError');
+    const { user, dialog } = await openOnLocalStorage(true);
+    await user.click(within(dialog).getByRole('button', { name: '削除する' }));
+    expect(await screen.findByText(/運営データは削除しました。.*Elo\+ のキャッシュ.*確認できません/)).toBeInTheDocument();
+    expect(screen.queryByText('すべてのデータを削除しました')).toBeNull();
+    expect(localStorage.getItem('darts-league-order:teams')).toBe('[]');
+  });
+
+  it('同時更新を防げず全体を消せない環境では、端末の設定にも触れずに断る', async () => {
+    failOpen(['darts-league-order'], 'SecurityError');
+    const { user, dialog } = await openOnLocalStorage(false);
+    await user.click(within(dialog).getByRole('button', { name: '削除する' }));
+    await waitFor(() => expect(within(dialog).getByRole('alert')).toHaveTextContent('何も削除していません'));
+    expect(localStorage.getItem('league-order:theme')).toBe('pro');
+    expect(ticketValid()).toBe(true);
+  });
+
+  it('途中で失敗しても、このタブはキャッシュを使い続けられる', async () => {
+    const user = await openReset();
+    const dialog = await screen.findByRole('dialog', { name: '全データを削除' });
+    const clear = vi.spyOn(IDBObjectStore.prototype, 'clear').mockImplementation(() => {
+      throw new DOMException('no', 'UnknownError');
+    });
+    await user.click(within(dialog).getByRole('button', { name: '削除する' }));
+    await waitFor(() => expect(within(dialog).getByRole('alert')).toBeInTheDocument());
+    clear.mockRestore();
+    expect(ticketValid()).toBe(true);
+  });
+});
+
 describe('JSON の復元', () => {
-  async function choose(file: File): Promise<ReturnType<typeof userEvent.setup>> {
+  async function choose(file: File, meanwhile?: (other: Repository) => Promise<void>): Promise<ReturnType<typeof userEvent.setup>> {
     const user = userEvent.setup();
     renderApp();
     await screen.findByRole('button', { name: 'オーダーを作る' });
     await openScreen(user, '設定 / バックアップ');
+    await meanwhile?.(new Repository(await openBackend()));
     fireEvent.change(await screen.findByLabelText('インポートする JSON ファイル'), { target: { files: [file] } });
     return user;
   }
@@ -167,5 +236,30 @@ describe('JSON の復元', () => {
     await user.click(within(dialog).getByRole('button', { name: '置き換える' }));
     await screen.findByText('インポートしました');
     expect((await stored()).settings.watch?.title).toBe('春リーグ');
+  });
+
+  it('確認を開いた後に別のタブが保存したら置き換えず、件数を示し直して、もう一度確かめる', async () => {
+    await seed();
+    const now = await stored();
+    const text = serialiseBackup(now);
+    const chosen = new File([text], 'a.json');
+    chosen.text = () => Promise.resolve(text);
+    // この画面が開いた後に、別のタブが 1 件保存する (画面の件数は古いまま)。
+    const user = await choose(chosen, async (other) => void (await other.saveOrder(finalizedOrder(now, 'ord_1', now.players[0].id), null)));
+    const dialog = await screen.findByRole('dialog', { name: 'JSON をインポート' });
+    const existing = (): HTMLElement => within(dialog).getAllByTestId('backup-contents')[0];
+    expect(existing()).toHaveTextContent(/保存・確定したオーダー\s*1 件/);
+
+    const other = new Repository(await openBackend());
+    await other.loadAll();
+    await other.saveOrder(finalizedOrder(now, 'ord_2', now.players[0].id), null);
+    await user.click(within(dialog).getByRole('button', { name: '置き換える' }));
+    await waitFor(() => expect(existing()).toHaveTextContent(/保存・確定したオーダー\s*2 件/));
+    expect(within(dialog).getByRole('alert')).toHaveTextContent('別のタブ');
+    expect((await stored()).orders).toHaveLength(2);
+
+    await user.click(within(dialog).getByRole('button', { name: '置き換える' }));
+    await screen.findByText('インポートしました');
+    expect((await stored()).orders).toHaveLength(0);
   });
 });

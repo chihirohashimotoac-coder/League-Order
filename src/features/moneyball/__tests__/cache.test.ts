@@ -1,7 +1,7 @@
 import 'fake-indexeddb/auto';
 import { IDBFactory } from 'fake-indexeddb';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { SEASON_RECORD_VERSION, loadCumulative, loadSeasonRecord, loadSnapshot, pruneLeagues, saveCumulative, saveSeasonRecord, saveSnapshot, savedScopes, seasonKey } from '../cache';
+import { MONEYBALL_DB_NAME, SEASON_RECORD_VERSION, clearMoneyballDatabase, loadCumulative, loadSeasonRecord, loadSnapshot, pruneLeagues, saveCumulative, saveSeasonRecord, saveSnapshot, savedScopes, seasonKey } from '../cache';
 import { ALGO_VERSION, CACHED_LEAGUES } from '../config';
 import { CUMULATIVE_RESULT_VERSION, computeCumulative } from '../cumulative';
 import { computeMoneyball } from '../eloEngine';
@@ -241,5 +241,22 @@ describe('moneyball cache', () => {
     expect(await loadSnapshot('lg', 't1')).toBeNull();
     expect(await savedScopes('lg', 't1')).toEqual({ season: false, cumulative: false });
     await expect(pruneLeagues('lg')).resolves.toBeUndefined();
+  });
+
+  it('別のタブの古い接続で版を上げられないとき、全データ削除は待ち続けずに失敗を返し、閉じた後は消せる', async () => {
+    globalThis.indexedDB = new IDBFactory();
+    const old = await new Promise<IDBDatabase>((resolve) => {
+      const request = indexedDB.open(MONEYBALL_DB_NAME, 1);
+      request.onsuccess = () => resolve(request.result);
+    });
+    await expect(clearMoneyballDatabase()).rejects.toThrow();
+    old.close();
+    await clearMoneyballDatabase();
+    // 遅れて開いた接続が残って、次の更新や削除を待たせない。
+    await new Promise<void>((resolve, reject) => {
+      const request = indexedDB.deleteDatabase(MONEYBALL_DB_NAME);
+      request.onsuccess = () => resolve();
+      request.onblocked = () => reject(new Error('blocked'));
+    });
   });
 });

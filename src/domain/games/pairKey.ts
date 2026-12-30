@@ -27,6 +27,16 @@ export function buildPairLookup(pairs: readonly PairSetting[]): PairLookup {
   };
 }
 
+/** 同じ 2 人の設定は 1 件にする。重なっていれば禁止を優先し、禁止がなければ後のものを使う。 */
+export function distinctPairs(pairs: readonly PairSetting[]): PairSetting[] {
+  const rows = new Map<string, PairSetting>();
+  for (const pair of pairs) {
+    const key = `${pair.teamId}|${pairKey(pair.a, pair.b)}`;
+    if (rows.get(key)?.affinity !== 'FORBIDDEN') rows.set(key, pair);
+  }
+  return [...rows.values()];
+}
+
 /** Normalises a pair into canonical `a < b` order. */
 export function canonicalPair(
   teamId: TeamId,
