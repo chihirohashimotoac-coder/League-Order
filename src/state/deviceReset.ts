@@ -47,14 +47,15 @@ export async function clearDeviceData(kind: BackendKind | null): Promise<string[
       renewDeviceTicket();
       removeKeys(kind);
     }],
+    // キャッシュは本体とは別のデータベース: 本体が localStorage に退避していても、残っていることがある。
+    // 設定によっては `indexedDB` に触るだけ (typeof も) で例外になるので、1 つずつの中で確かめる。
+    ['分析のキャッシュ', async () => {
+      if (typeof indexedDB !== 'undefined') await (await import('../features/analytics/cache/analyticsCache')).clearAnalyticsDatabase();
+    }],
+    ['Elo+ のキャッシュ', async () => {
+      if (typeof indexedDB !== 'undefined') await (await import('../features/moneyball/cache')).clearMoneyballDatabase();
+    }],
   ];
-  // キャッシュは本体とは別のデータベース: 本体が localStorage に退避していても、残っていることがある。
-  if (typeof indexedDB !== 'undefined') {
-    areas.push(
-      ['分析のキャッシュ', async () => (await import('../features/analytics/cache/analyticsCache')).clearAnalyticsDatabase()],
-      ['Elo+ のキャッシュ', async () => (await import('../features/moneyball/cache')).clearMoneyballDatabase()],
-    );
-  }
   const failed: string[] = [];
   for (const [label, clear] of areas) {
     try {

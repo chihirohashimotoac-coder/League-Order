@@ -174,6 +174,24 @@ describe('全データ削除を行えない・確かめられない環境', () =
     expect(localStorage.getItem('darts-league-order:teams')).toBe('[]');
   });
 
+  it('IndexedDB に触れるだけで例外になる設定でも、運営データを消し、確かめられないキャッシュを示す', async () => {
+    const original = Object.getOwnPropertyDescriptor(globalThis, 'indexedDB')!;
+    Object.defineProperty(globalThis, 'indexedDB', {
+      configurable: true,
+      get: () => {
+        throw new DOMException('no', 'SecurityError');
+      },
+    });
+    try {
+      const { user, dialog } = await openOnLocalStorage(true);
+      await user.click(within(dialog).getByRole('button', { name: '削除する' }));
+      expect(await screen.findByText(/運営データは削除しました。.*分析のキャッシュ・Elo\+ のキャッシュ.*確認できません/)).toBeInTheDocument();
+      expect(localStorage.getItem('darts-league-order:teams')).toBe('[]');
+    } finally {
+      Object.defineProperty(globalThis, 'indexedDB', original);
+    }
+  });
+
   it('同時更新を防げず全体を消せない環境では、端末の設定にも触れずに断る', async () => {
     failOpen(['darts-league-order'], 'SecurityError');
     const { user, dialog } = await openOnLocalStorage(false);

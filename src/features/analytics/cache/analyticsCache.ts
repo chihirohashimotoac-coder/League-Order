@@ -79,6 +79,9 @@ function request<T>(req: IDBRequest<T>): Promise<T> {
   });
 }
 
+/** 別のタブの要求の後ろに並ぶと `onblocked` は来ない: 答えがなければ、待たされているとみなす。 */
+const OPEN_WAIT_MS = 5000;
+
 class IdbStore implements RawStore {
   private constructor(private readonly db: IDBDatabase) {}
 
@@ -88,10 +91,26 @@ class IdbStore implements RawStore {
       open.onupgradeneeded = () => {
         if (!open.result.objectStoreNames.contains(STORE)) open.result.createObjectStore(STORE, { keyPath: 'key' });
       };
-      open.onsuccess = () => resolve(open.result);
-      open.onerror = () => reject(open.error ?? new Error('IndexedDB open failed'));
-      open.onblocked = () => reject(new Error('IndexedDB open blocked'));
+      let refused = false;
+      const refuse = (): void => {
+        refused = true;
+        reject(new Error('IndexedDB open blocked'));
+      };
+      const timer = setTimeout(refuse, OPEN_WAIT_MS);
+      open.onsuccess = () => {
+        clearTimeout(timer);
+        // 待つのをやめた後に開けた接続は、残さず閉じる。
+        if (refused) open.result.close();
+        else resolve(open.result);
+      };
+      open.onerror = () => {
+        clearTimeout(timer);
+        reject(open.error ?? new Error('IndexedDB open failed'));
+      };
+      open.onblocked = refuse;
     });
+    // 別のタブの版の更新や削除を待たせない。閉じた後の読み書きは失敗し、キャッシュなしで続く。
+    db.onversionchange = () => db.close();
     return new IdbStore(db);
   }
 
