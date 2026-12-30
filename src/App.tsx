@@ -120,6 +120,26 @@ function AppShell(): React.JSX.Element {
           }}
         />
       ) : null}
+      {confirmSwitch ? (
+        <ConfirmDialog
+          title="チームを切り替える"
+          message={
+            confirmSwitch.typing
+              ? `チーム登録で入力中の内容があります。${teamLabel(confirmSwitch.name)} に切り替えると破棄されます。`
+              : `作業中のオーダーに保存されていない変更があります。${teamLabel(confirmSwitch.name)} に切り替えると破棄されます。残す場合は結果画面で保存または確定してください。`
+          }
+          confirmLabel="破棄して切り替える"
+          destructive
+          onCancel={() => {
+            setConfirmSwitch(null);
+            confirmSwitch.answer(false);
+          }}
+          onConfirm={() => {
+            setConfirmSwitch(null);
+            confirmSwitch.answer(true);
+          }}
+        />
+      ) : null}
     </>
   );
   /** 置き換えの案内を閉じた (作業中の内容を見る・書き写すため)。保存は断られ続ける。 */
@@ -155,8 +175,8 @@ function AppShell(): React.JSX.Element {
   const [applyUpdate, setApplyUpdate] = useState<(() => void) | null>(null);
   /** What to do once the captain agrees to discard unsaved work (null = no dialog). */
   const [confirmDiscard, setConfirmDiscard] = useState<(() => void) | null>(null);
-  /** 切り替えると、作業中の未保存のオーダーを失うチーム (null = 確認なし)。 */
-  const [confirmSwitch, setConfirmSwitch] = useState<{ name: string; answer: (discard: boolean) => void } | null>(null);
+  /** 切り替えると、作業中の未保存のオーダーか、チーム登録で入力中の内容 (`typing`) を失うチーム (null = 確認なし)。 */
+  const [confirmSwitch, setConfirmSwitch] = useState<{ name: string; typing: boolean; answer: (discard: boolean) => void } | null>(null);
   /** 再読み込みで失う内容があるときに、確かめた後で行うこと (null = 確認なし)。 */
   const [confirmLeave, setConfirmLeave] = useState<(() => void) | null>(null);
   const [menuOpen, setMenuOpen] = useState(false);
@@ -473,22 +493,23 @@ function AppShell(): React.JSX.Element {
         </button>
       </div>
     ) : null;
-  const workAtRisk = useRef({ from: store.activeTeamId, hasWork: false });
+  const workAtRisk = useRef({ from: store.activeTeamId, hasWork: false, typing: false });
   useLayoutEffect(() => {
-    workAtRisk.current = { from: store.activeTeamId, hasWork: unsaved || generating };
+    workAtRisk.current = { from: store.activeTeamId, hasWork: unsaved || generating || typingTeam, typing: typingTeam };
   });
   /**
-   * 使用中のチームを `to` に変えてよいか: 失う作業 (生成中のものも) があれば確かめる。呼ばれた時点の作業を見るので、
-   * 取得などで待った後に呼んでも、その間に始めた作業を見落とさない。答えたら、間を置かずに切り替えること。
+   * 使用中のチームを `to` に変えてよいか: 失う作業 (生成中のものも、チーム登録で入力中の内容も) があれば確かめる。
+   * 呼ばれた時点の作業を見るので、取得などで待った後に呼んでも、その間に始めた作業を見落とさない。答えたら、間を
+   * 置かずに切り替えること。
    */
   const mayLeaveWork = useCallback((to: Pick<Team, 'id' | 'name'>): Promise<boolean> => {
-    const { from, hasWork } = workAtRisk.current;
+    const { from, hasWork, typing } = workAtRisk.current;
     if (!switchDiscardsWork(from, to.id, hasWork)) return Promise.resolve(true);
     return new Promise((answer) =>
       setConfirmSwitch((asking) => {
         // 先の確認が開いたままなら、そちらは取りやめたものとする。
         asking?.answer(false);
-        return { name: to.name, answer };
+        return { name: to.name, typing, answer };
       }),
     );
   }, []);
@@ -1154,23 +1175,6 @@ function AppShell(): React.JSX.Element {
             const action = confirmDiscard;
             setConfirmDiscard(null);
             action();
-          }}
-        />
-      ) : null}
-
-      {confirmSwitch ? (
-        <ConfirmDialog
-          title="チームを切り替える"
-          message={`作業中のオーダーに保存されていない変更があります。${teamLabel(confirmSwitch.name)} に切り替えると破棄されます。残す場合は結果画面で保存または確定してください。`}
-          confirmLabel="破棄して切り替える"
-          destructive
-          onCancel={() => {
-            setConfirmSwitch(null);
-            confirmSwitch.answer(false);
-          }}
-          onConfirm={() => {
-            setConfirmSwitch(null);
-            confirmSwitch.answer(true);
           }}
         />
       ) : null}

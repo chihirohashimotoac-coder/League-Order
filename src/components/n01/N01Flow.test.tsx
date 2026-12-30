@@ -255,6 +255,50 @@ describe('n01 team creation', () => {
     expect(await storedNow()).toEqual(before);
   }, 60_000);
 
+  it.each([
+    ['取得を待つ間に入力を始めて、取りやめる', true, false],
+    ['取得を待つ間に入力を始めて、同意する', true, true],
+    ['入力した後に n01 から作り、取りやめる', false, false],
+  ])('チーム登録で入力中の内容も、同意なしには失わない: %s', async (_name, whileWaiting, agree) => {
+    const user = userEvent.setup();
+    renderApp();
+    const type = async (): Promise<void> => {
+      await user.click(await screen.findByRole('button', { name: '自分のチームを作る' }));
+      await user.type(screen.getByLabelText('チーム名'), '入力中');
+    };
+    if (!whileWaiting) {
+      await type();
+      await user.click(screen.getByRole('button', { name: 'キャンセル' }));
+    }
+    await user.click(await screen.findByRole('button', { name: 'n01から作成' }));
+    const wizard = await screen.findByRole('dialog', { name: 'n01から作成' });
+    await user.click(within(wizard).getByRole('button', { name: /ATDO/ }));
+    await user.click(await within(wizard).findByRole('button', { name: /kalavinka/ }));
+    await within(wizard).findByTestId('n01-preview');
+    const release = holdN01();
+    await user.click(create(wizard));
+    if (whileWaiting) {
+      await user.keyboard('{Escape}');
+      await type();
+    }
+    release();
+
+    const dialog = await confirmation();
+    expect(dialog).toHaveTextContent('チーム登録で入力中の内容があります');
+    await user.click(within(dialog).getByRole('button', { name: agree ? '破棄して切り替える' : 'キャンセル' }));
+    if (agree) {
+      await waitFor(() => expect(appHeader()).toHaveTextContent('kalavinka'));
+      return;
+    }
+    await flush();
+    expect((await storedNow()).teams).toEqual([]);
+    if (!whileWaiting) {
+      await user.click(within(wizard).getByRole('button', { name: '閉じる' }));
+      await user.click(screen.getByRole('button', { name: '自分のチームを作る' }));
+    }
+    expect(screen.getByLabelText('チーム名')).toHaveValue('入力中');
+  }, 30_000);
+
   it('失う作業がなければ、確かめずに作成する', async () => {
     const user = userEvent.setup();
     await seedManualTeam();
