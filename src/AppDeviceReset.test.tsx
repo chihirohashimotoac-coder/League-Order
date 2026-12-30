@@ -234,6 +234,28 @@ describe('JSON の復元', () => {
     expect((await stored()).teams).toHaveLength(2);
   });
 
+  it('反映済みの版の後に、ゲームのない確定版があるファイルは、理由を示して断り、累計・台帳・履歴を残す', async () => {
+    await seed();
+    const repository = new Repository(await openBackend());
+    const now = await repository.loadAll();
+    const player = now.players[0];
+    const order = finalizedOrder(now, 'ord_1', player.id, 10);
+    await repository.saveOrder(order, null);
+    await repository.commitSeason(order.id, order.versions[0], 1);
+    const before = await stored();
+    const file = JSON.parse(serialiseBackup(before));
+    file.data.orders[0].versions.push({ ...file.data.orders[0].versions[0], version: 2, games: [], assignments: [], appearances: [] });
+    const chosen = new File([JSON.stringify(file)], 'a.json');
+    chosen.text = () => Promise.resolve(JSON.stringify(file));
+    resetBackendCache();
+    await choose(chosen);
+    expect(await screen.findByText(/台帳/)).toBeInTheDocument();
+    expect(screen.queryByRole('dialog', { name: 'JSON をインポート' })).toBeNull();
+    const after = await stored();
+    expect(after).toEqual(before);
+    expect([after.players.find((entry) => entry.id === player.id)!.seasonAppearances, after.seasonCommits.length]).toEqual([10, 1]);
+  });
+
   it('確認画面に、引き継ぐ閲覧の設定と、読み込まないオーダーの件数を示す', async () => {
     await seed();
     const now = await stored();

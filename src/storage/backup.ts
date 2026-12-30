@@ -222,13 +222,14 @@ function isReopenable(input: Record<string, unknown>, solution: Record<string, u
 
 /**
  * 割り当てが、同じ記録のゲーム・人数・選手と合うか。選手は、その記録が持つ当時の一覧で調べる (後で消した選手や、その日
- * だけの助っ人もいる)。`complete` (確定した版): すべてのゲームに割り当てがある。アプリが書く記録は、いつもこの形。
+ * だけの助っ人もいる)。`complete` (確定した版): ゲームが 1 件以上あり、どのゲームも 1 人以上で、すべてに割り当てがある。
+ * アプリが書く版は、いつもこの形。空の版は、反映し直すと前の版の累計を消してしまう。
  */
 function isPlayable(games: Record<string, unknown>[], assignments: Record<string, unknown>[], players: Record<string, unknown>[], complete: boolean): boolean {
   const seats = new Map(games.map((game) => [game.id, game.playerCount]));
   const known = new Set(players.map((player) => player.id));
   return (
-    (!complete || assignments.length === games.length) &&
+    (!complete || (games.length > 0 && assignments.length === games.length && games.every((game) => isCount(game.playerCount) && game.playerCount > 0))) &&
     assignments.every(({ gameId, playerIds }) => {
       const ids = playerIds as unknown[];
       return seats.get(gameId) === ids.length && new Set(ids).size === ids.length && ids.every((id) => known.has(id));

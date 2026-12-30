@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import type { SeasonCommit } from '../domain/types';
-import { finalizedOrder } from '../test/seasonFixtures';
+import { finalizedOrder, revised } from '../test/seasonFixtures';
 import { parseBackup, serialiseBackup } from './backup';
 import { DEFAULT_SETTINGS, type Snapshot } from './repository';
 import { FORMAT_TEMPLATES, buildSeed, formatFromTemplate } from './seed';
@@ -85,6 +85,56 @@ describe('不完全・破損したファイルは、置き換える前に断る'
 
   it('版のある (台帳ができた後の) ファイルに、台帳がない', () => {
     expect(errorsOf(edited((data) => void delete (data as Json).seasonCommits, committed()))).toContain('台帳');
+  });
+});
+
+describe('ゲームのない確定版・必要人数が正しくない確定版', () => {
+  /** v1 (10 回) を反映済みで、v2 も確定したオーダー。 */
+  function twoVersions(): Snapshot {
+    const seed = buildSeed();
+    const player = seed.players[0];
+    const order = { ...revised(finalizedOrder(seed, 'ord_1', player.id, 10), player.id, 3), seasonApplied: true };
+    const commit: SeasonCommit = { id: order.id, teamId: order.teamId, committedVersion: 1, committedAt: 1, appearances: order.versions[0].appearances };
+    return {
+      ...seed,
+      players: seed.players.map((entry) => (entry.id === player.id ? { ...entry, seasonAppearances: 10, seasonAppearancesByKind: { SINGLES: 10 } } : entry)),
+      orders: [order],
+      seasonCommits: [commit],
+    };
+  }
+  const v2 = (data: Record<string, Json[]>): Json => (data.orders[0].versions as Json[])[1];
+
+  it('そのままなら読める', () => {
+    expect(parseBackup(serialiseBackup(twoVersions())).ok).toBe(true);
+  });
+
+  it.each([
+    ['ゲーム・割り当て・出場記録がすべて空', (data: Record<string, Json[]>) => void Object.assign(v2(data), { games: [], assignments: [], appearances: [] })],
+    ['必要人数が 0 (割り当ても空)', (data: Record<string, Json[]>) => {
+      for (const game of v2(data).games as Json[]) game.playerCount = 0;
+      for (const entry of v2(data).assignments as Json[]) entry.playerIds = [];
+      v2(data).appearances = [];
+    }],
+    ['必要人数が負数', (data: Record<string, Json[]>) => void ((v2(data).games as Json[])[0].playerCount = -1)],
+    ['必要人数が小数', (data: Record<string, Json[]>) => void ((v2(data).games as Json[])[0].playerCount = 1.5)],
+  ])('%s: 反映済みの累計を減らしうるので、置き換える前に理由を示して断る', (_label, change) => {
+    expect(errorsOf(edited(change as never, twoVersions()))).toContain('台帳');
+  });
+
+  it('版のない正規の下書き (割り当て前を含む) は、そのまま読む', () => {
+    const snapshot = twoVersions();
+    const draft = { ...snapshot.orders[0], versions: [], seasonApplied: false };
+    const result = parseBackup(serialiseBackup({ ...snapshot, orders: [draft], seasonCommits: [] }));
+    expect(result.ok && result.snapshot.orders).toHaveLength(1);
+  });
+
+  it('台帳のない、ゲームのない確定版だけのオーダーは、既存の決まりどおり除いて件数を知らせる', () => {
+    const file = JSON.parse(serialiseBackup(twoVersions())) as { data: Record<string, Json[]> };
+    Object.assign(v2(file.data), { games: [], assignments: [], appearances: [] });
+    file.data.orders[0].seasonApplied = false;
+    file.data.seasonCommits = [];
+    const result = parseBackup(JSON.stringify(file));
+    expect(result.ok && [result.snapshot.orders.length, result.warnings.join()]).toEqual([0, expect.stringContaining('オーダー')]);
   });
 });
 
