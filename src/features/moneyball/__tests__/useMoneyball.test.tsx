@@ -397,10 +397,13 @@ describe('集計できない新しい再試合の行', () => {
     expect([view.result!.matchCount, view.isStale, view.notice, (await saved())!.result.matchCount]).toEqual([5, false, null, 5]);
   });
 
-  it('欠けた応答を受けてから保存を見送るまでの間も、欠けた集計を一瞬も見せない', async () => {
+  it.each([
+    ['欠けのある応答', () => [...others(), emptied(slot('sg01')), broken()]],
+    ['行が消えただけの応答', () => others()],
+  ])('保存を見送るまでの間も、減った集計を一瞬も見せない (%s)', async (_name, rows) => {
     await show(c001Rows());
     const seen: number[] = [];
-    await show([...others(), emptied(slot('sg01')), broken()], {}, 0, (view) => view.result && seen.push(view.result.matchCount));
+    await show(rows(), {}, 0, (view) => view.result && seen.push(view.result.matchCount));
     expect(new Set(seen)).toEqual(new Set([5]));
   });
 

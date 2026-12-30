@@ -139,8 +139,9 @@ export function useMoneyball({
   const current = live?.key === key ? live : null;
   const problem = failure ?? (season && !season.pending ? gap : null) ?? current?.withoutStats ?? null;
 
-  // 欠けのある応答で保存を見送ったら、保存先に残っている結果を出す。見送るかどうかが決まるまでは、欠けた結果を見せない。
-  const doubtful = !!current && (current.gapped || (!!snapshot && current.result.matchCount < snapshot.result.matchCount));
+  // 欠けのある応答で保存を見送ったら、保存先に残っている結果を出す。見送るかどうかが決まるまでは、欠けた (保存を
+  // まだ読めず、減ったかどうか分からない) 結果を見せない。
+  const doubtful = !!current && (current.gapped || cached.key !== key || (!!snapshot && current.result.matchCount < snapshot.result.matchCount));
   const pending = doubtful && (current.save === 'pending' || (current.save === 'incomplete' && cached.saves !== saves));
   const held = !!snapshot && (current?.save === 'incomplete' || (!!current?.gapped && (current.save === 'newer' || (current.save === 'failed' && !snapshot.partial))));
   const showSaved = held || (pending && (!!snapshot || cached.key !== key)) || (!!snapshot && !!current?.withoutStats);
