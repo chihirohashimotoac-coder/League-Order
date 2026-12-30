@@ -508,7 +508,7 @@ SETTINGS   重み微調整 / 制約モード / Import / Export / チーム切替
 
 ## 10. Storage 設計 (仕様 §23)
 
-IndexedDB (DB 名 `darts-league-order`, version 1) に以下のストアを持つ。
+IndexedDB (DB 名 `darts-league-order`, version 3) に以下のストアを持つ。
 
 | Store | key | index |
 |---|---|---|

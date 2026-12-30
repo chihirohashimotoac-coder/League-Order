@@ -65,6 +65,24 @@ describe('engine client (01 Arrangement Support protocol v1)', () => {
     expect(latest).toBe(true);
   });
 
+  it('別のオリジン・別のフレーム・別のプロトコルの起動通知では、つながらない', async () => {
+    const pending = requestEngine('evaluate-rounds', 'forged-ready', { rounds: [] });
+    await flush();
+    const { sent, reply } = engineFrame();
+    const ready = { protocol: 'oas-engine', type: 'ready', engine: ENGINE, supportedVersions: [1] };
+    reply(ready, 'https://evil.example');
+    reply(ready, 'null');
+    reply(ready, ARRANGE_ORIGIN, window);
+    reply({ ...ready, protocol: 'oas-app' });
+    await flush();
+    expect(sent).toEqual([]);
+    reply(ready);
+    await flush();
+    expect(sent).toHaveLength(1);
+    reply({ protocol: 'oas-engine', version: 1, type: 'result', requestId: 'forged-ready', engine: ENGINE, rounds: [] });
+    await pending;
+  });
+
   it('shares a request already on its way instead of sending it twice', async () => {
     const a = requestEngine('standard-routes', 'same');
     const b = requestEngine('standard-routes', 'same');
